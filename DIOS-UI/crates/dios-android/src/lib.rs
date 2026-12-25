@@ -86,6 +86,11 @@ impl<B: SystemBackend> AndroidShellRuntime<B> {
         self.shell.sonic.emit(dios_shell::sonic::SonicCue::NavBack);
         if self.shell.ime.visible {
             self.shell.ime.visible = false;
+            self.shell.launcher.folder_editing_title = false;
+        } else if self.shell.launcher.is_folder_open() {
+            self.shell
+                .launcher
+                .close_folder(self.shell.config.motion_mode);
         } else if self.shell.lockscreen.pin_open {
             self.shell.lockscreen.pin_open = false;
             self.shell.lockscreen.emergency_notice = false;

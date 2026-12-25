@@ -281,3 +281,32 @@ pub fn generate_warm_amber_wallpaper(width: u32, height: u32) -> Vec<u8> {
     }
     out
 }
+
+/// Generate a soft light-mode warm sand/ivory/amber feather wallpaper for
+/// Light-Mode Pixel 17 contrast verification.
+pub fn generate_warm_amber_light_wallpaper(width: u32, height: u32) -> Vec<u8> {
+    let w = width.max(1) as usize;
+    let h = height.max(1) as usize;
+    let mut out = Vec::with_capacity(w * h * 4);
+    for y in 0..h {
+        let ny = y as f32 / (h.max(2) - 1) as f32;
+        for x in 0..w {
+            let nx = x as f32 / (w.max(2) - 1) as f32;
+            let wave1 = (nx * 4.2 + ny * 3.0 + (ny * 5.6).sin() * 0.42).sin() * 0.5 + 0.5;
+            let wave2 = (nx * 6.8 - ny * 4.4 + (nx * 4.6).cos() * 0.30).cos() * 0.5 + 0.5;
+            let glow_d = ((nx - 0.58).powi(2) * 1.3 + (ny - 0.32).powi(2) * 0.9).sqrt();
+            let glow = (1.0 - glow_d * 1.25).clamp(0.0, 1.0).powi(2);
+
+            let base_r = 224.0 + 26.0 * glow + 8.0 * wave1 - ny * 10.0;
+            let base_g = 212.0 + 22.0 * glow + 10.0 * wave2 - ny * 14.0;
+            let base_b = 198.0 + 18.0 * glow + 8.0 * wave1 - ny * 18.0;
+
+            let ridge = ((nx * 22.0 + ny * 16.0 + wave1 * 2.2).sin().abs()).powf(7.0);
+            let r = (base_r - ridge * 26.0).clamp(168.0, 252.0) as u8;
+            let g = (base_g - ridge * 32.0).clamp(152.0, 246.0) as u8;
+            let b = (base_b - ridge * 38.0).clamp(134.0, 236.0) as u8;
+            out.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    out
+}

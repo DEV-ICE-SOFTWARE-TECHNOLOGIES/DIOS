@@ -8,13 +8,17 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use dios_ipc::{CredentialType, MockBackend, SystemBackend};
-use dios_render::{DiosRenderer, generate_warm_amber_wallpaper};
+use dios_render::{
+    DiosRenderer, generate_warm_amber_light_wallpaper, generate_warm_amber_wallpaper,
+};
 use dios_shell::{DiosShell, ShellConfig, ShellScreen, settings::SettingsDomain};
-use dios_tokens::{MotionMode, Pixel17Display, Pixel17DisplayMode, Rgba, ThemeId, ViewportPreset};
+use dios_tokens::{
+    MotionMode, Pixel17Display, Pixel17DisplayMode, Rect, Rgba, ThemeId, ViewportPreset,
+};
 use dios_widgets::Canvas;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
@@ -485,6 +489,87 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         render_to_png(filename, &mut renderer, &mut shell, &mut backend);
     }
 
+    // P3 Golden-Master Reference Renders (Homescreen dark/light, App Drawer, Open Folder, Recents)
+    {
+        let mut backend = MockBackend::pixel17_launcher_reference(true);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        render_to_png(
+            "p3_homescreen_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        let light_wp = generate_warm_amber_light_wallpaper(540, 1170);
+        renderer.set_wallpaper_rgba(&device, &queue, 540, 1170, &light_wp);
+        let mut backend = MockBackend::pixel17_launcher_reference(false);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::White;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        render_to_png(
+            "p3_homescreen_light.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+        // Restore dark Warm-Amber wallpaper for remaining exports
+        renderer.set_wallpaper_rgba(&device, &queue, 540, 1170, &wp_rgba);
+    }
+    {
+        let mut backend = MockBackend::pixel17_launcher_reference(true);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::AppDrawer;
+        shell
+            .launcher
+            .set_drawer_fraction(1.0, true, MotionMode::Reduced);
+        // Also exercise GPU TextureStore icon path on Play Store / one icon slot
+        shell
+            .launcher
+            .app_icon_textures
+            .insert("com.google.android.apps.sense".to_string(), icon_ids[0]);
+        render_to_png(
+            "p3_app_drawer_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        let mut backend = MockBackend::pixel17_launcher_reference(true);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        shell.launcher.open_folder(
+            "google".to_string(),
+            Rect::new(logical_w - 101.0, 573.7, 82.3, 93.7),
+            "Google".to_string(),
+            MotionMode::Reduced,
+        );
+        render_to_png(
+            "p3_folder_open.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        let mut backend = MockBackend::pixel17_launcher_reference(true);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Recents;
+        shell.recents.focus_index(0, MotionMode::Reduced);
+        render_to_png("p3_recents.png", &mut renderer, &mut shell, &mut backend);
+    }
+
     for (filename, is_dark) in [
         ("p0_showcase_dark.png", true),
         ("p0_showcase_light.png", false),
@@ -638,6 +723,26 @@ fn run_smoke_test() {
         shell.tick(1.0 / 60.0, &mut backend);
         shell.render(&mut canvas, &backend);
         shell.toggle_quick_settings();
+
+        // Exercise P3 folder open & drawer scroll in smoke test
+        shell.screen = ShellScreen::Homescreen;
+        shell.launcher.open_folder(
+            "tools".to_string(),
+            Rect::new(280.0, 560.0, 80.0, 90.0),
+            "Tools".to_string(),
+            MotionMode::Reduced,
+        );
+        shell.render(&mut canvas, &backend);
+        shell.launcher.close_folder(MotionMode::Reduced);
+        shell.screen = ShellScreen::AppDrawer;
+        shell
+            .launcher
+            .set_drawer_fraction(1.0, true, MotionMode::Reduced);
+        shell.handle_scroll_delta(-120.0);
+        shell.render(&mut canvas, &backend);
+        shell
+            .launcher
+            .set_drawer_fraction(0.0, true, MotionMode::Reduced);
 
         shell.navigate_to(ShellScreen::Settings);
         for dom in SettingsDomain::ALL {
@@ -907,6 +1012,13 @@ impl ApplicationHandler for DesktopApp {
                     &mut self.backend,
                 );
             }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let dy = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y * 48.0,
+                    MouseScrollDelta::PixelDelta(pos) => pos.y as f32,
+                };
+                self.shell.handle_scroll_delta(dy);
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 match event.logical_key {
                     Key::Named(NamedKey::Escape) => event_loop.exit(),
@@ -918,6 +1030,7 @@ impl ApplicationHandler for DesktopApp {
                     Key::Character(ref ch) => {
                         let s = ch.as_str();
                         if self.shell.screen == ShellScreen::AppDrawer
+                            || self.shell.launcher.folder_editing_title
                             || self.shell.panels.replying_notif_id.is_some()
                             || (self.shell.screen == ShellScreen::Lockscreen
                                 && self.shell.lockscreen.pin_open

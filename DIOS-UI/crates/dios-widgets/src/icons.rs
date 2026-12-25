@@ -80,6 +80,13 @@ pub enum CarbonIcon {
     Usb,
     AutoRotate,
     TorchLamp,
+    // Pixel 17 / Material 3 Expressive P3 launcher & recents icons
+    Mic,
+    Lens,
+    SparkleSearch,
+    Screenshot,
+    TextSelect,
+    LocationOff,
 }
 
 /// Emit an IBM Carbon vector icon mapped from the canonical 32x32 IBM grid into `(x, y, size)`.
@@ -686,6 +693,76 @@ pub fn draw_icon(canvas: &mut Canvas, icon: CarbonIcon, x: f32, y: f32, size: f3
                 true,
             );
             canvas.fill_rect(Rect::new(tx(12.8), ty(14.5), 6.4 * s, 11.5 * s), color);
+        }
+        CarbonIcon::Mic => {
+            // Capsule mic body + U-cradle + stem + base
+            canvas.stroke_rounded_rect(
+                Rect::new(tx(11.5), ty(4.5), 9.0 * s, 14.0 * s),
+                [4.5 * s; 4],
+                sw,
+                color,
+            );
+            poly(
+                canvas,
+                &[
+                    (8.0, 14.0),
+                    (8.0, 18.0),
+                    (11.5, 22.0),
+                    (20.5, 22.0),
+                    (24.0, 18.0),
+                    (24.0, 14.0),
+                ],
+                false,
+            );
+            line(canvas, 16.0, 22.0, 16.0, 27.5);
+            line(canvas, 11.5, 27.5, 20.5, 27.5);
+        }
+        CarbonIcon::Lens => {
+            // Google Lens rounded viewfinder + center ring + corner dot
+            poly(canvas, &[(6.0, 12.5), (6.0, 8.0), (12.0, 8.0)], false);
+            poly(canvas, &[(20.0, 8.0), (26.0, 8.0), (26.0, 12.5)], false);
+            poly(canvas, &[(6.0, 19.5), (6.0, 24.0), (12.5, 24.0)], false);
+            line(canvas, 12.0, 8.0, 14.0, 5.5);
+            line(canvas, 14.0, 5.5, 18.0, 5.5);
+            line(canvas, 18.0, 5.5, 20.0, 8.0);
+            canvas.stroke_circle(tx(16.0), ty(16.5), 4.5 * s, sw, color);
+            canvas.fill_circle(tx(23.2), ty(22.8), 2.3 * s, color);
+        }
+        CarbonIcon::SparkleSearch => {
+            // Magnifying glass + 4-point sparkle top-right
+            canvas.stroke_circle(tx(13.5), ty(14.5), 7.5 * s, sw, color);
+            line(canvas, 19.0, 20.0, 25.5, 26.5);
+            line(canvas, 24.5, 5.0, 24.5, 12.0);
+            line(canvas, 21.0, 8.5, 28.0, 8.5);
+        }
+        CarbonIcon::Screenshot => {
+            // Four corner viewfinder brackets
+            poly(canvas, &[(5.5, 12.0), (5.5, 6.0), (12.0, 6.0)], false);
+            poly(canvas, &[(20.0, 6.0), (26.5, 6.0), (26.5, 12.0)], false);
+            poly(canvas, &[(5.5, 20.0), (5.5, 26.0), (12.0, 26.0)], false);
+            poly(canvas, &[(20.0, 26.0), (26.5, 26.0), (26.5, 20.0)], false);
+        }
+        CarbonIcon::TextSelect => {
+            // Dashed selection frame + bottom-right pointer arrow
+            for x_seg in [5.5, 11.5, 17.5] {
+                line(canvas, x_seg, 6.0, x_seg + 3.2, 6.0);
+            }
+            for y_seg in [10.0, 15.5, 21.0] {
+                line(canvas, 5.5, y_seg, 5.5, y_seg + 3.0);
+            }
+            line(canvas, 5.5, 25.5, 11.5, 25.5);
+            line(canvas, 23.5, 6.0, 23.5, 13.0);
+            poly(
+                canvas,
+                &[(15.5, 15.5), (15.5, 27.0), (19.5, 22.8), (25.5, 22.8)],
+                true,
+            );
+        }
+        CarbonIcon::LocationOff => {
+            // Location pin with diagonal slash
+            canvas.stroke_circle(tx(16.0), ty(12.5), 6.2 * s, sw, color);
+            poly(canvas, &[(10.4, 16.0), (16.0, 27.0), (21.6, 16.0)], false);
+            line(canvas, 6.0, 5.5, 26.0, 26.5);
         }
     }
 }

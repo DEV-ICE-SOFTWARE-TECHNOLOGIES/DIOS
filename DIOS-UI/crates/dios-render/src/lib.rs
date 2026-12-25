@@ -18,7 +18,7 @@ use crate::blur::DualKawaseBlur;
 use crate::text::{CosmicTextEngine, PositionedGlyph, TextLayoutRequest};
 use crate::textures::TextureStore;
 
-pub use crate::textures::generate_warm_amber_wallpaper;
+pub use crate::textures::{generate_warm_amber_light_wallpaper, generate_warm_amber_wallpaper};
 
 const UI_2D_WGSL: &str = include_str!("shaders/ui_2d.wgsl");
 

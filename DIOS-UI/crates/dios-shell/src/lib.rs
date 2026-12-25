@@ -27,7 +27,10 @@ use dios_tokens::{M3ColorScheme, MonetPreset, MotionMode, Palette, Rect, ThemeId
 use dios_widgets::{Canvas, NoniusScale};
 use edge_telemetry::render_edge_telemetry;
 use ime::{ImeState, render_dios_ime};
-use launcher::{RecentsState, render_app_drawer, render_homescreen, render_recents};
+use launcher::{
+    LauncherState, RecentsState, drawer::filtered_drawer_apps, recents::effective_recent_tasks,
+    render_app_drawer, render_homescreen, render_open_folder, render_recents,
+};
 use layouts::{HoneycombLayout, LayoutMetrics, NavMode, ShellLayout};
 use lockscreen::{LockscreenState, ThumbSide, render_lockscreen};
 use magnetic_edge::{MagneticEdgeState, render_magnetic_edge};
@@ -179,8 +182,21 @@ pub enum HitAction {
     OpenSettings,
     OpenDialer,
     OpenAppDrawer,
+    OpenDrawerSearch,
     OpenRecents,
     GoHomescreen,
+    SwitchWorkspacePage(usize),
+    LaunchHotseatIndex(usize),
+    LaunchWorkspaceApp(usize),
+    OpenFolderIndex(usize),
+    CloseFolder,
+    FocusFolderTitle,
+    LaunchFolderAppIndex(usize),
+    ReloadWeather,
+    RecentsScreenshot,
+    RecentsSelect,
+    ClearAllRecents,
+    FastScrollTrack,
     LaunchCamera,
     FocusAppSearch,
     ClearAppSearch,
@@ -289,6 +305,17 @@ pub struct OverlayCompositeState {
     pub layers: OverlayLayerMask,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LauncherGesture {
+    None,
+    DrawerPull { start_y: f32, start_frac: f32 },
+    WorkspaceSwipe { start_x: f32, start_page: usize },
+    DrawerScroll { prev_y: f32, moved: bool },
+    FastScroll,
+    RecentsSwipeX { start_x: f32, start_scroll: f32 },
+    RecentsDismissY { idx: usize, start_y: f32 },
+}
+
 /// Core DIOS Shell state driving `ShellLayout`, `AuraBgState`, `TileDeconstructor`, `SonicEngine`, and all OS screens.
 pub struct DiosShell {
     pub config: ShellConfig,
@@ -300,6 +327,7 @@ pub struct DiosShell {
     pub panels: PanelsState,
     pub hud: HudState,
     pub lockscreen: LockscreenState,
+    pub launcher: LauncherState,
     pub recents: RecentsState,
     pub dialer: DialerState,
     pub ime: ImeState,
@@ -323,6 +351,7 @@ pub struct DiosShell {
     shade_drag_start: Option<(f32, f32, f32)>,
     shade_drag_last: Option<(f32, f32)>,
     notif_drag_id: Option<(u64, f32, f32, f32)>,
+    launcher_gesture: LauncherGesture,
 }
 
 impl Default for DiosShell {
@@ -344,6 +373,7 @@ impl DiosShell {
             panels: PanelsState::default(),
             hud: HudState::default(),
             lockscreen: LockscreenState::default(),
+            launcher: LauncherState::default(),
             recents: RecentsState::default(),
             dialer: DialerState::default(),
             ime: ImeState::default(),
@@ -367,6 +397,7 @@ impl DiosShell {
             shade_drag_start: None,
             shade_drag_last: None,
             notif_drag_id: None,
+            launcher_gesture: LauncherGesture::None,
         }
     }
 
@@ -406,6 +437,19 @@ impl DiosShell {
             return;
         }
         self.ime.visible = false;
+        if target != ShellScreen::Homescreen && self.launcher.open_folder_id.is_some() {
+            self.launcher.close_folder(self.config.motion_mode);
+        }
+        if target == ShellScreen::AppDrawer {
+            self.launcher
+                .set_drawer_fraction(1.0, false, self.config.motion_mode);
+        } else if target == ShellScreen::Homescreen {
+            self.launcher
+                .set_drawer_fraction(0.0, false, self.config.motion_mode);
+        } else if target == ShellScreen::Recents {
+            self.recents.select_mode = false;
+            self.recents.focus_index(0, self.config.motion_mode);
+        }
         self.pending_screen = Some(target);
         self.deconstructor.trigger(self.config.motion_mode);
         self.sonic.emit(SonicCue::TileDeconstruct);
@@ -483,7 +527,8 @@ impl DiosShell {
         self.panels
             .tick_with_mode(dt_sec, self.config.motion_mode, Some(backend.state()));
         self.hud.tick(dt_sec);
-        self.recents.tick(dt_sec);
+        self.launcher.tick(dt_sec, self.config.motion_mode);
+        self.recents.tick_with_mode(dt_sec, self.config.motion_mode);
         backend.tick(dt_sec);
         if backend.state().is_locked()
             && !matches!(self.screen, ShellScreen::Lockscreen | ShellScreen::Aod)
@@ -514,8 +559,12 @@ impl DiosShell {
                 self.lockscreen.push_pin_digit(ch);
                 self.sonic.emit(SonicCue::PinDigit);
             }
+        } else if self.launcher.folder_editing_title {
+            self.launcher.folder_title_draft.push(ch);
+            self.sonic.emit(SonicCue::KeyClick);
         } else if self.screen == ShellScreen::AppDrawer {
             self.app_search_query.push(ch);
+            self.launcher.drawer_scroll_y = 0.0;
             self.sonic.emit(SonicCue::KeyClick);
         } else if self.screen == ShellScreen::Settings && self.settings.search_focused {
             self.settings.search_query.push(ch);
@@ -531,8 +580,11 @@ impl DiosShell {
             self.panels.reply_buffer.pop();
         } else if self.screen == ShellScreen::Lockscreen && self.lockscreen.pin_open {
             self.lockscreen.pin_buffer.pop();
+        } else if self.launcher.folder_editing_title {
+            self.launcher.folder_title_draft.pop();
         } else if self.screen == ShellScreen::AppDrawer {
             self.app_search_query.pop();
+            self.launcher.drawer_scroll_y = 0.0;
         } else if self.screen == ShellScreen::Settings && self.settings.search_focused {
             self.settings.search_query.pop();
         } else if self.screen == ShellScreen::Dialer {
@@ -549,6 +601,16 @@ impl DiosShell {
             self.panels.replying_notif_id = None;
             self.ime.visible = false;
             self.sonic.emit(SonicCue::NotificationChime);
+        } else if self.launcher.folder_editing_title {
+            if let Some(folder_id) = self.launcher.open_folder_id.clone() {
+                let title = self.launcher.folder_title_draft.trim().to_string();
+                if !title.is_empty() {
+                    backend.send(BridgeCommand::RenameFolder { folder_id, title });
+                }
+            }
+            self.launcher.folder_editing_title = false;
+            self.ime.visible = false;
+            self.sonic.emit(SonicCue::PillTap);
         } else if self.screen == ShellScreen::AppDrawer {
             self.exec_thumb_cli(backend);
         } else if self.screen == ShellScreen::Dialer && !self.dialer.number_buffer.is_empty() {
@@ -654,6 +716,79 @@ impl DiosShell {
         }
     }
 
+    /// Handles mouse-wheel / trackpad vertical scroll delta (dp) for App Drawer & Recents.
+    pub fn handle_scroll_delta(&mut self, dy_dp: f32) {
+        if self.screen == ShellScreen::AppDrawer {
+            let next = self.launcher.drawer_scroll_y - dy_dp;
+            if next < 0.0 {
+                self.launcher.drawer_scroll_y = 0.0;
+                self.launcher
+                    .drawer_overscroll
+                    .snap((-next * 0.25).min(36.0));
+                self.launcher.drawer_overscroll.set_target(0.0);
+            } else if next > self.launcher.drawer_max_scroll {
+                self.launcher.drawer_scroll_y = self.launcher.drawer_max_scroll;
+                self.launcher
+                    .drawer_overscroll
+                    .snap((-(next - self.launcher.drawer_max_scroll) * 0.25).max(-36.0));
+                self.launcher.drawer_overscroll.set_target(0.0);
+            } else {
+                self.launcher.drawer_scroll_y = next;
+            }
+        } else if self.screen == ShellScreen::Recents {
+            let cur = self.recents.scroll_spring.target;
+            let max_scroll = self.recents.card_stride * 8.0;
+            let next = (cur + dy_dp).clamp(0.0, max_scroll);
+            self.recents.scroll_spring.set_target(next);
+        }
+    }
+
+    fn apply_fast_scroll(&mut self, y: f32, backend: &dyn SystemBackend) {
+        let vp = self.layout_metrics().viewport;
+        let track_top = 41.14 + 114.0;
+        let track_h = (vp.h - track_top - 42.0).max(80.0);
+        let t = ((y - track_top) / track_h).clamp(0.0, 1.0);
+        self.launcher.drawer_scroll_y = t * self.launcher.drawer_max_scroll;
+        self.launcher.fast_scroll_y = y;
+        let apps = filtered_drawer_apps(backend.state(), &self.app_search_query);
+        if !apps.is_empty() {
+            let idx = ((t * (apps.len() - 1) as f32).round() as usize).min(apps.len() - 1);
+            self.launcher.fast_scroll_letter = apps[idx]
+                .label
+                .chars()
+                .next()
+                .map(|c| c.to_ascii_uppercase());
+        }
+    }
+
+    fn launch_app_entry(
+        &mut self,
+        pkg: String,
+        label: String,
+        rect: Rect,
+        backend: &mut dyn SystemBackend,
+    ) {
+        self.launcher.close_folder(self.config.motion_mode);
+        self.launcher
+            .set_drawer_fraction(0.0, false, self.config.motion_mode);
+        backend.send(BridgeCommand::LaunchApp(pkg.clone()));
+        self.sonic.emit(SonicCue::PillTap);
+        match pkg.as_str() {
+            "org.dios.dialer" | "com.google.android.dialer" => {
+                self.navigate_to(ShellScreen::Dialer)
+            }
+            "org.dios.settings" | "com.android.settings" => self.navigate_to(ShellScreen::Settings),
+            _ => {
+                self.wireframe
+                    .trigger_open(rect, label.to_uppercase(), self.config.motion_mode);
+                self.app_viewport.active_package = pkg;
+                self.app_viewport.active_label = label.to_uppercase();
+                self.app_viewport.split_secondary_package = None;
+                self.navigate_to(ShellScreen::AppViewport);
+            }
+        }
+    }
+
     pub fn handle_pointer_move(&mut self, x: f32, y: f32, backend: &mut dyn SystemBackend) {
         self.last_pointer = (x, y);
         self.touch_pointer.on_move(x, y);
@@ -679,6 +814,88 @@ impl DiosShell {
                 self.panels.notif_scroll_y = (start_scroll - dy).max(0.0);
                 return;
             }
+        }
+        match self.launcher_gesture {
+            LauncherGesture::FastScroll => {
+                self.apply_fast_scroll(y, backend);
+                return;
+            }
+            LauncherGesture::DrawerPull {
+                start_y,
+                start_frac,
+            } => {
+                let dy = start_y - y;
+                if dy.abs() > 10.0 || self.launcher.drawer_dragging {
+                    self.launcher.drawer_dragging = true;
+                    let vp_h = self.layout_metrics().viewport.h.max(400.0);
+                    let frac = (start_frac + dy / (vp_h * 0.55)).clamp(0.0, 1.0);
+                    self.launcher
+                        .set_drawer_fraction(frac, true, self.config.motion_mode);
+                    return;
+                }
+            }
+            LauncherGesture::WorkspaceSwipe {
+                start_x,
+                start_page,
+            } => {
+                let dx = x - start_x;
+                if dx.abs() > 12.0 || self.launcher.page_dragging {
+                    self.launcher.page_dragging = true;
+                    let vp_w = self.layout_metrics().viewport.w.max(200.0);
+                    let frac = (start_page as f32 - dx / vp_w).clamp(-0.18, 1.18);
+                    self.launcher.page_spring.snap(frac);
+                    return;
+                }
+            }
+            LauncherGesture::DrawerScroll { prev_y, moved } => {
+                let dy = y - prev_y;
+                if dy.abs() > 4.0 || moved {
+                    let next = self.launcher.drawer_scroll_y - dy;
+                    if next < 0.0 {
+                        self.launcher.drawer_scroll_y = 0.0;
+                        self.launcher
+                            .drawer_overscroll
+                            .snap((-next * 0.35).min(42.0));
+                    } else if next > self.launcher.drawer_max_scroll {
+                        self.launcher.drawer_scroll_y = self.launcher.drawer_max_scroll;
+                        self.launcher
+                            .drawer_overscroll
+                            .snap((-(next - self.launcher.drawer_max_scroll) * 0.35).max(-42.0));
+                    } else {
+                        self.launcher.drawer_scroll_y = next;
+                        self.launcher.drawer_overscroll.snap(0.0);
+                    }
+                    self.launcher_gesture = LauncherGesture::DrawerScroll {
+                        prev_y: y,
+                        moved: true,
+                    };
+                    return;
+                }
+            }
+            LauncherGesture::RecentsSwipeX {
+                start_x,
+                start_scroll,
+            } => {
+                let dx = x - start_x;
+                if dx.abs() > 10.0 || self.recents.dragging_x {
+                    self.recents.dragging_x = true;
+                    let count = effective_recent_tasks(backend.state()).len();
+                    let max_scroll = count.saturating_sub(1) as f32 * self.recents.card_stride;
+                    let target = (start_scroll + dx).clamp(-48.0, max_scroll + 48.0);
+                    self.recents.scroll_spring.snap(target);
+                    return;
+                }
+            }
+            LauncherGesture::RecentsDismissY { idx, start_y } => {
+                let dy = y - start_y;
+                if dy < -12.0 {
+                    self.recents.dismiss_index = Some(idx);
+                    self.recents.dismiss_offset_y = dy;
+                    self.recents.dismiss_spring.snap(dy);
+                    return;
+                }
+            }
+            LauncherGesture::None => {}
         }
         if let Some((start_x, start_y, action)) = self.pointer_down {
             match action {
@@ -771,6 +988,7 @@ impl DiosShell {
         self.shade_drag_start = None;
         self.shade_drag_last = None;
         self.notif_drag_id = None;
+        self.launcher_gesture = LauncherGesture::None;
         self.settings_drag_prev_y = if self.screen == ShellScreen::Settings {
             Some(y)
         } else {
@@ -804,6 +1022,50 @@ impl DiosShell {
             )
         {
             self.shade_drag_start = Some((x, y, self.panels.shade_fraction()));
+        } else if !self.panels.is_visible()
+            && self.screen == ShellScreen::AppDrawer
+            && matched == Some(HitAction::FastScrollTrack)
+        {
+            self.launcher_gesture = LauncherGesture::FastScroll;
+        } else if !self.panels.is_visible() && self.screen == ShellScreen::AppDrawer {
+            if self.launcher.drawer_scroll_y <= 1.0 && y < 140.0 {
+                self.launcher_gesture = LauncherGesture::DrawerPull {
+                    start_y: y,
+                    start_frac: self.launcher.drawer_fraction(),
+                };
+            } else {
+                self.launcher_gesture = LauncherGesture::DrawerScroll {
+                    prev_y: y,
+                    moved: false,
+                };
+            }
+        } else if !self.panels.is_visible()
+            && self.screen == ShellScreen::Homescreen
+            && !self.launcher.is_folder_open()
+            && y > 53.33
+            && y < self.layout_metrics().viewport.h - 24.0
+        {
+            let h = self.layout_metrics().viewport.h;
+            if y > h * 0.68 {
+                self.launcher_gesture = LauncherGesture::DrawerPull {
+                    start_y: y,
+                    start_frac: self.launcher.drawer_fraction(),
+                };
+            } else {
+                self.launcher_gesture = LauncherGesture::WorkspaceSwipe {
+                    start_x: x,
+                    start_page: self.launcher.page,
+                };
+            }
+        } else if !self.panels.is_visible() && self.screen == ShellScreen::Recents {
+            if let Some(HitAction::OpenRecentIndex(idx)) = matched {
+                self.launcher_gesture = LauncherGesture::RecentsDismissY { idx, start_y: y };
+            } else {
+                self.launcher_gesture = LauncherGesture::RecentsSwipeX {
+                    start_x: x,
+                    start_scroll: self.recents.scroll_spring.value,
+                };
+            }
         }
         if let Some(action) = matched {
             self.pointer_down = Some((x, y, action));
@@ -854,6 +1116,100 @@ impl DiosShell {
             self.settings_scrolled = false;
             self.pointer_down = None;
             return;
+        }
+        match std::mem::replace(&mut self.launcher_gesture, LauncherGesture::None) {
+            LauncherGesture::FastScroll => {
+                self.launcher.fast_scroll_letter = None;
+                self.pointer_down = None;
+                return;
+            }
+            LauncherGesture::DrawerPull { start_y, .. } => {
+                let was_dragging = self.launcher.drawer_dragging;
+                if was_dragging {
+                    let vel = (y - start_y) * 5.0;
+                    let opened = self
+                        .launcher
+                        .finish_drawer_drag(vel, self.config.motion_mode);
+                    self.screen = if opened {
+                        ShellScreen::AppDrawer
+                    } else {
+                        ShellScreen::Homescreen
+                    };
+                    self.pending_screen = None;
+                    self.pointer_down = None;
+                    return;
+                }
+            }
+            LauncherGesture::WorkspaceSwipe {
+                start_x,
+                start_page,
+            } => {
+                let was_dragging = self.launcher.page_dragging;
+                self.launcher.page_dragging = false;
+                if was_dragging {
+                    let dx = x - start_x;
+                    let next = if dx < -44.0 {
+                        (start_page + 1).min(1)
+                    } else if dx > 44.0 {
+                        start_page.saturating_sub(1)
+                    } else {
+                        start_page
+                    };
+                    self.launcher.set_page(next, self.config.motion_mode);
+                    self.pointer_down = None;
+                    return;
+                }
+            }
+            LauncherGesture::DrawerScroll { moved, .. } => {
+                self.launcher.drawer_overscroll.set_target(0.0);
+                if moved {
+                    self.pointer_down = None;
+                    return;
+                }
+            }
+            LauncherGesture::RecentsSwipeX { .. } => {
+                let was_dragging = self.recents.dragging_x;
+                self.recents.dragging_x = false;
+                if was_dragging {
+                    let count = effective_recent_tasks(backend.state()).len();
+                    let max_idx = count.saturating_sub(1);
+                    let stride = self.recents.card_stride.max(1.0);
+                    let nearest = ((self.recents.scroll_spring.value / stride).round() as isize)
+                        .clamp(0, max_idx as isize) as usize;
+                    self.recents.focus_index(nearest, self.config.motion_mode);
+                    self.pointer_down = None;
+                    return;
+                }
+            }
+            LauncherGesture::RecentsDismissY { idx, start_y } => {
+                let dy = y - start_y;
+                if dy < -12.0 {
+                    if dy < -110.0 {
+                        let tasks = effective_recent_tasks(backend.state());
+                        if let Some(task) = tasks.get(idx) {
+                            if task.task_id > 0 {
+                                backend.send(BridgeCommand::CloseTask(task.task_id));
+                            } else {
+                                backend.send(BridgeCommand::CloseRecentApp(task.package.clone()));
+                            }
+                            self.sonic.emit(SonicCue::PanelClose);
+                        }
+                        self.recents.dismiss_index = None;
+                        self.recents.dismiss_offset_y = 0.0;
+                        self.recents.dismiss_spring.snap(0.0);
+                        let new_len = effective_recent_tasks(backend.state()).len();
+                        if new_len > 0 {
+                            self.recents
+                                .focus_index(idx.min(new_len - 1), self.config.motion_mode);
+                        }
+                    } else {
+                        self.recents.dismiss_spring.set_target(0.0);
+                    }
+                    self.pointer_down = None;
+                    return;
+                }
+            }
+            LauncherGesture::None => {}
         }
         if let Some((sx, sy, action)) = self.pointer_down {
             if self.screen == ShellScreen::Lockscreen
@@ -1399,9 +1755,138 @@ impl DiosShell {
                     self.panels.close(self.config.motion_mode);
                     self.navigate_to(ShellScreen::Dialer);
                 }
-                HitAction::OpenAppDrawer => self.navigate_to(ShellScreen::AppDrawer),
+                HitAction::OpenAppDrawer => {
+                    self.launcher
+                        .set_drawer_fraction(1.0, false, self.config.motion_mode);
+                    self.navigate_to(ShellScreen::AppDrawer);
+                }
+                HitAction::OpenDrawerSearch => {
+                    self.launcher
+                        .set_drawer_fraction(1.0, false, self.config.motion_mode);
+                    self.navigate_to(ShellScreen::AppDrawer);
+                    self.ime.visible = true;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
                 HitAction::OpenRecents => self.navigate_to(ShellScreen::Recents),
-                HitAction::GoHomescreen => self.navigate_to(ShellScreen::Homescreen),
+                HitAction::GoHomescreen => {
+                    self.launcher.close_folder(self.config.motion_mode);
+                    self.launcher
+                        .set_drawer_fraction(0.0, false, self.config.motion_mode);
+                    self.navigate_to(ShellScreen::Homescreen);
+                }
+                HitAction::SwitchWorkspacePage(page) => {
+                    self.launcher.set_page(page, self.config.motion_mode);
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::LaunchHotseatIndex(idx) => {
+                    if let Some(pkg) = backend.state().launcher.hotseat_apps.get(idx).cloned() {
+                        let label = backend
+                            .state()
+                            .apps
+                            .iter()
+                            .find(|a| a.package == pkg)
+                            .map(|a| a.label.clone())
+                            .unwrap_or_else(|| pkg.clone());
+                        self.launch_app_entry(pkg, label, rect, backend);
+                    }
+                }
+                HitAction::LaunchWorkspaceApp(idx) => {
+                    if let Some(item) = backend.state().launcher.workspace_items.get(idx)
+                        && let dios_ipc::HomescreenItemKind::App(pkg) = &item.kind
+                    {
+                        let pkg = pkg.clone();
+                        let label = backend
+                            .state()
+                            .apps
+                            .iter()
+                            .find(|a| a.package == pkg)
+                            .map(|a| a.label.clone())
+                            .unwrap_or_else(|| pkg.clone());
+                        self.launch_app_entry(pkg, label, rect, backend);
+                    }
+                }
+                HitAction::OpenFolderIndex(idx) => {
+                    if let Some(item) = backend.state().launcher.workspace_items.get(idx)
+                        && let dios_ipc::HomescreenItemKind::Folder(fid) = &item.kind
+                        && let Some(folder) = backend
+                            .state()
+                            .launcher
+                            .folders
+                            .iter()
+                            .find(|f| &f.id == fid)
+                    {
+                        self.launcher.open_folder(
+                            folder.id.clone(),
+                            rect,
+                            folder.title.clone(),
+                            self.config.motion_mode,
+                        );
+                        self.sonic.emit(SonicCue::PanelOpen);
+                    }
+                }
+                HitAction::CloseFolder => {
+                    self.launcher.close_folder(self.config.motion_mode);
+                    self.ime.visible = false;
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::FocusFolderTitle => {
+                    if let Some(fid) = self.launcher.open_folder_id.as_deref()
+                        && let Some(folder) = backend
+                            .state()
+                            .launcher
+                            .folders
+                            .iter()
+                            .find(|f| f.id == fid)
+                    {
+                        self.launcher.folder_title_draft = folder.title.clone();
+                        self.launcher.folder_editing_title = true;
+                        self.ime.visible = true;
+                        self.sonic.emit(SonicCue::TouchPulse);
+                    }
+                }
+                HitAction::LaunchFolderAppIndex(idx) => {
+                    if let Some(fid) = self.launcher.open_folder_id.as_deref()
+                        && let Some(folder) = backend
+                            .state()
+                            .launcher
+                            .folders
+                            .iter()
+                            .find(|f| f.id == fid)
+                        && let Some(pkg) = folder.apps.get(idx).cloned()
+                    {
+                        let label = backend
+                            .state()
+                            .apps
+                            .iter()
+                            .find(|a| a.package == pkg)
+                            .map(|a| a.label.clone())
+                            .unwrap_or_else(|| pkg.clone());
+                        self.launch_app_entry(pkg, label, rect, backend);
+                    }
+                }
+                HitAction::ReloadWeather => {
+                    self.launcher.weather_reloading = !self.launcher.weather_reloading;
+                    self.hud.show("WEATHER", "REFRESHING...", None);
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::RecentsScreenshot => {
+                    backend.send(BridgeCommand::TakeScreenshot);
+                    self.hud.show("SCREENSHOT", "SAVED", None);
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::RecentsSelect => {
+                    self.recents.select_mode = !self.recents.select_mode;
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ClearAllRecents => {
+                    backend.send(BridgeCommand::ClearAllRecents);
+                    self.recents.selected_index = 0;
+                    self.recents.scroll_spring.snap(0.0);
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::FastScrollTrack => {
+                    self.apply_fast_scroll(y, backend);
+                }
                 HitAction::LaunchCamera => {
                     backend.send(BridgeCommand::LaunchCameraSecure);
                     self.sonic.emit(SonicCue::PillTap);
@@ -1416,60 +1901,38 @@ impl DiosShell {
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::LaunchAppIndex(idx) => {
-                    let q = self.app_search_query.trim().to_ascii_lowercase();
-                    let mut apps: Vec<_> = backend
-                        .state()
-                        .apps
-                        .iter()
-                        .filter(|a| q.is_empty() || a.label.to_ascii_lowercase().contains(&q))
-                        .cloned()
-                        .collect();
-                    apps.sort_by(|a, b| a.label.cmp(&b.label));
+                    let apps = filtered_drawer_apps(backend.state(), &self.app_search_query);
                     if let Some(app) = apps.get(idx) {
-                        backend.send(BridgeCommand::LaunchApp(app.package.clone()));
-                        self.sonic.emit(SonicCue::PillTap);
-                        match app.package.as_str() {
-                            "org.dios.dialer" => self.navigate_to(ShellScreen::Dialer),
-                            "org.dios.settings" => self.navigate_to(ShellScreen::Settings),
-                            _ => {
-                                self.wireframe.trigger_open(
-                                    rect,
-                                    app.label.to_uppercase(),
-                                    self.config.motion_mode,
-                                );
-                                self.app_viewport.active_package = app.package.clone();
-                                self.app_viewport.active_label = app.label.to_uppercase();
-                                self.app_viewport.split_secondary_package = None;
-                                self.navigate_to(ShellScreen::AppViewport);
-                            }
-                        }
+                        let pkg = app.package.clone();
+                        let label = app.label.clone();
+                        self.launch_app_entry(pkg, label, rect, backend);
                     }
                 }
                 HitAction::OpenRecentIndex(idx) => {
-                    if let Some(pkg) = backend.state().recent_apps.get(idx).cloned() {
+                    let tasks = effective_recent_tasks(backend.state());
+                    if let Some(task) = tasks.get(idx) {
                         self.recents.focus_index(idx, self.config.motion_mode);
-                        backend.send(BridgeCommand::LaunchApp(pkg.clone()));
-                        self.sonic.emit(SonicCue::PillTap);
-                        match pkg.as_str() {
-                            "org.dios.dialer" => self.navigate_to(ShellScreen::Dialer),
-                            "org.dios.settings" => self.navigate_to(ShellScreen::Settings),
-                            _ => {
-                                self.wireframe.trigger_open(
-                                    rect,
-                                    pkg.clone(),
-                                    self.config.motion_mode,
-                                );
-                                self.app_viewport.active_package = pkg;
-                                self.app_viewport.active_label = "RECENT TASK".to_string();
-                                self.app_viewport.split_secondary_package = None;
-                                self.navigate_to(ShellScreen::AppViewport);
-                            }
+                        if task.task_id > 0 {
+                            backend.send(BridgeCommand::SwitchTask(task.task_id));
+                        } else {
+                            backend.send(BridgeCommand::LaunchApp(task.package.clone()));
                         }
+                        self.launch_app_entry(
+                            task.package.clone(),
+                            task.label.clone(),
+                            rect,
+                            backend,
+                        );
                     }
                 }
                 HitAction::CloseRecentIndex(idx) => {
-                    if let Some(pkg) = backend.state().recent_apps.get(idx).cloned() {
-                        backend.send(BridgeCommand::CloseRecentApp(pkg));
+                    let tasks = effective_recent_tasks(backend.state());
+                    if let Some(task) = tasks.get(idx) {
+                        if task.task_id > 0 {
+                            backend.send(BridgeCommand::CloseTask(task.task_id));
+                        } else {
+                            backend.send(BridgeCommand::CloseRecentApp(task.package.clone()));
+                        }
                         self.sonic.emit(SonicCue::PanelClose);
                     }
                 }
@@ -1887,6 +2350,9 @@ impl DiosShell {
                     self.sonic.emit(SonicCue::NavBack);
                     if self.ime.visible {
                         self.ime.visible = false;
+                        self.launcher.folder_editing_title = false;
+                    } else if self.launcher.is_folder_open() {
+                        self.launcher.close_folder(self.config.motion_mode);
                     } else if self.panels.active != ActivePanel::None {
                         self.panels.close(self.config.motion_mode);
                     } else if self.screen == ShellScreen::Settings
@@ -1981,22 +2447,68 @@ impl DiosShell {
                     &pal,
                     &metrics,
                     state,
-                    &self.deconstructor,
+                    &self.launcher,
+                    &m3_scheme,
                     &mut self.hits,
                 );
+                if self.launcher.drawer_fraction() > 0.01 {
+                    render_app_drawer(
+                        canvas,
+                        &pal,
+                        &metrics,
+                        state,
+                        &mut self.launcher,
+                        &self.app_search_query,
+                        &m3_scheme,
+                        &mut self.hits,
+                    );
+                } else if self.launcher.folder_open_spring.value > 0.01 {
+                    render_open_folder(
+                        canvas,
+                        &pal,
+                        &metrics,
+                        state,
+                        &self.launcher,
+                        &m3_scheme,
+                        &mut self.hits,
+                    );
+                }
             }
             ShellScreen::AppDrawer => {
+                render_homescreen(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    &self.launcher,
+                    &m3_scheme,
+                    &mut self.hits,
+                );
+                if self.launcher.drawer_fraction() < 0.02 && !self.launcher.drawer_dragging {
+                    self.launcher.drawer_spring.snap(1.0);
+                }
                 render_app_drawer(
                     canvas,
                     &pal,
                     &metrics,
                     state,
+                    &mut self.launcher,
                     &self.app_search_query,
+                    &m3_scheme,
                     &mut self.hits,
                 );
             }
             ShellScreen::Recents => {
-                render_recents(canvas, &pal, &metrics, state, &self.recents, &mut self.hits);
+                render_recents(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    &self.launcher,
+                    &mut self.recents,
+                    &m3_scheme,
+                    &mut self.hits,
+                );
             }
             ShellScreen::Dialer => {
                 render_dialer(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
@@ -2929,5 +3441,158 @@ mod tests {
         }
         shell.submit_credential(&mut pat_backend);
         assert!(!pat_backend.state().is_locked());
+    }
+
+    #[test]
+    fn p3_homescreen_drawer_folder_and_recents_flows() {
+        use dios_tokens::Pixel17Display;
+        use dios_widgets::DrawCmd;
+
+        let lw = Pixel17Display::LOGICAL_WIDTH_DP;
+        let lh = Pixel17Display::LOGICAL_HEIGHT_DP;
+        let mut backend = MockBackend::pixel17_launcher_reference(true);
+        let mut shell = DiosShell::default();
+        shell.set_logical_size(lw, lh);
+        let mut canvas = Canvas::new(lw, lh);
+
+        // 1. Homescreen renders zero BackdropBlurRegion so overlays can blur cleanly.
+        shell.screen = ShellScreen::Homescreen;
+        shell.render(&mut canvas, &backend);
+        assert!(
+            !canvas
+                .commands()
+                .iter()
+                .any(|c| matches!(c, DrawCmd::BackdropBlurRegion { .. })),
+            "Homescreen must not emit BackdropBlurRegion"
+        );
+        assert!(canvas.commands().iter().any(|c| matches!(
+            c,
+            DrawCmd::DrawText { text, .. } if text.contains("Fri, Dec 25")
+        )));
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::OpenDrawerSearch)
+        );
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::OpenFolderIndex(_)))
+        );
+
+        // 2. Workspace page switching works in Reduced motion without overshoot.
+        shell.config.motion_mode = MotionMode::Reduced;
+        shell.launcher.set_page(1, MotionMode::Reduced);
+        assert_eq!(shell.launcher.page, 1);
+        assert_eq!(shell.launcher.page_spring.value, 1.0);
+        shell.launcher.set_page(0, MotionMode::Reduced);
+        assert_eq!(shell.launcher.page, 0);
+
+        // 3. Open folder zoom, launch app, tap-outside close, and rename via Enter.
+        shell.render(&mut canvas, &backend);
+        let folder_pos = shell
+            .hits
+            .iter()
+            .find(|h| matches!(h.action, HitAction::OpenFolderIndex(_)))
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(folder_pos.0, folder_pos.1, &mut backend);
+        assert!(shell.launcher.is_folder_open());
+        shell.render(&mut canvas, &backend);
+        assert!(
+            canvas
+                .commands()
+                .iter()
+                .any(|c| matches!(c, DrawCmd::BackdropBlurRegion { .. }))
+        );
+        let title_pos = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::FocusFolderTitle)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(title_pos.0, title_pos.1, &mut backend);
+        assert!(shell.launcher.folder_editing_title);
+        shell.launcher.folder_title_draft = "Pixel Suite".to_string();
+        shell.handle_enter(&mut backend);
+        assert_eq!(backend.state().launcher.folders[0].title, "Pixel Suite");
+        shell.handle_click(20.0, 200.0, &mut backend);
+        assert!(!shell.launcher.is_folder_open());
+
+        // 4. App Drawer continuous fraction, live filter by label & package, clear search.
+        shell
+            .launcher
+            .set_drawer_fraction(0.5, true, MotionMode::Reduced);
+        assert!((shell.launcher.drawer_fraction() - 0.5).abs() < 0.01);
+        shell
+            .launcher
+            .finish_drawer_drag(-500.0, MotionMode::Reduced);
+        assert_eq!(shell.launcher.drawer_fraction(), 1.0);
+        shell.screen = ShellScreen::AppDrawer;
+        shell.app_search_query = "chrome".to_string();
+        let filtered_lbl = filtered_drawer_apps(backend.state(), &shell.app_search_query);
+        assert_eq!(filtered_lbl.len(), 1);
+        assert_eq!(filtered_lbl[0].label, "Chrome");
+        shell.app_search_query = "vending".to_string();
+        let filtered_pkg = filtered_drawer_apps(backend.state(), &shell.app_search_query);
+        assert_eq!(filtered_pkg.len(), 1);
+        assert_eq!(filtered_pkg[0].label, "Play Store");
+        shell.app_search_query.clear();
+        shell.render(&mut canvas, &backend);
+        assert!(canvas.commands().iter().any(|c| matches!(
+            c,
+            DrawCmd::DrawText { text, .. } if text == "All apps"
+        )));
+
+        // 5. Recents carousel, Select toggle, Screenshot, swipe-up dismiss & ClearAll empty state.
+        shell.navigate_to(ShellScreen::Recents);
+        shell.screen = ShellScreen::Recents;
+        shell.pending_screen = None;
+        shell.render(&mut canvas, &backend);
+        let sel_pos = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::RecentsSelect)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(sel_pos.0, sel_pos.1, &mut backend);
+        assert!(shell.recents.select_mode);
+        let shot_pos = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::RecentsScreenshot)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(shot_pos.0, shot_pos.1, &mut backend);
+        assert!(shell.hud.is_visible());
+
+        let initial_tasks = backend.state().launcher.recent_tasks.len();
+        let card_pos = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::OpenRecentIndex(0))
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_pointer_down(card_pos.0, card_pos.1);
+        shell.handle_pointer_move(card_pos.0, card_pos.1 - 150.0, &mut backend);
+        shell.handle_pointer_up(card_pos.0, card_pos.1 - 150.0, &mut backend);
+        assert_eq!(
+            backend.state().launcher.recent_tasks.len(),
+            initial_tasks - 1
+        );
+
+        backend.send(BridgeCommand::ClearAllRecents);
+        shell.render(&mut canvas, &backend);
+        assert!(canvas.commands().iter().any(|c| matches!(
+            c,
+            DrawCmd::DrawText { text, .. } if text.contains("No recent items")
+        )));
     }
 }
