@@ -15,6 +15,6 @@ pub use state::{
     AppEntry, AppVolumeEntry, AudioProState, AudioState, BackTapAction, BatteryState,
     BridgeCommand, BridgeEvent, BtAudioCodec, BtDeviceEntry, CallLogEntry, CallPhase, CallState,
     ContactEntry, DeviceMode, DisplayColorProfile, DisplayProState, GammaCurve, HwCapabilities,
-    NetworkState, NotificationItem, NotificationSilo, PerfProfile, PowerHardwareState,
-    SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
+    MediaSessionState, NetworkState, NotificationItem, NotificationSilo, PerfProfile,
+    PowerHardwareState, SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
 };

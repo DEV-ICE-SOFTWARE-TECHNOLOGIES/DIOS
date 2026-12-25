@@ -3,8 +3,8 @@
 use crate::state::{
     AppEntry, AppVolumeEntry, AudioProState, AudioState, BatteryState, BridgeCommand, BtAudioCodec,
     BtDeviceEntry, CallLogEntry, CallPhase, CallState, ContactEntry, DeviceMode, DisplayProState,
-    HwCapabilities, NetworkState, NotificationItem, NotificationSilo, PowerHardwareState,
-    SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
+    HwCapabilities, MediaSessionState, NetworkState, NotificationItem, NotificationSilo,
+    PowerHardwareState, SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
 };
 
 pub trait SystemBackend {
@@ -34,20 +34,20 @@ impl MockBackend {
             call_accum: 0.0,
             mock_pin: "1234".to_string(),
             state: SystemState {
-                time_label: "21:55".to_string(),
-                date_label: "SUN 13 DEC".to_string(),
+                time_label: "2:01".to_string(),
+                date_label: "Fri, Dec 25".to_string(),
                 locked: false,
-                brightness: 0.72,
+                brightness: 0.42,
                 flashlight: false,
                 torch_level: 0.65,
                 auto_rotate: true,
                 dnd_enabled: false,
                 display_scale: 1.0,
                 battery: BatteryState {
-                    percent: 84,
+                    percent: 36,
                     charging: true,
                     temp_c: 31.4,
-                    wattage_w: 27.8,
+                    wattage_w: 18.5,
                 },
                 network: NetworkState {
                     wifi_enabled: true,
@@ -103,33 +103,81 @@ impl MockBackend {
                 notifications: vec![
                     NotificationItem {
                         id: 1,
-                        app_name: "DIOSDaemon".to_string(),
-                        title: "ZRAM + Schedutil Active".to_string(),
-                        body: "120 Hz adaptive display profile loaded.".to_string(),
-                        timestamp: "21:52".to_string(),
-                        actions: vec!["OPTIMIZE".to_string()],
+                        app_name: "Pixel Setup".to_string(),
+                        title: "App updates are ready".to_string(),
+                        body: "Connect to a network to continue".to_string(),
+                        timestamp: "10m".to_string(),
+                        actions: vec![],
                         inline_reply: None,
-                        silo: NotificationSilo::Live,
+                        silo: NotificationSilo::Direct,
+                        group_key: None,
+                        ongoing: false,
+                        category: Some("setup".to_string()),
                     },
                     NotificationItem {
                         id: 2,
                         app_name: "Messages".to_string(),
-                        title: "DEV-ICE Team".to_string(),
-                        body: "AURA WGSL motion kernel ready for testing.".to_string(),
-                        timestamp: "21:48".to_string(),
-                        actions: vec!["REPLY".to_string(), "MARK READ".to_string()],
+                        title: "DEV-ICE Team 🚀".to_string(),
+                        body: "M3E Shade & Umlaute (ÄÖÜäöüß) bereit! 🎉".to_string(),
+                        timestamp: "9m".to_string(),
+                        actions: vec!["Reply".to_string(), "Mark as read".to_string()],
                         inline_reply: None,
                         silo: NotificationSilo::Direct,
+                        group_key: Some("grp_msg".to_string()),
+                        ongoing: false,
+                        category: Some("msg".to_string()),
                     },
                     NotificationItem {
                         id: 3,
-                        app_name: "System".to_string(),
-                        title: "FBE Keystore Verified".to_string(),
-                        body: "SELinux enforcing & hardware keystore active.".to_string(),
-                        timestamp: "21:30".to_string(),
-                        actions: vec!["DETAILS".to_string()],
+                        app_name: "Android System".to_string(),
+                        title: "USB debugging connected".to_string(),
+                        body: "Tap to turn off USB debugging".to_string(),
+                        timestamp: "9m".to_string(),
+                        actions: vec![],
+                        inline_reply: None,
+                        silo: NotificationSilo::Live,
+                        group_key: Some("grp_sys".to_string()),
+                        ongoing: true,
+                        category: Some("usb".to_string()),
+                    },
+                    NotificationItem {
+                        id: 4,
+                        app_name: "Now Playing".to_string(),
+                        title: "Try the new Now Playing app 🎵".to_string(),
+                        body: "Now Playing has a new home. Your settings, song history, and other features can be found in the dedicated app.".to_string(),
+                        timestamp: "10m".to_string(),
+                        actions: vec![],
+                        inline_reply: None,
+                        silo: NotificationSilo::Live,
+                        group_key: Some("grp_sys".to_string()),
+                        ongoing: false,
+                        category: Some("media".to_string()),
+                    },
+                    NotificationItem {
+                        id: 5,
+                        app_name: "Google Play Protect".to_string(),
+                        title: "Google Play Protect is turned on".to_string(),
+                        body: "This feature protects your device from harmful apps".to_string(),
+                        timestamp: "10m".to_string(),
+                        actions: vec![],
                         inline_reply: None,
                         silo: NotificationSilo::Silent,
+                        group_key: Some("grp_silent".to_string()),
+                        ongoing: false,
+                        category: Some("security".to_string()),
+                    },
+                    NotificationItem {
+                        id: 6,
+                        app_name: "Android System".to_string(),
+                        title: "Charging this device via USB".to_string(),
+                        body: "Tap for more options".to_string(),
+                        timestamp: "10m".to_string(),
+                        actions: vec![],
+                        inline_reply: None,
+                        silo: NotificationSilo::Silent,
+                        group_key: Some("grp_silent".to_string()),
+                        ongoing: true,
+                        category: Some("usb".to_string()),
                     },
                 ],
                 call: CallState {
@@ -297,6 +345,21 @@ impl MockBackend {
                 power_hw: PowerHardwareState::default(),
                 sensors_hw: SensorHardwareState::default(),
                 device_mode: DeviceMode::Normal,
+                battery_saver: false,
+                location_enabled: true,
+                quick_share_enabled: false,
+                alarm_active: false,
+                dark_theme: true,
+                build_label: "17 (CP4A.261205.010)".to_string(),
+                media: MediaSessionState {
+                    active: true,
+                    title: "Midnight Signals".to_string(),
+                    artist: "DEV-ICE Radio".to_string(),
+                    app_name: "Music".to_string(),
+                    output_device: "SONY WH-1000XM5".to_string(),
+                    playing: true,
+                    progress: 0.42,
+                },
             },
         }
     }
@@ -304,6 +367,32 @@ impl MockBackend {
     pub fn new_locked() -> Self {
         let mut backend = Self::new();
         backend.state.locked = true;
+        backend
+    }
+
+    /// Reference snapshot tuned for 1:1 visual comparison against
+    /// `refs/pixel17-dump/screenshots/{02,05,06,12}_*.png`.
+    pub fn pixel17_reference(is_dark: bool, include_media: bool) -> Self {
+        let mut backend = Self::new();
+        backend.state.dark_theme = is_dark;
+        backend.state.network.wifi_enabled = false;
+        backend.state.network.wifi_ssid = None;
+        backend.state.network.bluetooth_enabled = false;
+        backend.state.network.mobile_data_enabled = false;
+        backend.state.network.sim_carrier = "No service".to_string();
+        backend.state.network.cellular_type = String::new();
+        backend.state.auto_rotate = false;
+        backend.state.flashlight = false;
+        backend.state.battery_saver = false;
+        backend.state.quick_share_enabled = false;
+        backend.state.dnd_enabled = false;
+        backend.state.brightness = 0.42;
+        backend.state.battery.percent = 36;
+        backend.state.battery.charging = true;
+        backend.state.media.active = include_media;
+        backend.state.telemetry.cam_active = false;
+        backend.state.telemetry.mic_active = false;
+        backend.state.telemetry.gps_active = false;
         backend
     }
 }
@@ -454,6 +543,42 @@ impl SystemBackend for MockBackend {
                 self.state.device_mode = mode;
                 self.state.dnd_enabled = matches!(mode, DeviceMode::Dnd | DeviceMode::Bedtime);
             }
+            BridgeCommand::SetBatterySaver(on) => {
+                self.state.battery_saver = on;
+            }
+            BridgeCommand::SetLocationEnabled(on) => {
+                self.state.location_enabled = on;
+                self.state.telemetry.gps_active = on;
+            }
+            BridgeCommand::SetQuickShare(on) => {
+                self.state.quick_share_enabled = on;
+            }
+            BridgeCommand::SetDarkTheme(on) => {
+                self.state.dark_theme = on;
+            }
+            BridgeCommand::ClearSilentNotifications => {
+                self.state
+                    .notifications
+                    .retain(|n| n.silo != NotificationSilo::Silent);
+            }
+            BridgeCommand::MediaTogglePlayPause => {
+                if self.state.media.active {
+                    self.state.media.playing = !self.state.media.playing;
+                }
+            }
+            BridgeCommand::MediaNext => {
+                if self.state.media.active {
+                    self.state.media.progress = 0.0;
+                    self.state.media.title = "Pulse Horizon".to_string();
+                }
+            }
+            BridgeCommand::MediaPrev => {
+                if self.state.media.active {
+                    self.state.media.progress = 0.0;
+                    self.state.media.title = "Midnight Signals".to_string();
+                }
+            }
+            BridgeCommand::OpenPowerMenu => {}
             BridgeCommand::ToggleCamKillSwitch => {
                 self.state.telemetry.cam_kill_switch = !self.state.telemetry.cam_kill_switch;
                 if self.state.telemetry.cam_kill_switch {
@@ -676,5 +801,51 @@ mod tests {
         let parsed: SystemState = serde_json::from_str(&json).expect("deserialize state");
         assert_eq!(parsed.power_hw.charge_limit_pct, 80);
         assert_eq!(parsed.device_mode, DeviceMode::Bedtime);
+    }
+
+    #[test]
+    fn p1_legacy_json_deserializes_with_defaults_and_new_commands_work() {
+        let mut backend = MockBackend::new();
+        let mut val: serde_json::Value =
+            serde_json::to_value(backend.state()).expect("state to value");
+        if let Some(obj) = val.as_object_mut() {
+            for k in [
+                "battery_saver",
+                "location_enabled",
+                "quick_share_enabled",
+                "alarm_active",
+                "dark_theme",
+                "build_label",
+                "media",
+            ] {
+                obj.remove(k);
+            }
+        }
+        let legacy: SystemState = serde_json::from_value(val).expect("legacy json deserializes");
+        assert!(!legacy.battery_saver);
+        assert!(!legacy.media.active);
+        assert!(legacy.build_label.is_empty());
+
+        backend.send(BridgeCommand::SetBatterySaver(true));
+        backend.send(BridgeCommand::SetLocationEnabled(false));
+        backend.send(BridgeCommand::SetQuickShare(true));
+        backend.send(BridgeCommand::SetDarkTheme(false));
+        assert!(backend.state().battery_saver);
+        assert!(!backend.state().location_enabled);
+        assert!(backend.state().quick_share_enabled);
+        assert!(!backend.state().dark_theme);
+
+        backend.send(BridgeCommand::MediaTogglePlayPause);
+        assert!(!backend.state().media.playing);
+        let before = backend.state().notifications.len();
+        backend.send(BridgeCommand::ClearSilentNotifications);
+        assert!(backend.state().notifications.len() < before);
+        assert!(
+            backend
+                .state()
+                .notifications
+                .iter()
+                .all(|n| n.silo != NotificationSilo::Silent)
+        );
     }
 }

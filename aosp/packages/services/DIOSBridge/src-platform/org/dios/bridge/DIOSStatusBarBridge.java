@@ -210,10 +210,12 @@ public final class DIOSStatusBarBridge extends IStatusBar.Stub {
 
     @Override
     public void showGlobalActionsMenu() {
+        hub.onStatusBarCommand("showPowerMenu");
     }
 
     @Override
     public void showOrHideGlobalActionsMenu() {
+        hub.onStatusBarCommand("showPowerMenu");
     }
 
     @Override

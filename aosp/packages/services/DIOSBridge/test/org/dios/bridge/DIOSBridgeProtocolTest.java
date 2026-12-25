@@ -99,6 +99,18 @@ public final class DIOSBridgeProtocolTest {
                 "{\"ConnectWifi\":{\"ssid\":\"DIOS-LAB\",\"password\":\"secret\"}}");
         assertTrue("ConnectWifi".equals(conn.name) && "DIOS-LAB".equals(conn.strArg)
                 && "secret".equals(conn.textArg), "ConnectWifi");
+
+        DIOSBridgeProtocol.ParsedCommand saver = DIOSBridgeProtocol.parseCommand("{\"SetBatterySaver\":true}");
+        assertTrue("SetBatterySaver".equals(saver.name) && saver.boolArg, "SetBatterySaver");
+
+        DIOSBridgeProtocol.ParsedCommand dark = DIOSBridgeProtocol.parseCommand("{\"SetDarkTheme\":false}");
+        assertTrue("SetDarkTheme".equals(dark.name) && !dark.boolArg, "SetDarkTheme");
+
+        DIOSBridgeProtocol.ParsedCommand clearSilent = DIOSBridgeProtocol.parseCommand("\"ClearSilentNotifications\"");
+        assertTrue("ClearSilentNotifications".equals(clearSilent.name), "ClearSilentNotifications");
+
+        DIOSBridgeProtocol.ParsedCommand play = DIOSBridgeProtocol.parseCommand("\"MediaTogglePlayPause\"");
+        assertTrue("MediaTogglePlayPause".equals(play.name), "MediaTogglePlayPause");
     }
 
     private static void testEncodeBridgeEvents() throws IOException {
@@ -114,6 +126,10 @@ public final class DIOSBridgeProtocolTest {
         assertTrue(stateJson.contains("\"power_hw\":"), "power_hw field");
         assertTrue(stateJson.contains("\"sensors_hw\":"), "sensors_hw field");
         assertTrue(stateJson.contains("\"device_mode\":\"Normal\""), "device_mode field");
+        assertTrue(stateJson.contains("\"build_label\":\"17 (CP4A.261205.010)\""), "build_label field");
+        assertTrue(stateJson.contains("\"media\":{\"active\":true"), "media field");
+        assertTrue(stateJson.contains("\"silo\":\"Direct\""), "notif silo field");
+        assertTrue(stateJson.contains("\"ongoing\":false"), "notif ongoing field");
 
         String imeJson = DIOSBridgeProtocol.encodeImeVisibilityEvent(true);
         assertTrue("{\"ImeVisibilityChanged\":true}".equals(imeJson), "ImeVisibilityChanged");
@@ -140,6 +156,13 @@ public final class DIOSBridgeProtocolTest {
         s.telemetry.ramTotalMb = 8192;
         s.telemetry.refreshHz = 120;
         s.telemetry.zramEnabled = true;
+        s.deviceMode = "Normal";
+        s.buildLabel = "17 (CP4A.261205.010)";
+        s.media.active = true;
+        s.media.title = "Midnight Signals";
+        s.media.artist = "DEV-ICE";
+        s.media.playing = true;
+        s.media.progress = 0.4f;
 
         DIOSBridgeProtocol.AppRecord app = new DIOSBridgeProtocol.AppRecord();
         app.pkg = "org.dios.dialer";
@@ -154,6 +177,8 @@ public final class DIOSBridgeProtocolTest {
         notif.body = "Bridge online";
         notif.timestamp = "22:29";
         notif.actions.add("REPLY");
+        notif.silo = "Direct";
+        notif.ongoing = false;
         s.notifications.add(notif);
         return s;
     }

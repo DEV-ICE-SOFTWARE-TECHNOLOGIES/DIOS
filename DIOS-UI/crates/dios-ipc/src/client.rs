@@ -381,6 +381,9 @@ mod tests {
                     actions: vec![],
                     inline_reply: None,
                     silo: crate::state::NotificationSilo::Silent,
+                    group_key: None,
+                    ongoing: false,
+                    category: None,
                 }))
                 .expect("encode notif"),
             )

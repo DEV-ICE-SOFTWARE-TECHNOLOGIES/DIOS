@@ -2,8 +2,10 @@ package org.dios.bridge;
 
 import android.app.KeyguardManager;
 import android.app.NotificationManager;
+import android.app.UiModeManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -15,9 +17,14 @@ import android.hardware.SensorManager;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraManager;
 import android.hardware.display.DisplayManager;
+import android.location.LocationManager;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.MediaMetadata;
 import android.media.Spatializer;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
 import android.net.ConnectivityManager;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
@@ -28,6 +35,7 @@ import android.net.wifi.WifiManager;
 import android.nfc.NfcAdapter;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.PowerManager;
 import android.provider.CallLog;
 import android.provider.ContactsContract;
 import android.provider.Settings;
@@ -78,6 +86,7 @@ public final class DIOSStateCollector {
     public volatile String deviceMode = "Normal";
     public volatile boolean vpnActive;
     public volatile String privateDns = "AUTO";
+    public volatile boolean quickShareEnabled;
 
     public DIOSStateCollector(Context context) {
         this.context = context.getApplicationContext();
@@ -177,7 +186,63 @@ public final class DIOSStateCollector {
         s.telemetry.zramEnabled = readZramEnabled();
 
         collectHwCapabilitiesAndProState(s);
+        collectPixel17P1State(s);
         return s;
+    }
+
+    private void collectPixel17P1State(DIOSBridgeProtocol.StateSnapshot s) {
+        s.buildLabel = Build.VERSION.RELEASE + " (" + Build.ID + ")";
+        s.quickShareEnabled = quickShareEnabled;
+        try {
+            PowerManager pm = context.getSystemService(PowerManager.class);
+            if (pm != null) {
+                s.batterySaver = pm.isPowerSaveMode();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            LocationManager lm = context.getSystemService(LocationManager.class);
+            if (lm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                s.locationEnabled = lm.isLocationEnabled();
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            UiModeManager ui = context.getSystemService(UiModeManager.class);
+            if (ui != null) {
+                s.darkTheme = ui.getNightMode() == UiModeManager.MODE_NIGHT_YES;
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            MediaSessionManager msm = context.getSystemService(MediaSessionManager.class);
+            if (msm != null) {
+                ComponentName nls = new ComponentName(context, DIOSNotificationService.class);
+                List<MediaController> controllers = msm.getActiveSessions(nls);
+                if (controllers != null && !controllers.isEmpty()) {
+                    MediaController mc = controllers.get(0);
+                    MediaMetadata meta = mc.getMetadata();
+                    PlaybackState pb = mc.getPlaybackState();
+                    s.media.active = true;
+                    if (meta != null) {
+                        CharSequence title = meta.getText(MediaMetadata.METADATA_KEY_TITLE);
+                        CharSequence artist = meta.getText(MediaMetadata.METADATA_KEY_ARTIST);
+                        s.media.title = title != null ? title.toString() : "";
+                        s.media.artist = artist != null ? artist.toString() : "";
+                        long dur = meta.getLong(MediaMetadata.METADATA_KEY_DURATION);
+                        if (dur > 0 && pb != null) {
+                            s.media.progress = Math.max(0.0f, Math.min(1.0f, pb.getPosition() / (float) dur));
+                        }
+                    }
+                    s.media.appName = mc.getPackageName() != null ? mc.getPackageName() : "";
+                    s.media.playing = pb != null && pb.getState() == PlaybackState.STATE_PLAYING;
+                    s.media.outputDevice = s.hwCaps.btConnectedDevice != null
+                            ? s.hwCaps.btConnectedDevice
+                            : "Phone speaker";
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     public DIOSBridgeProtocol.TelemetryRecord collectTelemetryOnly() {

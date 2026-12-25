@@ -64,6 +64,32 @@ pub enum NotificationSilo {
     Silent,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MediaSessionState {
+    pub active: bool,
+    pub title: String,
+    pub artist: String,
+    pub app_name: String,
+    pub output_device: String,
+    pub playing: bool,
+    pub progress: f32,
+}
+
+impl Default for MediaSessionState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            title: String::new(),
+            artist: String::new(),
+            app_name: String::new(),
+            output_device: String::new(),
+            playing: false,
+            progress: 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationItem {
     pub id: u64,
@@ -75,6 +101,12 @@ pub struct NotificationItem {
     pub inline_reply: Option<String>,
     #[serde(default)]
     pub silo: NotificationSilo,
+    #[serde(default)]
+    pub group_key: Option<String>,
+    #[serde(default)]
+    pub ongoing: bool,
+    #[serde(default)]
+    pub category: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -548,6 +580,20 @@ pub struct SystemState {
     pub sensors_hw: SensorHardwareState,
     #[serde(default)]
     pub device_mode: DeviceMode,
+    #[serde(default)]
+    pub battery_saver: bool,
+    #[serde(default)]
+    pub location_enabled: bool,
+    #[serde(default)]
+    pub quick_share_enabled: bool,
+    #[serde(default)]
+    pub alarm_active: bool,
+    #[serde(default)]
+    pub dark_theme: bool,
+    #[serde(default)]
+    pub build_label: String,
+    #[serde(default)]
+    pub media: MediaSessionState,
 }
 
 impl SystemState {
@@ -626,6 +672,13 @@ impl SystemState {
             power_hw: PowerHardwareState::default(),
             sensors_hw: SensorHardwareState::default(),
             device_mode: DeviceMode::Normal,
+            battery_saver: false,
+            location_enabled: false,
+            quick_share_enabled: false,
+            alarm_active: false,
+            dark_theme: true,
+            build_label: "17 (CP4A.261205.010)".to_string(),
+            media: MediaSessionState::default(),
         }
     }
 }
@@ -687,6 +740,15 @@ pub enum BridgeCommand {
     SetPocketGuard(bool),
     SetHapticStrength(f32),
     SetDeviceMode(DeviceMode),
+    SetBatterySaver(bool),
+    SetLocationEnabled(bool),
+    SetQuickShare(bool),
+    SetDarkTheme(bool),
+    ClearSilentNotifications,
+    MediaTogglePlayPause,
+    MediaNext,
+    MediaPrev,
+    OpenPowerMenu,
     ToggleCamKillSwitch,
     ToggleMicKillSwitch,
     ToggleGpsKillSwitch,

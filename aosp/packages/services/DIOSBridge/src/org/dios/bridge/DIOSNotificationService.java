@@ -81,6 +81,40 @@ public final class DIOSNotificationService extends NotificationListenerService {
         }
     }
 
+    public static void clearSilent() {
+        DIOSNotificationService svc = activeInstance;
+        if (svc == null) {
+            return;
+        }
+        try {
+            StatusBarNotification[] active = svc.getActiveNotifications();
+            if (active == null) {
+                return;
+            }
+            for (StatusBarNotification sbn : active) {
+                if (sbn != null && "Silent".equals(classifySilo(sbn))) {
+                    svc.cancelNotification(sbn.getKey());
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String classifySilo(StatusBarNotification sbn) {
+        Notification n = sbn.getNotification();
+        if (n == null) {
+            return "Silent";
+        }
+        if (Notification.CATEGORY_MESSAGE.equals(n.category)
+                || Notification.CATEGORY_CALL.equals(n.category)) {
+            return "Direct";
+        }
+        if (sbn.isOngoing() || n.priority >= Notification.PRIORITY_DEFAULT) {
+            return "Live";
+        }
+        return "Silent";
+    }
+
     public static void sendInlineReply(long id, String text) {
         StatusBarNotification sbn = BY_ID.get(id);
         DIOSNotificationService svc = activeInstance;
@@ -137,7 +171,13 @@ public final class DIOSNotificationService extends NotificationListenerService {
         DIOSBridgeProtocol.NotificationRecord rec = new DIOSBridgeProtocol.NotificationRecord();
         rec.id = computeStableId(sbn.getKey());
         rec.appName = resolveAppLabel(sbn.getPackageName());
+        rec.groupKey = sbn.getGroupKey();
+        rec.ongoing = sbn.isOngoing();
+        rec.silo = classifySilo(sbn);
         Notification n = sbn.getNotification();
+        if (n != null) {
+            rec.category = n.category;
+        }
         if (n != null && n.extras != null) {
             CharSequence title = n.extras.getCharSequence(Notification.EXTRA_TITLE);
             CharSequence text = n.extras.getCharSequence(Notification.EXTRA_TEXT);

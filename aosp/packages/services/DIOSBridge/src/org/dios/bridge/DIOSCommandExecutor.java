@@ -1,6 +1,7 @@
 package org.dios.bridge;
 
 import android.app.NotificationManager;
+import android.app.UiModeManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
@@ -23,6 +24,7 @@ import android.provider.MediaStore;
 import android.provider.Settings;
 import android.telecom.TelecomManager;
 import android.util.Log;
+import android.view.KeyEvent;
 
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -257,6 +259,15 @@ public final class DIOSCommandExecutor {
                 setDnd(dnd);
                 forwardToDiosd("{\"cmd\":\"SetDeviceMode\",\"mode\":\"" + cmd.strArg + "\"}");
             }
+            case "SetBatterySaver" -> openSettingsPanel(Settings.ACTION_BATTERY_SAVER_SETTINGS);
+            case "SetLocationEnabled" -> openSettingsPanel(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+            case "SetQuickShare" -> collector.quickShareEnabled = cmd.boolArg;
+            case "SetDarkTheme" -> setDarkTheme(cmd.boolArg);
+            case "ClearSilentNotifications" -> DIOSNotificationService.clearSilent();
+            case "MediaTogglePlayPause" -> dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            case "MediaNext" -> dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT);
+            case "MediaPrev" -> dispatchMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS);
+            case "OpenPowerMenu" -> hub.onStatusBarCommand("showPowerMenu");
             case "LaunchApp" -> launchApp(cmd.strArg, hub);
             case "CloseRecentApp" -> hub.removeRecentApp(cmd.strArg);
             case "LaunchCameraSecure" -> launchCameraSecure();
@@ -374,6 +385,29 @@ public final class DIOSCommandExecutor {
                 nm.setInterruptionFilter(enabled
                         ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
                         : NotificationManager.INTERRUPTION_FILTER_ALL);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void setDarkTheme(boolean enabled) {
+        try {
+            UiModeManager ui = context.getSystemService(UiModeManager.class);
+            if (ui != null) {
+                ui.setNightMode(enabled
+                        ? UiModeManager.MODE_NIGHT_YES
+                        : UiModeManager.MODE_NIGHT_NO);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void dispatchMediaKey(int keyCode) {
+        try {
+            AudioManager am = context.getSystemService(AudioManager.class);
+            if (am != null) {
+                am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, keyCode));
+                am.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, keyCode));
             }
         } catch (Exception ignored) {
         }

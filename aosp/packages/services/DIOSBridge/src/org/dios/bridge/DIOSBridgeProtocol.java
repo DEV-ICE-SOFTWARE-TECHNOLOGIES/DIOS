@@ -31,6 +31,20 @@ public final class DIOSBridgeProtocol {
         public String timestamp = "";
         public final List<String> actions = new ArrayList<>();
         public String inlineReply;
+        public String silo = "Silent";
+        public String groupKey;
+        public boolean ongoing;
+        public String category;
+    }
+
+    public static final class MediaRecord {
+        public boolean active;
+        public String title = "";
+        public String artist = "";
+        public String appName = "";
+        public String outputDevice = "";
+        public boolean playing;
+        public float progress;
     }
 
     public static final class ContactRecord {
@@ -203,6 +217,13 @@ public final class DIOSBridgeProtocol {
         public final PowerHwRecord powerHw = new PowerHwRecord();
         public final SensorsHwRecord sensorsHw = new SensorsHwRecord();
         public String deviceMode = "Normal";
+        public boolean batterySaver;
+        public boolean locationEnabled;
+        public boolean quickShareEnabled;
+        public boolean alarmActive;
+        public boolean darkTheme = true;
+        public String buildLabel = "";
+        public final MediaRecord media = new MediaRecord();
     }
 
     public static final class ParsedCommand {
@@ -338,6 +359,10 @@ public final class DIOSBridgeProtocol {
             case "SetNotifLedPulse":
             case "SetFlipToShhh":
             case "SetPocketGuard":
+            case "SetBatterySaver":
+            case "SetLocationEnabled":
+            case "SetQuickShare":
+            case "SetDarkTheme":
                 if (!(val instanceof Boolean b)) {
                     throw new IOException("Expected boolean for " + variant);
                 }
@@ -679,6 +704,26 @@ public final class DIOSBridgeProtocol {
 
         sb.append(",\"device_mode\":");
         appendJsonString(sb, s.deviceMode);
+        sb.append(",\"battery_saver\":").append(s.batterySaver)
+                .append(",\"location_enabled\":").append(s.locationEnabled)
+                .append(",\"quick_share_enabled\":").append(s.quickShareEnabled)
+                .append(",\"alarm_active\":").append(s.alarmActive)
+                .append(",\"dark_theme\":").append(s.darkTheme)
+                .append(",\"build_label\":");
+        appendJsonString(sb, s.buildLabel);
+        sb.append(",\"media\":{")
+                .append("\"active\":").append(s.media.active)
+                .append(",\"title\":");
+        appendJsonString(sb, s.media.title);
+        sb.append(",\"artist\":");
+        appendJsonString(sb, s.media.artist);
+        sb.append(",\"app_name\":");
+        appendJsonString(sb, s.media.appName);
+        sb.append(",\"output_device\":");
+        appendJsonString(sb, s.media.outputDevice);
+        sb.append(",\"playing\":").append(s.media.playing)
+                .append(",\"progress\":").append(fmtFloat(s.media.progress))
+                .append('}');
         sb.append('}');
     }
 
@@ -702,6 +747,21 @@ public final class DIOSBridgeProtocol {
             sb.append("null");
         } else {
             appendJsonString(sb, n.inlineReply);
+        }
+        sb.append(",\"silo\":");
+        appendJsonString(sb, n.silo != null ? n.silo : "Silent");
+        sb.append(",\"group_key\":");
+        if (n.groupKey == null) {
+            sb.append("null");
+        } else {
+            appendJsonString(sb, n.groupKey);
+        }
+        sb.append(",\"ongoing\":").append(n.ongoing);
+        sb.append(",\"category\":");
+        if (n.category == null) {
+            sb.append("null");
+        } else {
+            appendJsonString(sb, n.category);
         }
         sb.append('}');
     }
