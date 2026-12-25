@@ -1,5 +1,6 @@
-//! DIOS Desktop Simulator (`winit` + `wgpu` + `fontdue`) and headless `1440x3120` PNG exporter.
+//! DIOS Desktop Simulator (`winit` + `wgpu` + `cosmic-text`) and headless Pixel-17 PNG exporter.
 
+mod p0_showcase;
 mod png_encode;
 
 use std::path::Path;
@@ -7,9 +8,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use dios_ipc::MockBackend;
-use dios_render::DiosRenderer;
+use dios_render::{DiosRenderer, generate_warm_amber_wallpaper};
 use dios_shell::{DiosShell, ShellConfig, ShellScreen, settings::SettingsDomain};
-use dios_tokens::{Ibm2xGrid, MotionMode, ThemeId, ViewportPreset};
+use dios_tokens::{MotionMode, Pixel17Display, Pixel17DisplayMode, Rgba, ThemeId, ViewportPreset};
 use dios_widgets::Canvas;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -36,6 +37,15 @@ fn main() {
         while i < args.len() {
             match args[i].as_str() {
                 "--render-dir" => i += 1,
+                "--preset" => {
+                    i += 1;
+                    let slug = args.get(i).expect("--preset requires value");
+                    let mode = Pixel17DisplayMode::from_slug(slug)
+                        .expect("valid preset (pixel17-fhd|pixel17-qhd)");
+                    let (pw, ph) = mode.dimensions_px();
+                    width = pw;
+                    height = ph;
+                }
                 "--width" | "-w" => {
                     i += 1;
                     width = args
@@ -102,8 +112,8 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
     let (device, queue) = create_headless_device();
 
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
-    let mut renderer = DiosRenderer::new(&device, format);
-    let scale = Ibm2xGrid::dp_for_resolution(width, height);
+    let mut renderer = DiosRenderer::new_with_queue(&device, &queue, format);
+    let scale = Pixel17Display::scale_for_resolution(width, height);
     let logical_w = width as f32 / scale;
     let logical_h = height as f32 / scale;
     renderer.set_scale_factor(scale);
@@ -246,6 +256,136 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         shell.screen = ShellScreen::Settings;
         render_to_png("settings.png", &mut shell, &mut backend);
     }
+
+    // 5. P0 Showcase (Dual-Kawase 34dp Blur + SDF Morph + cosmic-text + RGBA Wallpaper/Icons)
+    let wp_rgba = generate_warm_amber_wallpaper(540, 1170);
+    renderer.set_wallpaper_rgba(&device, &queue, 540, 1170, &wp_rgba);
+    let icon_ids = [
+        renderer.upload_texture_rgba(
+            &device,
+            &queue,
+            96,
+            96,
+            &p0_showcase::generate_test_icon(
+                96,
+                Rgba::from_rgb_hex(0x3B82F6),
+                Rgba::from_rgb_hex(0x1D4ED8),
+                Rgba::rgb(255, 255, 255),
+                0,
+            ),
+        ),
+        renderer.upload_texture_rgba(
+            &device,
+            &queue,
+            96,
+            96,
+            &p0_showcase::generate_test_icon(
+                96,
+                Rgba::from_rgb_hex(0xF59E0B),
+                Rgba::from_rgb_hex(0xB45309),
+                Rgba::rgb(255, 255, 255),
+                1,
+            ),
+        ),
+        renderer.upload_texture_rgba(
+            &device,
+            &queue,
+            96,
+            96,
+            &p0_showcase::generate_test_icon(
+                96,
+                Rgba::from_rgb_hex(0x10B981),
+                Rgba::from_rgb_hex(0x047857),
+                Rgba::rgb(255, 255, 255),
+                2,
+            ),
+        ),
+        renderer.upload_texture_rgba(
+            &device,
+            &queue,
+            96,
+            96,
+            &p0_showcase::generate_test_icon(
+                96,
+                Rgba::from_rgb_hex(0x8B5CF6),
+                Rgba::from_rgb_hex(0x5B21B6),
+                Rgba::rgb(255, 255, 255),
+                3,
+            ),
+        ),
+    ];
+
+    for (filename, is_dark) in [
+        ("p0_showcase_dark.png", true),
+        ("p0_showcase_light.png", false),
+    ] {
+        let canvas =
+            p0_showcase::build_p0_showcase_canvas(logical_w, logical_h, is_dark, &icon_ids);
+        let dummy_bg = DiosShell::default().aura_bg.to_uniforms(
+            logical_w,
+            logical_h,
+            ThemeId::Gray100.palette(),
+            is_dark,
+            MotionMode::Expressive,
+        );
+        renderer.render_frame(&device, &queue, &view, &dummy_bg, &canvas);
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("copy_p0_png_encoder"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        device.poll(wgpu::Maintain::Wait);
+        rx.recv().expect("map recv").expect("map buffer");
+
+        let mapped = slice.get_mapped_range();
+        let mut rgba = Vec::with_capacity((unpadded_bytes_per_row * height) as usize);
+        for row in 0..height as usize {
+            let start = row * (padded_bytes_per_row as usize);
+            let end = start + (unpadded_bytes_per_row as usize);
+            rgba.extend_from_slice(&mapped[start..end]);
+        }
+        drop(mapped);
+        staging.unmap();
+
+        let dest = out_dir.join(filename);
+        png_encode::save_rgba_png(&dest, width, height, &rgba).expect("write p0 png");
+        println!(
+            "Rendered P0 Showcase ({}x{}, scale={:.3}, dark={}) -> {}",
+            width,
+            height,
+            scale,
+            is_dark,
+            dest.display()
+        );
+    }
+    renderer.clear_wallpaper();
 }
 
 fn run_smoke_test() {
@@ -344,8 +484,98 @@ fn run_smoke_test() {
         shell.settings.modified_only = false;
     }
 
+    // Verify P0 Showcase (Dual-Kawase blur + SDF morph + cosmic-text + RGBA textures)
+    // across both Pixel 7 Pro presets (1080x2340 @ 2.625x and 1440x3120 @ 3.5x).
+    let wp_rgba = generate_warm_amber_wallpaper(270, 585);
+    renderer.set_wallpaper_rgba(&device, &queue, 270, 585, &wp_rgba);
+    let icon_ids = [
+        renderer.upload_texture_rgba(
+            &device,
+            &queue,
+            48,
+            48,
+            &p0_showcase::generate_test_icon(
+                48,
+                Rgba::from_rgb_hex(0x3B82F6),
+                Rgba::from_rgb_hex(0x1D4ED8),
+                Rgba::rgb(255, 255, 255),
+                0,
+            ),
+        ),
+        renderer.upload_texture_rgba(
+            &device,
+            &queue,
+            48,
+            48,
+            &p0_showcase::generate_test_icon(
+                48,
+                Rgba::from_rgb_hex(0xF59E0B),
+                Rgba::from_rgb_hex(0xB45309),
+                Rgba::rgb(255, 255, 255),
+                1,
+            ),
+        ),
+        renderer.upload_texture_rgba(
+            &device,
+            &queue,
+            48,
+            48,
+            &p0_showcase::generate_test_icon(
+                48,
+                Rgba::from_rgb_hex(0x10B981),
+                Rgba::from_rgb_hex(0x047857),
+                Rgba::rgb(255, 255, 255),
+                2,
+            ),
+        ),
+        renderer.upload_texture_rgba(
+            &device,
+            &queue,
+            48,
+            48,
+            &p0_showcase::generate_test_icon(
+                48,
+                Rgba::from_rgb_hex(0x8B5CF6),
+                Rgba::from_rgb_hex(0x5B21B6),
+                Rgba::rgb(255, 255, 255),
+                3,
+            ),
+        ),
+    ];
+    for mode in [Pixel17DisplayMode::Fhd420, Pixel17DisplayMode::Qhd560] {
+        let (pw, ph) = mode.dimensions_px();
+        let scale = mode.density_scale();
+        let (lw, lh) = mode.logical_viewport_dp();
+        renderer.set_scale_factor(scale);
+        renderer.set_target_size(pw, ph);
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("smoke_p0_target"),
+            size: wgpu::Extent3d {
+                width: pw,
+                height: ph,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        for is_dark in [true, false] {
+            let p0_canvas = p0_showcase::build_p0_showcase_canvas(lw, lh, is_dark, &icon_ids);
+            let bg_u =
+                shell
+                    .aura_bg
+                    .to_uniforms(lw, lh, shell.palette(), is_dark, MotionMode::Expressive);
+            renderer.render_frame(&device, &queue, &view, &bg_u, &p0_canvas);
+        }
+    }
+    renderer.clear_wallpaper();
+
     println!(
-        "DIOS-DESKTOP SMOKE TEST OK (3 viewports + 4 IBM palettes + 5-domain settings + AOD/Viewport/XRay/Pie + WGSL)"
+        "DIOS-DESKTOP SMOKE TEST OK (3 viewports + 4 IBM palettes + 5-domain settings + Pixel-17 P0 showcase Dual-Kawase/SDF/cosmic-text/RGBA)"
     );
 }
 
