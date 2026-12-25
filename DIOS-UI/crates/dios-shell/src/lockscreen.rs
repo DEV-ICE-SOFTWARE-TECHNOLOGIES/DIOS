@@ -1,15 +1,19 @@
-//! Clean AURA Living Lockscreen: Clock + Date hero, 1 swipeable Carbon widget card,
-//! compact notifications, and bottom Flashlight / Fingerprint / Camera anchors.
+//! Stock Pixel Android 17 Lockscreen, Notification Shelf, Media Chip & M3E Bouncer (Stufe 1 parity).
+//!
+//! Grounded directly in `refs/pixel17-dump/screenshots/01_lockscreen.png` and
+//! `ui-xml/01_lockscreen.xml`. Zero Stage-2 Carbon/AURA widgets, accent rails,
+//! or orbital radials are rendered in Stufe 1.
 
-use dios_ipc::SystemState;
+use dios_ipc::{CredentialType, NotificationItem, SystemState};
 use dios_motion::TileTransform;
 use dios_tokens::{
-    ACCENT_RAIL_W, FontFace, GRID_GUTTER, GRID_UNIT, HAIRLINE_WIDTH, Palette, Rect, TypeScale,
-    truncate_to_width,
+    BlurTokens, FontFace, M3ColorScheme, M3ERadii, NotificationGeometry, Palette, Rect, Rgba,
+    ScrimTokens, measure_text, truncate_to_width,
 };
-use dios_widgets::{ButtonVariant, Canvas, CarbonButton, CarbonIcon, TextAlign, draw_icon};
+use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
 use crate::layouts::LayoutMetrics;
+use crate::systembar::draw_gestural_home_pill;
 use crate::{HitAction, HitRegion};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -27,6 +31,9 @@ pub struct LockscreenState {
     pub pin_error: bool,
     pub media_playing: bool,
     pub last_thumb_side: ThumbSide,
+    pub pattern_nodes: Vec<u8>,
+    pub bouncer_mode: CredentialType,
+    pub emergency_notice: bool,
 }
 
 impl Default for LockscreenState {
@@ -38,6 +45,9 @@ impl Default for LockscreenState {
             pin_error: false,
             media_playing: false,
             last_thumb_side: ThumbSide::Right,
+            pattern_nodes: Vec::new(),
+            bouncer_mode: CredentialType::Pin,
+            emergency_notice: false,
         }
     }
 }
@@ -52,531 +62,1247 @@ impl LockscreenState {
     }
 
     pub fn push_pin_digit(&mut self, ch: char) {
-        if self.pin_buffer.len() < 8 {
+        if self.pin_buffer.len() < 16 {
             self.pin_buffer.push(ch);
             self.pin_error = false;
         }
     }
 
+    pub fn push_pattern_node(&mut self, node: u8) {
+        if (1..=9).contains(&node) && !self.pattern_nodes.contains(&node) {
+            self.pattern_nodes.push(node);
+            self.pin_error = false;
+        }
+    }
+
     pub fn clear_pin(&mut self) {
+        self.clear_credential();
+    }
+
+    pub fn clear_credential(&mut self) {
         self.pin_buffer.clear();
+        self.pattern_nodes.clear();
         self.pin_error = false;
     }
+
+    pub fn credential_secret(&self, cred_type: CredentialType) -> String {
+        match cred_type {
+            CredentialType::Pattern => self
+                .pattern_nodes
+                .iter()
+                .map(|n| char::from(b'0' + *n))
+                .collect(),
+            CredentialType::None => String::new(),
+            CredentialType::Pin | CredentialType::Password => self.pin_buffer.clone(),
+        }
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_lockscreen(
     canvas: &mut Canvas,
-    pal: &Palette,
+    _pal: &Palette,
     metrics: &LayoutMetrics,
     state: &SystemState,
     ls: &LockscreenState,
-    tile_xf: [TileTransform; 2],
-    hits: &mut Vec<HitRegion>,
-) {
-    // Lockscreen spans below the top status bar down to the bottom edge (no bottom nav bar).
-    let top_y = metrics
-        .status_bar
-        .map_or(metrics.safe_insets.top.max(44.0), |sb| sb.y + sb.h);
-    let area = Rect::new(
-        metrics.safe_insets.left,
-        top_y,
-        (metrics.viewport.w - metrics.safe_insets.left - metrics.safe_insets.right).max(200.0),
-        (metrics.viewport.h - top_y).max(200.0),
-    );
-    let pad = GRID_GUTTER;
-    let cw = (area.w - pad * 2.0).max(160.0);
-
-    // 1. Upper Hero: Large Clock + Date
-    let hero_y = area.y + GRID_UNIT * 2.5;
-    canvas.draw_text(
-        Rect::new(area.x + pad, hero_y, cw, 64.0),
-        &state.time_label,
-        FontFace::PlexSansLight,
-        TypeScale::CLOCK_LOCKSCREEN,
-        pal.text_primary,
-        TextAlign::Left,
-    );
-    canvas.draw_text(
-        Rect::new(area.x + pad, hero_y + 66.0, cw, 22.0),
-        &state.date_label,
-        FontFace::PlexSansRegular,
-        15.0,
-        pal.text_secondary,
-        TextAlign::Left,
-    );
-
-    // Bottom anchor bar geometry (Flashlight left, Fingerprint center, Camera right)
-    let foot_h = 56.0;
-    let foot_y = area.y + area.h - foot_h - GRID_UNIT * 2.5;
-
-    if metrics.is_master_detail {
-        let col_w = (cw - pad) * 0.5;
-        let card_y = hero_y + 104.0;
-        let card_h = (foot_y - card_y - 16.0).clamp(112.0, 152.0);
-        let widget_rect = Rect::new(area.x + pad, card_y, col_w, card_h);
-        let notif_rect = Rect::new(
-            area.x + pad + col_w + pad,
-            card_y,
-            col_w,
-            (foot_y - card_y - 16.0).max(112.0),
-        );
-        render_widget_card(canvas, pal, state, ls, widget_rect, tile_xf[0], hits);
-        render_compact_notifications(canvas, pal, state, notif_rect);
-    } else {
-        // 2. Single compact swipeable Carbon widget card with 3px left accent rail
-        let card_y = hero_y + 104.0;
-        let card_h = 112.0;
-        let widget_rect = Rect::new(area.x + pad, card_y, cw, card_h);
-        render_widget_card(canvas, pal, state, ls, widget_rect, tile_xf[0], hits);
-
-        // 3. Compact notifications stack
-        let notif_y = card_y + card_h + 12.0;
-        let notif_h = (foot_y - notif_y - 14.0).max(0.0);
-        if notif_h >= 56.0 {
-            let notif_rect = Rect::new(area.x + pad, notif_y, cw, notif_h);
-            render_compact_notifications(canvas, pal, state, notif_rect);
-        }
-    }
-
-    // 4. Bottom Corners + Center Fingerprint
-    let side_btn = 48.0;
-    let torch_r = Rect::new(
-        area.x + pad,
-        foot_y + (foot_h - side_btn) * 0.5,
-        side_btn,
-        side_btn,
-    );
-    canvas.fill_rect(
-        torch_r,
-        if state.flashlight {
-            pal.layer_01
-        } else {
-            pal.cell_surface
-        },
-    );
-    canvas.stroke_rect(torch_r, HAIRLINE_WIDTH, pal.divider);
-    if state.flashlight {
-        canvas.fill_rect(
-            Rect::new(torch_r.x, torch_r.y, ACCENT_RAIL_W, torch_r.h),
-            pal.accent_active,
-        );
-    }
-    draw_icon(
-        canvas,
-        CarbonIcon::Flashlight,
-        torch_r.x + (torch_r.w - 20.0) * 0.5,
-        torch_r.y + (torch_r.h - 20.0) * 0.5,
-        20.0,
-        if state.flashlight {
-            pal.accent_active
-        } else {
-            pal.text_secondary
-        },
-    );
-    hits.push(HitRegion {
-        rect: torch_r,
-        action: HitAction::ToggleFlashlight,
-    });
-
-    let fp_sz = 56.0;
-    let fp_r = Rect::new(area.x + (area.w - fp_sz) * 0.5, foot_y, fp_sz, fp_sz);
-    canvas.fill_rect(fp_r, pal.cell_surface);
-    canvas.stroke_rect(fp_r, HAIRLINE_WIDTH, pal.accent_active);
-    draw_icon(
-        canvas,
-        CarbonIcon::Fingerprint,
-        fp_r.x + (fp_r.w - 24.0) * 0.5,
-        fp_r.y + (fp_r.h - 24.0) * 0.5,
-        24.0,
-        pal.accent_active,
-    );
-    hits.push(HitRegion {
-        rect: fp_r,
-        action: HitAction::LockscreenOpenPin,
-    });
-
-    let cam_r = Rect::new(
-        area.x + area.w - pad - side_btn,
-        foot_y + (foot_h - side_btn) * 0.5,
-        side_btn,
-        side_btn,
-    );
-    canvas.fill_rect(cam_r, pal.cell_surface);
-    canvas.stroke_rect(cam_r, HAIRLINE_WIDTH, pal.divider);
-    draw_icon(
-        canvas,
-        CarbonIcon::Camera,
-        cam_r.x + (cam_r.w - 20.0) * 0.5,
-        cam_r.y + (cam_r.h - 20.0) * 0.5,
-        20.0,
-        pal.text_secondary,
-    );
-    hits.push(HitRegion {
-        rect: cam_r,
-        action: HitAction::LaunchCamera,
-    });
-
-    // 5. Opaque PIN / Biometric modal when opened
-    if ls.pin_open {
-        render_pin_modal(canvas, pal, metrics, ls, tile_xf[1], hits);
-    }
-}
-
-fn render_widget_card(
-    canvas: &mut Canvas,
-    pal: &Palette,
-    state: &SystemState,
-    ls: &LockscreenState,
-    rect: Rect,
-    xf: TileTransform,
-    hits: &mut Vec<HitRegion>,
-) {
-    canvas.set_tile_transform(rect.center(), xf);
-    canvas.fill_rect(rect, pal.cell_surface);
-    canvas.stroke_rect(rect, HAIRLINE_WIDTH, pal.divider);
-    canvas.fill_rect(
-        Rect::new(rect.x, rect.y, ACCENT_RAIL_W, rect.h),
-        pal.accent_active,
-    );
-
-    let pad_l = 16.0;
-    let pad_r = 14.0;
-    let eyebrow = match ls.widget_page {
-        0 => "SYSTEM · 1/3",
-        1 => "KALENDER · 2/3",
-        _ => "MEDIEN · 3/3",
-    };
-    canvas.draw_text(
-        Rect::new(rect.x + pad_l, rect.y + 10.0, rect.w - pad_l - 48.0, 14.0),
-        eyebrow,
-        FontFace::PlexMonoRegular,
-        TypeScale::EYEBROW,
-        pal.link_primary,
-        TextAlign::Left,
-    );
-
-    // Minimal 3-tick page indicator top-right (swipe card left/right to switch)
-    let tick_w = 10.0;
-    let tick_gap = 3.0;
-    let ticks_x = rect.x + rect.w - pad_r - (tick_w * 3.0 + tick_gap * 2.0);
-    for i in 0..3 {
-        let tr = Rect::new(
-            ticks_x + i as f32 * (tick_w + tick_gap),
-            rect.y + 15.0,
-            tick_w,
-            2.0,
-        );
-        canvas.fill_rect(
-            tr,
-            if i == ls.widget_page {
-                pal.accent_active
-            } else {
-                pal.divider
-            },
-        );
-    }
-
-    let inner_w = (rect.w - pad_l - pad_r).max(80.0);
-    match ls.widget_page {
-        0 => {
-            let status_title = if state.battery.charging {
-                format!(
-                    "Lädt mit +{:.1} W · {}%",
-                    state.battery.wattage_w, state.battery.percent
-                )
-            } else {
-                format!("Akku {}% · Bereit", state.battery.percent)
-            };
-            canvas.draw_text(
-                Rect::new(rect.x + pad_l, rect.y + 32.0, inner_w, 24.0),
-                truncate_to_width(&status_title, FontFace::PlexSansMedium, 16.0, inner_w),
-                FontFace::PlexSansMedium,
-                16.0,
-                pal.text_primary,
-                TextAlign::Left,
-            );
-            let net_info = if state.network.wifi_enabled {
-                state
-                    .network
-                    .wifi_ssid
-                    .as_deref()
-                    .unwrap_or("WLAN verbunden")
-            } else {
-                state.network.cellular_type.as_str()
-            };
-            canvas.draw_text(
-                Rect::new(rect.x + pad_l, rect.y + 62.0, inner_w, 18.0),
-                format!(
-                    "{net_info} · {} Hz · Wischen zum Blättern",
-                    state.telemetry.refresh_hz
-                ),
-                FontFace::PlexSansRegular,
-                TypeScale::LABEL,
-                pal.text_secondary,
-                TextAlign::Left,
-            );
-        }
-        1 => {
-            canvas.draw_text(
-                Rect::new(rect.x + pad_l, rect.y + 32.0, inner_w, 24.0),
-                "Nächster Termin geschützt",
-                FontFace::PlexSansMedium,
-                16.0,
-                pal.text_primary,
-                TextAlign::Left,
-            );
-            canvas.draw_text(
-                Rect::new(rect.x + pad_l, rect.y + 62.0, inner_w, 18.0),
-                "Zum Anzeigen entsperren · FBE Keystore aktiv",
-                FontFace::PlexSansRegular,
-                TypeScale::LABEL,
-                pal.text_secondary,
-                TextAlign::Left,
-            );
-        }
-        _ => {
-            canvas.draw_text(
-                Rect::new(rect.x + pad_l, rect.y + 32.0, inner_w - 88.0, 24.0),
-                "IBM Sonic Ambient",
-                FontFace::PlexSansMedium,
-                16.0,
-                pal.text_primary,
-                TextAlign::Left,
-            );
-            canvas.draw_text(
-                Rect::new(rect.x + pad_l, rect.y + 62.0, inner_w - 88.0, 18.0),
-                if ls.media_playing {
-                    "Wiedergabe aktiv"
-                } else {
-                    "Pausiert"
-                },
-                FontFace::PlexSansRegular,
-                TypeScale::LABEL,
-                pal.text_secondary,
-                TextAlign::Left,
-            );
-            let play_r = Rect::new(rect.x + rect.w - pad_r - 80.0, rect.y + 42.0, 80.0, 32.0);
-            CarbonButton::new(
-                play_r,
-                if ls.media_playing { "Pause" } else { "Play" },
-                ButtonVariant::Primary,
-            )
-            .render(canvas, pal);
-            hits.push(HitRegion {
-                rect: play_r,
-                action: HitAction::LockscreenMediaToggle,
-            });
-        }
-    }
-
-    canvas.clear_tile_transform();
-
-    // Swipeable card hit region (horizontal swipe cycles pages; tap advances)
-    hits.push(HitRegion {
-        rect,
-        action: HitAction::LockscreenNextPage,
-    });
-}
-
-fn render_compact_notifications(
-    canvas: &mut Canvas,
-    pal: &Palette,
-    state: &SystemState,
-    rect: Rect,
-) {
-    if state.notifications.is_empty() {
-        let empty_r = Rect::new(rect.x, rect.y, rect.w, 48.0);
-        canvas.fill_rect(empty_r, pal.cell_surface);
-        canvas.stroke_rect(empty_r, HAIRLINE_WIDTH, pal.divider);
-        canvas.draw_text(
-            Rect::new(empty_r.x + 14.0, empty_r.y, empty_r.w - 28.0, empty_r.h),
-            "Keine neuen Mitteilungen",
-            FontFace::PlexSansRegular,
-            TypeScale::BODY,
-            pal.text_helper,
-            TextAlign::Left,
-        );
-        return;
-    }
-
-    let row_h = 56.0;
-    let gap = 1.0;
-    let mut y = rect.y;
-    for (idx, notif) in state.notifications.iter().take(3).enumerate() {
-        if y + row_h > rect.y + rect.h {
-            break;
-        }
-        let row = Rect::new(rect.x, y, rect.w, row_h);
-        canvas.fill_rect(row, pal.cell_surface);
-        canvas.stroke_rect(row, HAIRLINE_WIDTH, pal.divider);
-        let rail_col = if idx == 0 {
-            pal.accent_active
-        } else {
-            pal.border_strong
-        };
-        canvas.fill_rect(Rect::new(row.x, row.y, ACCENT_RAIL_W, row.h), rail_col);
-
-        let tw = (row.w - 28.0).max(60.0);
-        canvas.draw_text(
-            Rect::new(row.x + 14.0, row.y + 8.0, tw, 14.0),
-            format!("{} · {}", notif.app_name, notif.timestamp),
-            FontFace::PlexMonoRegular,
-            TypeScale::EYEBROW,
-            pal.text_helper,
-            TextAlign::Left,
-        );
-        canvas.draw_text(
-            Rect::new(row.x + 14.0, row.y + 26.0, tw, 20.0),
-            truncate_to_width(&notif.title, FontFace::PlexSansMedium, 14.0, tw),
-            FontFace::PlexSansMedium,
-            TypeScale::BODY,
-            pal.text_primary,
-            TextAlign::Left,
-        );
-        y += row_h + gap;
-    }
-}
-
-fn render_pin_modal(
-    canvas: &mut Canvas,
-    pal: &Palette,
-    metrics: &LayoutMetrics,
-    ls: &LockscreenState,
-    xf: TileTransform,
+    scheme: &M3ColorScheme,
+    shade_fraction: f32,
+    _tile_xf: [TileTransform; 2],
     hits: &mut Vec<HitRegion>,
 ) {
     let vp = metrics.viewport;
-    // 100% opaque-feeling #000000 @ 80% scrim blocking background interactions
-    canvas.fill_rect(vp, pal.scrim);
+    let is_dark = scheme.is_dark;
+
+    // 1. Pixel 17 Lockscreen scrim (`lockscreen_behind_scrim_alpha = 0.20`)
+    let scrim = if is_dark {
+        Rgba::from_rgba(
+            0,
+            0,
+            0,
+            (ScrimTokens::LOCKSCREEN_BEHIND_ALPHA * 255.0) as u8,
+        )
+    } else {
+        Rgba::from_rgba(255, 248, 243, 52)
+    };
+    canvas.fill_rect(vp, scrim);
+
+    // 2. Shade-coupled opacity & parallax shift
+    let ls_alpha = (1.0 - shade_fraction * 1.6).clamp(0.0, 1.0);
+    let y_shift = -shade_fraction.clamp(0.0, 1.0) * 18.0;
+
+    if ls.pin_open {
+        render_bouncer(canvas, metrics, state, ls, scheme, hits);
+        return;
+    }
+
+    if ls_alpha <= 0.01 {
+        return;
+    }
+
+    let side = NotificationGeometry::SIDE_PADDING_DP;
+    let card_w = (vp.w - side * 2.0).max(200.0);
+    let has_notifs = state.keyguard.storage_unlocked && !state.notifications.is_empty();
+    let has_media =
+        state.keyguard.storage_unlocked && state.keyguard.media_on_lockscreen && state.media.active;
+    let has_content_below = !state.keyguard.storage_unlocked || has_notifs || has_media;
+
+    let clock_color = scheme.primary.with_alpha_f32(ls_alpha);
+    let date_color = if is_dark {
+        Rgba::rgb(255, 255, 255).with_alpha_f32(ls_alpha)
+    } else {
+        scheme.on_surface.with_alpha_f32(ls_alpha)
+    };
+
+    // 3. Adaptive Clock + Smartspace Date (`01_lockscreen.xml`: `[77,170][455,469]` @ 420dpi)
+    if has_content_below {
+        let clock_x = vp.x + 29.3;
+        let clock_y = vp.y + 64.8 + y_shift;
+        let clock_size = 82.0;
+        let measured_clock_w =
+            measure_text(&state.time_label, FontFace::PlexSansLight, clock_size) * 1.12;
+        canvas.draw_text(
+            Rect::new(clock_x, clock_y, measured_clock_w.max(150.0) + 12.0, 96.0),
+            &state.time_label,
+            FontFace::PlexSansLight,
+            clock_size,
+            clock_color,
+            TextAlign::Left,
+        );
+        let date_x = (clock_x + measured_clock_w + 18.0).max(vp.x + 206.0);
+        let date_y = vp.y + 105.0 + y_shift;
+        canvas.draw_text(
+            Rect::new(date_x, date_y, (vp.w - date_x - side).max(80.0), 26.0),
+            &state.date_label,
+            FontFace::PlexSansMedium,
+            17.0,
+            date_color,
+            TextAlign::Left,
+        );
+    } else {
+        let clock_x = vp.x + 29.3;
+        let clock_w = vp.w - 58.6;
+        canvas.draw_text(
+            Rect::new(clock_x, vp.y + 66.0 + y_shift, clock_w, 26.0),
+            &state.date_label,
+            FontFace::PlexSansMedium,
+            17.0,
+            date_color,
+            TextAlign::Left,
+        );
+        if let Some((hh, mm)) = state.time_label.split_once(':') {
+            let hh_str = if hh.len() == 1 {
+                format!("0{hh}")
+            } else {
+                hh.to_string()
+            };
+            canvas.draw_text(
+                Rect::new(vp.x, vp.y + 132.0 + y_shift, vp.w, 112.0),
+                &hh_str,
+                FontFace::PlexSansLight,
+                118.0,
+                clock_color,
+                TextAlign::Center,
+            );
+            canvas.draw_text(
+                Rect::new(vp.x, vp.y + 236.0 + y_shift, vp.w, 112.0),
+                mm,
+                FontFace::PlexSansLight,
+                118.0,
+                clock_color,
+                TextAlign::Center,
+            );
+        } else {
+            canvas.draw_text(
+                Rect::new(vp.x, vp.y + 170.0 + y_shift, vp.w, 112.0),
+                &state.time_label,
+                FontFace::PlexSansLight,
+                104.0,
+                clock_color,
+                TextAlign::Center,
+            );
+        }
+    }
+
+    // 4. Notification / FBE Area (`y = 177.1dp` from `01_lockscreen.xml`)
+    let mut next_y = vp.y + 177.1 + y_shift;
+    if !state.keyguard.storage_unlocked {
+        let fbe_rect = Rect::new(vp.x + side, next_y, card_w, 88.0);
+        render_fbe_notice_card(canvas, fbe_rect, state, scheme, ls_alpha, hits);
+        next_y += 96.0;
+    } else if has_notifs {
+        let row_h = NotificationGeometry::ROW_COLLAPSED_HEIGHT_DP;
+        let row_gap = 6.1;
+        let visible_cards = state.notifications.len().min(2);
+        for (idx, notif) in state.notifications.iter().take(visible_cards).enumerate() {
+            let rect = Rect::new(vp.x + side, next_y, card_w, row_h);
+            render_lockscreen_notif_card(canvas, rect, notif, idx == 0, scheme, ls_alpha, hits);
+            next_y += row_h + row_gap;
+        }
+
+        // Notification Icon Shelf Pill (`notificationShelf`: `[42,875][226,1001]` @ 420dpi)
+        if state.notifications.len() > visible_cards {
+            let overflow = &state.notifications[visible_cards..];
+            render_notification_shelf(
+                canvas,
+                vp.x + side,
+                next_y,
+                overflow,
+                scheme,
+                ls_alpha,
+                hits,
+            );
+            next_y += 54.0;
+        }
+    }
+
+    // 5. Compact Lockscreen Media Chip (only when CE unlocked + media_on_lockscreen + fits above UDFPS)
+    if has_media && next_y + 96.0 <= vp.y + 616.0 {
+        let media_rect = Rect::new(vp.x + side, next_y + 4.0, card_w, 96.0);
+        render_lockscreen_media_chip(canvas, media_rect, state, scheme, ls_alpha, hits);
+    }
+
+    // 6. Centered UDFPS / Lock Circle (`[448,1680][628,1860]` @ 420dpi -> cy=674.3dp, d=68.6dp)
+    let udfps_d = 68.6;
+    let udfps_r = udfps_d * 0.5;
+    let udfps_cx = vp.x + vp.w * 0.5;
+    let udfps_max_y = (vp.y + vp.h - 120.0).max(vp.y + 180.0);
+    let udfps_min_y = (vp.y + 240.0).min(udfps_max_y);
+    let udfps_cy =
+        vp.y + (vp.h * 0.756).clamp(udfps_min_y - vp.y, udfps_max_y - vp.y) + y_shift * 0.25;
+    let circle_bg = if is_dark {
+        Rgba::from_rgba(38, 29, 21, 228).with_alpha_f32(ls_alpha)
+    } else {
+        Rgba::from_rgba(240, 228, 218, 232).with_alpha_f32(ls_alpha)
+    };
+    let circle_border = if is_dark {
+        Rgba::from_rgba(238, 189, 140, 56).with_alpha_f32(ls_alpha)
+    } else {
+        Rgba::from_rgba(130, 86, 33, 64).with_alpha_f32(ls_alpha)
+    };
+    let icon_fg = if is_dark {
+        Rgba::rgb(255, 255, 255).with_alpha_f32(ls_alpha)
+    } else {
+        scheme.on_surface.with_alpha_f32(ls_alpha)
+    };
+    canvas.fill_circle(udfps_cx, udfps_cy, udfps_r, circle_bg);
+    canvas.stroke_circle(udfps_cx, udfps_cy, udfps_r, 1.2, circle_border);
+    let can_bio = state.keyguard.can_use_biometric();
+    draw_icon(
+        canvas,
+        if can_bio {
+            CarbonIcon::Fingerprint
+        } else {
+            CarbonIcon::Lock
+        },
+        udfps_cx - 15.0,
+        udfps_cy - 15.0,
+        30.0,
+        icon_fg,
+    );
+    hits.push(HitRegion {
+        rect: Rect::new(udfps_cx - udfps_r, udfps_cy - udfps_r, udfps_d, udfps_d),
+        action: if can_bio {
+            HitAction::TriggerBiometric
+        } else {
+            HitAction::LockscreenOpenPin
+        },
+    });
+
+    // 7. Bottom Quick Shortcuts (`48dp` circles, flashlight left / camera right)
+    let shortcut_sz = 48.0;
+    let shortcut_y = vp.y + vp.h - 95.0;
+    let torch_bg = if state.flashlight {
+        scheme.primary.with_alpha_f32(ls_alpha)
+    } else {
+        circle_bg
+    };
+    let torch_fg = if state.flashlight {
+        scheme.on_primary.with_alpha_f32(ls_alpha)
+    } else {
+        icon_fg
+    };
+    let torch_rect = Rect::new(vp.x + side, shortcut_y, shortcut_sz, shortcut_sz);
+    canvas.fill_circle(
+        torch_rect.x + shortcut_sz * 0.5,
+        torch_rect.y + shortcut_sz * 0.5,
+        shortcut_sz * 0.5,
+        torch_bg,
+    );
+    draw_icon(
+        canvas,
+        CarbonIcon::TorchLamp,
+        torch_rect.x + 13.0,
+        torch_rect.y + 13.0,
+        22.0,
+        torch_fg,
+    );
+    hits.push(HitRegion {
+        rect: torch_rect,
+        action: HitAction::ToggleFlashlight,
+    });
+
+    let cam_rect = Rect::new(
+        vp.x + vp.w - side - shortcut_sz,
+        shortcut_y,
+        shortcut_sz,
+        shortcut_sz,
+    );
+    canvas.fill_circle(
+        cam_rect.x + shortcut_sz * 0.5,
+        cam_rect.y + shortcut_sz * 0.5,
+        shortcut_sz * 0.5,
+        circle_bg,
+    );
+    draw_icon(
+        canvas,
+        CarbonIcon::Camera,
+        cam_rect.x + 13.0,
+        cam_rect.y + 13.0,
+        22.0,
+        icon_fg,
+    );
+    hits.push(HitRegion {
+        rect: cam_rect,
+        action: HitAction::LaunchCamera,
+    });
+
+    // 8. Keyguard Indication Text (`[42,2130][1038,2256]` @ 420dpi -> y = 811.4dp..859.4dp)
+    let ind_text = if state.keyguard.is_locked_out() {
+        format!("Try again in {}s", state.keyguard.lockout_remaining_secs())
+    } else if !state.keyguard.storage_unlocked {
+        "Unlock after restart".to_string()
+    } else if state.battery.charging {
+        if state.battery.wattage_w < 7.5 {
+            format!("{}% • Charging slowly", state.battery.percent)
+        } else if state.battery.wattage_w >= 15.0 {
+            format!("{}% • Charging rapidly", state.battery.percent)
+        } else {
+            format!("{}% • Charging", state.battery.percent)
+        }
+    } else if state.keyguard.emergency_only {
+        "Emergency calls only".to_string()
+    } else {
+        format!("{}%", state.battery.percent)
+    };
+    let ind_color = if state.keyguard.is_locked_out() {
+        scheme.error.with_alpha_f32(ls_alpha)
+    } else if is_dark {
+        Rgba::rgb(255, 255, 255).with_alpha_f32(ls_alpha)
+    } else {
+        scheme.on_surface.with_alpha_f32(ls_alpha)
+    };
+    let ind_rect = Rect::new(vp.x + 74.0, vp.y + vp.h - 76.0, vp.w - 148.0, 36.0);
+    canvas.draw_text(
+        ind_rect,
+        ind_text,
+        FontFace::PlexSansMedium,
+        13.5,
+        ind_color,
+        TextAlign::Center,
+    );
+    hits.push(HitRegion {
+        rect: ind_rect,
+        action: HitAction::LockscreenOpenPin,
+    });
+
+    // 9. Bottom gestural home pill
+    draw_gestural_home_pill(canvas, vp, is_dark, 0.0);
+}
+
+fn render_fbe_notice_card(
+    canvas: &mut Canvas,
+    rect: Rect,
+    state: &SystemState,
+    scheme: &M3ColorScheme,
+    alpha: f32,
+    hits: &mut Vec<HitRegion>,
+) {
+    let card_bg = if scheme.is_dark {
+        Rgba::from_rgba(26, 18, 11, 228).with_alpha_f32(alpha)
+    } else {
+        Rgba::from_rgba(245, 235, 225, 238).with_alpha_f32(alpha)
+    };
+    let icon_bg = scheme.primary.with_alpha_f32(alpha);
+    let icon_fg = scheme.on_primary.with_alpha_f32(alpha);
+    canvas.fill_rounded_rect(rect, [M3ERadii::NOTIF_OUTER; 4], card_bg);
+    canvas.fill_circle(rect.x + 36.0, rect.y + rect.h * 0.5, 20.0, icon_bg);
+    draw_icon(
+        canvas,
+        CarbonIcon::Lock,
+        rect.x + 26.0,
+        rect.y + rect.h * 0.5 - 10.0,
+        20.0,
+        icon_fg,
+    );
+
+    let tx = rect.x + 72.0;
+    let tw = (rect.w - 88.0).max(80.0);
+    canvas.draw_text(
+        Rect::new(tx, rect.y + 18.0, tw, 22.0),
+        "Device locked after restart",
+        FontFace::PlexSansMedium,
+        15.0,
+        scheme.on_surface.with_alpha_f32(alpha),
+        TextAlign::Left,
+    );
+    let sub = if state.alarm_active {
+        "Enter PIN to decrypt · Alarm active"
+    } else {
+        "Enter PIN to decrypt storage & notifications"
+    };
+    canvas.draw_text(
+        Rect::new(tx, rect.y + 42.0, tw, 28.0),
+        truncate_to_width(sub, FontFace::PlexSansRegular, 13.0, tw),
+        FontFace::PlexSansRegular,
+        13.0,
+        scheme.on_surface_variant.with_alpha_f32(alpha),
+        TextAlign::Left,
+    );
+
+    hits.push(HitRegion {
+        rect,
+        action: HitAction::LockscreenOpenPin,
+    });
+}
+
+fn render_lockscreen_notif_card(
+    canvas: &mut Canvas,
+    rect: Rect,
+    notif: &NotificationItem,
+    featured: bool,
+    scheme: &M3ColorScheme,
+    alpha: f32,
+    hits: &mut Vec<HitRegion>,
+) {
+    let (bg, icon_bg, icon_fg, title_col, body_col, chip_bg) = if featured {
+        if scheme.is_dark {
+            (
+                scheme.primary.with_alpha_f32(alpha),
+                Rgba::from_rgba(32, 24, 16, 255).with_alpha_f32(alpha),
+                scheme.primary.with_alpha_f32(alpha),
+                scheme.on_primary.with_alpha_f32(alpha),
+                scheme.on_primary.with_alpha_f32(alpha * 0.85),
+                Rgba::from_rgba(32, 24, 16, 36).with_alpha_f32(alpha),
+            )
+        } else {
+            (
+                scheme.primary_container.with_alpha_f32(alpha),
+                scheme.primary.with_alpha_f32(alpha),
+                scheme.on_primary.with_alpha_f32(alpha),
+                scheme.on_primary_container.with_alpha_f32(alpha),
+                scheme.on_primary_container.with_alpha_f32(alpha * 0.82),
+                Rgba::from_rgba(130, 86, 33, 30).with_alpha_f32(alpha),
+            )
+        }
+    } else if scheme.is_dark {
+        (
+            Rgba::from_rgba(26, 18, 11, 226).with_alpha_f32(alpha),
+            scheme.primary.with_alpha_f32(alpha),
+            scheme.on_primary.with_alpha_f32(alpha),
+            scheme.on_surface.with_alpha_f32(alpha),
+            scheme.on_surface_variant.with_alpha_f32(alpha),
+            Rgba::from_rgba(255, 255, 255, 26).with_alpha_f32(alpha),
+        )
+    } else {
+        (
+            Rgba::from_rgba(245, 235, 225, 236).with_alpha_f32(alpha),
+            scheme.primary.with_alpha_f32(alpha),
+            scheme.on_primary.with_alpha_f32(alpha),
+            scheme.on_surface.with_alpha_f32(alpha),
+            scheme.on_surface_variant.with_alpha_f32(alpha),
+            Rgba::from_rgba(34, 26, 18, 20).with_alpha_f32(alpha),
+        )
+    };
+
+    canvas.fill_rounded_rect(rect, [M3ERadii::NOTIF_OUTER; 4], bg);
+
+    // 40dp circular icon badge on left
+    let icon_cx = rect.x + 16.0 + 20.0;
+    let icon_cy = rect.y + rect.h * 0.5;
+    canvas.fill_circle(icon_cx, icon_cy, 20.0, icon_bg);
+    draw_icon(
+        canvas,
+        lockscreen_notif_icon(notif.category.as_deref(), &notif.app_name),
+        icon_cx - 10.0,
+        icon_cy - 10.0,
+        20.0,
+        icon_fg,
+    );
+
+    // Expand chevron pill on right
+    let pill_w = 26.0;
+    let pill_h = 18.0;
+    let pill_rect = Rect::new(
+        rect.x + rect.w - 16.0 - pill_w,
+        rect.y + 16.0,
+        pill_w,
+        pill_h,
+    );
+    canvas.fill_pill(pill_rect, chip_bg);
+    draw_icon(
+        canvas,
+        CarbonIcon::ChevronDown,
+        pill_rect.x + 7.0,
+        pill_rect.y + 3.0,
+        12.0,
+        title_col,
+    );
+
+    // Title + timestamp + body
+    let tx = rect.x + 72.0;
+    let tw = (pill_rect.x - tx - 8.0).max(80.0);
+    let ts = format!(" • {}", notif.timestamp);
+    let ts_w = measure_text(&ts, FontFace::PlexSansRegular, 12.5);
+    let title_w = (tw - ts_w).max(40.0);
+    let trunc_title = truncate_to_width(&notif.title, FontFace::PlexSansMedium, 14.5, title_w);
+    let actual_tw = measure_text(&trunc_title, FontFace::PlexSansMedium, 14.5);
+
+    canvas.draw_text(
+        Rect::new(tx, rect.y + 15.0, actual_tw + 2.0, 20.0),
+        trunc_title,
+        FontFace::PlexSansMedium,
+        14.5,
+        title_col,
+        TextAlign::Left,
+    );
+    canvas.draw_text(
+        Rect::new(tx + actual_tw, rect.y + 16.0, ts_w + 4.0, 18.0),
+        ts,
+        FontFace::PlexSansRegular,
+        12.5,
+        body_col,
+        TextAlign::Left,
+    );
+    canvas.draw_text(
+        Rect::new(tx, rect.y + 37.0, tw, 20.0),
+        truncate_to_width(&notif.body, FontFace::PlexSansRegular, 13.5, tw),
+        FontFace::PlexSansRegular,
+        13.5,
+        body_col,
+        TextAlign::Left,
+    );
+
+    hits.push(HitRegion {
+        rect,
+        action: HitAction::ToggleNotifPanel,
+    });
+}
+
+fn render_notification_shelf(
+    canvas: &mut Canvas,
+    x: f32,
+    y: f32,
+    overflow: &[NotificationItem],
+    scheme: &M3ColorScheme,
+    alpha: f32,
+    hits: &mut Vec<HitRegion>,
+) {
+    let max_icons = 4usize;
+    let visible = overflow.len().min(max_icons);
+    let has_more = overflow.len() > max_icons;
+    let slot_w = 22.0;
+    let pill_h = 48.0;
+    let extra = if has_more { 10.0 } else { 0.0 };
+    let pill_w = (26.0 + visible as f32 * slot_w + extra).max(70.0);
+    let shelf = Rect::new(x, y, pill_w, pill_h);
+
+    let bg = if scheme.is_dark {
+        Rgba::from_rgba(26, 18, 11, 224).with_alpha_f32(alpha)
+    } else {
+        Rgba::from_rgba(245, 235, 225, 234).with_alpha_f32(alpha)
+    };
+    let fg = if scheme.is_dark {
+        Rgba::rgb(236, 224, 212).with_alpha_f32(alpha)
+    } else {
+        scheme.on_surface.with_alpha_f32(alpha)
+    };
+    canvas.fill_pill(shelf, bg);
+
+    let mut ix = shelf.x + 14.0;
+    let iy = shelf.y + (pill_h - 16.0) * 0.5;
+    for notif in overflow.iter().take(visible) {
+        draw_icon(
+            canvas,
+            lockscreen_notif_icon(notif.category.as_deref(), &notif.app_name),
+            ix,
+            iy,
+            16.0,
+            fg,
+        );
+        ix += slot_w;
+    }
+    if has_more {
+        canvas.fill_circle(ix + 2.0, shelf.y + pill_h * 0.5, 2.0, fg);
+    }
+
+    hits.push(HitRegion {
+        rect: shelf,
+        action: HitAction::ToggleNotifPanel,
+    });
+}
+
+fn render_lockscreen_media_chip(
+    canvas: &mut Canvas,
+    rect: Rect,
+    state: &SystemState,
+    scheme: &M3ColorScheme,
+    alpha: f32,
+    hits: &mut Vec<HitRegion>,
+) {
+    let m = &state.media;
+    let bg = if scheme.is_dark {
+        Rgba::from_rgba(28, 20, 13, 232).with_alpha_f32(alpha)
+    } else {
+        Rgba::from_rgba(244, 234, 224, 238).with_alpha_f32(alpha)
+    };
+    canvas.fill_rounded_rect(rect, [M3ERadii::NOTIF_OUTER; 4], bg);
+
+    // Album icon squircle
+    let art = Rect::new(rect.x + 14.0, rect.y + 14.0, 44.0, 44.0);
+    canvas.fill_squircle(
+        art,
+        14.0,
+        0.85,
+        scheme.primary_container.with_alpha_f32(alpha),
+    );
+    draw_icon(
+        canvas,
+        CarbonIcon::Audio,
+        art.x + 11.0,
+        art.y + 11.0,
+        22.0,
+        scheme.on_primary_container.with_alpha_f32(alpha),
+    );
+
+    let tx = rect.x + 68.0;
+    let tw = (rect.w - 138.0).max(80.0);
+    canvas.draw_text(
+        Rect::new(tx, rect.y + 14.0, tw, 22.0),
+        truncate_to_width(&m.title, FontFace::PlexSansMedium, 14.5, tw),
+        FontFace::PlexSansMedium,
+        14.5,
+        scheme.on_surface.with_alpha_f32(alpha),
+        TextAlign::Left,
+    );
+    canvas.draw_text(
+        Rect::new(tx, rect.y + 36.0, tw, 18.0),
+        truncate_to_width(
+            &format!("{} · {}", m.artist, m.output_device),
+            FontFace::PlexSansRegular,
+            12.0,
+            tw,
+        ),
+        FontFace::PlexSansRegular,
+        12.0,
+        scheme.on_surface_variant.with_alpha_f32(alpha),
+        TextAlign::Left,
+    );
+
+    // Play/Pause squircle button
+    let pp_sz = 44.0;
+    let pp_rect = Rect::new(rect.x + rect.w - pp_sz - 14.0, rect.y + 14.0, pp_sz, pp_sz);
+    canvas.fill_squircle(pp_rect, 15.0, 0.85, scheme.primary.with_alpha_f32(alpha));
+    draw_icon(
+        canvas,
+        if m.playing {
+            CarbonIcon::Pause
+        } else {
+            CarbonIcon::Play
+        },
+        pp_rect.x + 11.0,
+        pp_rect.y + 11.0,
+        22.0,
+        scheme.on_primary.with_alpha_f32(alpha),
+    );
+    hits.push(HitRegion {
+        rect: pp_rect,
+        action: HitAction::MediaTogglePlayPause,
+    });
+
+    // Prev / Progress / Next bottom row
+    let ctrl_y = rect.y + 66.0;
+    let prev_r = Rect::new(rect.x + 14.0, ctrl_y - 2.0, 26.0, 26.0);
+    draw_icon(
+        canvas,
+        CarbonIcon::SkipPrev,
+        prev_r.x + 5.0,
+        prev_r.y + 5.0,
+        16.0,
+        scheme.on_surface.with_alpha_f32(alpha),
+    );
+    hits.push(HitRegion {
+        rect: prev_r,
+        action: HitAction::MediaPrev,
+    });
+
+    let bar_x = prev_r.x + 34.0;
+    let next_r = Rect::new(rect.x + rect.w - 40.0, ctrl_y - 2.0, 26.0, 26.0);
+    let bar_w = (next_r.x - bar_x - 10.0).max(40.0);
+    let bar_y = ctrl_y + 9.0;
+    let track_col = if scheme.is_dark {
+        Rgba::from_rgba(255, 255, 255, 58).with_alpha_f32(alpha)
+    } else {
+        Rgba::from_rgba(34, 26, 18, 42).with_alpha_f32(alpha)
+    };
+    canvas.fill_pill(Rect::new(bar_x, bar_y, bar_w, 4.0), track_col);
+    canvas.fill_pill(
+        Rect::new(
+            bar_x,
+            bar_y,
+            (bar_w * m.progress.clamp(0.05, 1.0)).max(6.0),
+            4.0,
+        ),
+        scheme.primary.with_alpha_f32(alpha),
+    );
+
+    draw_icon(
+        canvas,
+        CarbonIcon::SkipNext,
+        next_r.x + 5.0,
+        next_r.y + 5.0,
+        16.0,
+        scheme.on_surface.with_alpha_f32(alpha),
+    );
+    hits.push(HitRegion {
+        rect: next_r,
+        action: HitAction::MediaNext,
+    });
+}
+
+fn render_bouncer(
+    canvas: &mut Canvas,
+    metrics: &LayoutMetrics,
+    state: &SystemState,
+    ls: &LockscreenState,
+    scheme: &M3ColorScheme,
+    hits: &mut Vec<HitRegion>,
+) {
+    let vp = metrics.viewport;
+    let is_dark = scheme.is_dark;
+    let locked_out = state.keyguard.is_locked_out();
+    let cred_type = state.keyguard.credential_type;
+
+    // 1. Real 34dp Dual-Kawase blur backdrop with Android 17 surface effect tint
+    let blur_tint = if is_dark {
+        Rgba::from_rgba(18, 13, 9, 178)
+    } else {
+        Rgba::from_rgba(250, 241, 232, 198)
+    };
+    canvas.backdrop_blur(vp, [0.0; 4], BlurTokens::SHADE_MAX_DP, blur_tint);
     hits.push(HitRegion {
         rect: vp,
         action: HitAction::NoOp,
     });
 
-    let modal_w = (vp.w - 32.0).min(380.0);
-    let modal_h = (vp.h - 120.0).clamp(360.0, 460.0);
-    let shift_x = match ls.last_thumb_side {
-        ThumbSide::Left => -8.0,
-        ThumbSide::Right => 8.0,
-    };
-    let mx = ((vp.w - modal_w) * 0.5 + shift_x).clamp(16.0, (vp.w - modal_w - 16.0).max(16.0));
-    let my = (vp.h - modal_h) * 0.5;
-    let modal = Rect::new(mx, my, modal_w, modal_h);
+    let side = 24.0;
+    let cw = (vp.w - side * 2.0).max(200.0);
 
-    canvas.set_tile_transform(modal.center(), xf);
-    canvas.fill_rect(modal, pal.background);
-    canvas.stroke_rect(modal, HAIRLINE_WIDTH, pal.divider);
-    canvas.fill_rect(
-        Rect::new(modal.x, modal.y, ACCENT_RAIL_W, modal.h),
-        pal.accent_active,
-    );
-
-    let pad = 16.0;
-    canvas.draw_text(
-        Rect::new(modal.x + pad, modal.y + 12.0, modal.w - pad * 2.0, 14.0),
-        "KEYGUARD · PIN 1234",
-        FontFace::PlexMonoRegular,
-        TypeScale::EYEBROW,
-        pal.link_primary,
-        TextAlign::Left,
-    );
-    canvas.draw_text(
-        Rect::new(modal.x + pad, modal.y + 28.0, modal.w - pad * 2.0, 24.0),
-        "Entsperren",
-        FontFace::PlexSansMedium,
-        18.0,
-        pal.text_primary,
-        TextAlign::Left,
-    );
-
-    let display_rect = Rect::new(modal.x + pad, modal.y + 62.0, modal.w - pad * 2.0, 40.0);
-    canvas.fill_rect(display_rect, pal.cell_surface);
-    canvas.stroke_rect(
-        display_rect,
-        HAIRLINE_WIDTH,
-        if ls.pin_error {
-            pal.accent_danger
+    // 2. Top Lock Icon + Prompt Title
+    let top_y = vp.y + 84.0;
+    draw_icon(
+        canvas,
+        CarbonIcon::Lock,
+        vp.x + vp.w * 0.5 - 14.0,
+        top_y,
+        28.0,
+        if locked_out {
+            scheme.error
         } else {
-            pal.accent_active
+            scheme.on_surface
         },
     );
-    let masked = if ls.pin_error {
-        "Falsche PIN — erneut versuchen".to_string()
-    } else if ls.pin_buffer.is_empty() {
-        "PIN eingeben".to_string()
+    let title = if !state.keyguard.storage_unlocked {
+        "PIN required after restart"
     } else {
-        "•".repeat(ls.pin_buffer.len())
+        match cred_type {
+            CredentialType::Pattern => "Draw pattern",
+            CredentialType::Password => "Enter password",
+            CredentialType::None => "Swipe up to unlock",
+            CredentialType::Pin => "Enter PIN",
+        }
     };
     canvas.draw_text(
-        display_rect.inset(6.0),
-        masked,
-        FontFace::PlexMonoRegular,
-        TypeScale::HEADING_MD,
-        if ls.pin_error {
-            pal.accent_danger
-        } else {
-            pal.text_primary
-        },
+        Rect::new(vp.x + side, top_y + 42.0, cw, 30.0),
+        title,
+        FontFace::PlexSansMedium,
+        21.0,
+        scheme.on_surface,
         TextAlign::Center,
     );
 
+    // 3. Lockout Banner or Error Line
+    let status_y = top_y + 82.0;
+    if locked_out {
+        let banner_w = cw.min(316.0);
+        let banner = Rect::new(vp.x + (vp.w - banner_w) * 0.5, status_y, banner_w, 60.0);
+        canvas.fill_rounded_rect(banner, [M3ERadii::LARGE_3; 4], scheme.error_container);
+        canvas.draw_text(
+            Rect::new(banner.x + 16.0, banner.y + 10.0, banner.w - 32.0, 20.0),
+            "Too many attempts",
+            FontFace::PlexSansMedium,
+            14.5,
+            scheme.on_error_container,
+            TextAlign::Center,
+        );
+        canvas.draw_text(
+            Rect::new(banner.x + 16.0, banner.y + 32.0, banner.w - 32.0, 20.0),
+            format!("Try again in {}s", state.keyguard.lockout_remaining_secs()),
+            FontFace::PlexSansRegular,
+            13.5,
+            scheme.on_error_container,
+            TextAlign::Center,
+        );
+    } else if ls.pin_error {
+        let err_msg = match cred_type {
+            CredentialType::Pattern => {
+                format!(
+                    "Wrong pattern · {} attempts",
+                    state.keyguard.failed_attempts
+                )
+            }
+            CredentialType::Password => {
+                format!(
+                    "Wrong password · {} attempts",
+                    state.keyguard.failed_attempts
+                )
+            }
+            _ => format!("Wrong PIN · {} attempts", state.keyguard.failed_attempts),
+        };
+        canvas.draw_text(
+            Rect::new(vp.x + side, status_y + 12.0, cw, 24.0),
+            err_msg,
+            FontFace::PlexSansMedium,
+            14.0,
+            scheme.error,
+            TextAlign::Center,
+        );
+    } else if ls.emergency_notice {
+        canvas.draw_text(
+            Rect::new(vp.x + side, status_y + 12.0, cw, 24.0),
+            "Emergency calls only · Dialer ready",
+            FontFace::PlexSansMedium,
+            13.5,
+            scheme.primary,
+            TextAlign::Center,
+        );
+    }
+
+    // 4. Credential Input UI
+    let body_top = status_y + 76.0;
+    match cred_type {
+        CredentialType::Pattern => {
+            render_pattern_bouncer(canvas, vp, body_top, ls, scheme, locked_out, hits);
+        }
+        CredentialType::Password => {
+            render_password_bouncer(canvas, vp, body_top, ls, scheme, locked_out, hits);
+        }
+        CredentialType::Pin | CredentialType::None => {
+            render_pin_bouncer(canvas, vp, body_top, ls, scheme, locked_out, hits);
+        }
+    }
+
+    // 5. Footer Pills: Emergency (always active), optional Biometric, Cancel
+    let foot_y = vp.y + vp.h - 94.0;
+    let can_bio = state.keyguard.can_use_biometric();
+    let pill_h = 44.0;
+    let pill_bg = if is_dark {
+        Rgba::from_rgba(46, 36, 26, 224)
+    } else {
+        Rgba::from_rgba(226, 211, 198, 245)
+    };
+    let fg = scheme.on_surface;
+
+    if can_bio {
+        let em_w = 116.0;
+        let bio_w = 48.0;
+        let can_w = 104.0;
+        let gap = 12.0;
+        let total = em_w + bio_w + can_w + gap * 2.0;
+        let sx = vp.x + (vp.w - total) * 0.5;
+
+        let em_r = Rect::new(sx, foot_y, em_w, pill_h);
+        canvas.fill_pill(em_r, pill_bg);
+        canvas.draw_text(
+            em_r,
+            "Emergency",
+            FontFace::PlexSansMedium,
+            13.5,
+            fg,
+            TextAlign::Center,
+        );
+        hits.push(HitRegion {
+            rect: em_r,
+            action: HitAction::LockscreenEmergency,
+        });
+
+        let bio_r = Rect::new(sx + em_w + gap, foot_y, bio_w, pill_h);
+        canvas.fill_pill(bio_r, scheme.primary_container);
+        draw_icon(
+            canvas,
+            CarbonIcon::Fingerprint,
+            bio_r.x + (bio_r.w - 22.0) * 0.5,
+            bio_r.y + (bio_r.h - 22.0) * 0.5,
+            22.0,
+            scheme.on_primary_container,
+        );
+        hits.push(HitRegion {
+            rect: bio_r,
+            action: HitAction::TriggerBiometric,
+        });
+
+        let can_r = Rect::new(sx + em_w + bio_w + gap * 2.0, foot_y, can_w, pill_h);
+        canvas.fill_pill(can_r, pill_bg);
+        canvas.draw_text(
+            can_r,
+            "Cancel",
+            FontFace::PlexSansMedium,
+            13.5,
+            fg,
+            TextAlign::Center,
+        );
+        hits.push(HitRegion {
+            rect: can_r,
+            action: HitAction::LockscreenClosePin,
+        });
+    } else {
+        let em_w = 128.0;
+        let can_w = 112.0;
+        let gap = 16.0;
+        let sx = vp.x + (vp.w - (em_w + can_w + gap)) * 0.5;
+
+        let em_r = Rect::new(sx, foot_y, em_w, pill_h);
+        canvas.fill_pill(em_r, pill_bg);
+        canvas.draw_text(
+            em_r,
+            "Emergency",
+            FontFace::PlexSansMedium,
+            13.5,
+            fg,
+            TextAlign::Center,
+        );
+        hits.push(HitRegion {
+            rect: em_r,
+            action: HitAction::LockscreenEmergency,
+        });
+
+        let can_r = Rect::new(sx + em_w + gap, foot_y, can_w, pill_h);
+        canvas.fill_pill(can_r, pill_bg);
+        canvas.draw_text(
+            can_r,
+            "Cancel",
+            FontFace::PlexSansMedium,
+            13.5,
+            fg,
+            TextAlign::Center,
+        );
+        hits.push(HitRegion {
+            rect: can_r,
+            action: HitAction::LockscreenClosePin,
+        });
+    }
+
+    draw_gestural_home_pill(canvas, vp, is_dark, 0.0);
+}
+
+fn render_pin_bouncer(
+    canvas: &mut Canvas,
+    vp: Rect,
+    body_top: f32,
+    ls: &LockscreenState,
+    scheme: &M3ColorScheme,
+    locked_out: bool,
+    hits: &mut Vec<HitRegion>,
+) {
+    let alpha = if locked_out { 0.42 } else { 1.0 };
+
+    // PIN dot indicator row (min 4 slots, expands cleanly up to 8 visible)
+    let dot_count = ls.pin_buffer.len().clamp(4, 8);
+    let dot_r = 6.0;
+    let dot_gap = 18.0;
+    let dots_w = dot_count as f32 * (dot_r * 2.0) + (dot_count - 1) as f32 * dot_gap;
+    let dots_x = vp.x + (vp.w - dots_w) * 0.5;
+    let dots_y = body_top + 18.0;
+    for i in 0..dot_count {
+        let cx = dots_x + i as f32 * (dot_r * 2.0 + dot_gap) + dot_r;
+        if i < ls.pin_buffer.len() {
+            canvas.fill_circle(
+                cx,
+                dots_y,
+                dot_r + 1.0,
+                scheme.primary.with_alpha_f32(alpha),
+            );
+        } else {
+            canvas.stroke_circle(
+                cx,
+                dots_y,
+                dot_r,
+                1.5,
+                scheme.on_surface_variant.with_alpha_f32(alpha * 0.8),
+            );
+        }
+    }
+
+    // 3×4 circular M3E keypad (`72dp` circles)
     let keys = [
         ['1', '2', '3'],
         ['4', '5', '6'],
         ['7', '8', '9'],
-        ['C', '0', 'K'],
+        ['B', '0', 'K'],
     ];
-    let grid_y = modal.y + 114.0;
-    let avail_h = (modal.y + modal.h - grid_y - 56.0).max(160.0);
-    let key_h = ((avail_h - 18.0) / 4.0).clamp(36.0, 56.0);
-    let key_w = (modal.w - pad * 2.0 - 12.0) / 3.0;
+    let key_sz = 72.0;
+    let h_gap = 22.0;
+    let v_gap = 16.0;
+    let grid_w = key_sz * 3.0 + h_gap * 2.0;
+    let grid_x = vp.x + (vp.w - grid_w) * 0.5;
+    let grid_y = body_top + 66.0;
+
+    let key_bg = if scheme.is_dark {
+        Rgba::from_rgba(48, 38, 28, 224).with_alpha_f32(alpha)
+    } else {
+        Rgba::from_rgba(222, 206, 192, 245).with_alpha_f32(alpha)
+    };
+    let key_fg = scheme.on_surface.with_alpha_f32(alpha);
+    let submit_bg = scheme.primary_container.with_alpha_f32(alpha);
+    let submit_fg = scheme.on_primary_container.with_alpha_f32(alpha);
+    let back_bg = scheme.secondary_container.with_alpha_f32(alpha);
+    let back_fg = scheme.on_secondary_container.with_alpha_f32(alpha);
 
     for (r, row) in keys.iter().enumerate() {
         for (c, ch) in row.iter().enumerate() {
             let kr = Rect::new(
-                modal.x + pad + c as f32 * (key_w + 6.0),
-                grid_y + r as f32 * (key_h + 6.0),
-                key_w,
-                key_h,
+                grid_x + c as f32 * (key_sz + h_gap),
+                grid_y + r as f32 * (key_sz + v_gap),
+                key_sz,
+                key_sz,
             );
-            let (label, variant, action) = match ch {
-                'C' => ("CLR", ButtonVariant::Secondary, HitAction::PinClear),
-                'K' => ("OK", ButtonVariant::Primary, HitAction::PinSubmit),
-                d => {
-                    let s = match d {
-                        '0' => "0",
-                        '1' => "1",
-                        '2' => "2",
-                        '3' => "3",
-                        '4' => "4",
-                        '5' => "5",
-                        '6' => "6",
-                        '7' => "7",
-                        '8' => "8",
-                        _ => "9",
-                    };
-                    (s, ButtonVariant::Secondary, HitAction::PinDigit(*d))
+            let cx = kr.x + key_sz * 0.5;
+            let cy = kr.y + key_sz * 0.5;
+            match ch {
+                'B' => {
+                    canvas.fill_circle(cx, cy, key_sz * 0.5, back_bg);
+                    draw_icon(
+                        canvas,
+                        CarbonIcon::ChevronLeft,
+                        cx - 12.0,
+                        cy - 12.0,
+                        24.0,
+                        back_fg,
+                    );
+                    if !locked_out {
+                        hits.push(HitRegion {
+                            rect: kr,
+                            action: HitAction::PinBackspace,
+                        });
+                    }
                 }
-            };
-            CarbonButton::new(kr, label, variant).render(canvas, pal);
-            hits.push(HitRegion { rect: kr, action });
+                'K' => {
+                    canvas.fill_circle(cx, cy, key_sz * 0.5, submit_bg);
+                    draw_icon(
+                        canvas,
+                        CarbonIcon::Checkmark,
+                        cx - 13.0,
+                        cy - 13.0,
+                        26.0,
+                        submit_fg,
+                    );
+                    if !locked_out {
+                        hits.push(HitRegion {
+                            rect: kr,
+                            action: HitAction::PinSubmit,
+                        });
+                    }
+                }
+                d => {
+                    canvas.fill_circle(cx, cy, key_sz * 0.5, key_bg);
+                    canvas.draw_text(
+                        kr,
+                        d.to_string(),
+                        FontFace::PlexSansRegular,
+                        28.0,
+                        key_fg,
+                        TextAlign::Center,
+                    );
+                    if !locked_out {
+                        hits.push(HitRegion {
+                            rect: kr,
+                            action: HitAction::PinDigit(*d),
+                        });
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_pattern_bouncer(
+    canvas: &mut Canvas,
+    vp: Rect,
+    body_top: f32,
+    ls: &LockscreenState,
+    scheme: &M3ColorScheme,
+    locked_out: bool,
+    hits: &mut Vec<HitRegion>,
+) {
+    let alpha = if locked_out { 0.42 } else { 1.0 };
+    let grid_span = 224.0;
+    let cell = grid_span / 2.0;
+    let ox = vp.x + (vp.w - grid_span) * 0.5;
+    let oy = body_top + 60.0;
+
+    let node_pos = |id: u8| -> (f32, f32) {
+        let idx = (id - 1) as usize;
+        (ox + (idx % 3) as f32 * cell, oy + (idx / 3) as f32 * cell)
+    };
+
+    // Draw connecting segments for selected pattern nodes
+    for pair in ls.pattern_nodes.windows(2) {
+        let (x0, y0) = node_pos(pair[0]);
+        let (x1, y1) = node_pos(pair[1]);
+        canvas.stroke_line(
+            x0,
+            y0,
+            x1,
+            y1,
+            5.0,
+            scheme.primary.with_alpha_f32(alpha * 0.85),
+        );
+    }
+
+    for id in 1u8..=9 {
+        let (cx, cy) = node_pos(id);
+        let selected = ls.pattern_nodes.contains(&id);
+        if selected {
+            canvas.fill_circle(cx, cy, 18.0, scheme.primary_container.with_alpha_f32(alpha));
+            canvas.fill_circle(cx, cy, 7.0, scheme.primary.with_alpha_f32(alpha));
+        } else {
+            canvas.fill_circle(cx, cy, 7.0, scheme.on_surface_variant.with_alpha_f32(alpha));
+        }
+        if !locked_out {
+            hits.push(HitRegion {
+                rect: Rect::new(cx - 28.0, cy - 28.0, 56.0, 56.0),
+                action: HitAction::PatternNode(id),
+            });
         }
     }
 
-    let footer_y = modal.y + modal.h - 46.0;
-    let bio_w = (modal.w - pad * 2.0 - 8.0) * 0.60;
-    let cancel_w = (modal.w - pad * 2.0 - 8.0) * 0.40;
-    let bio_rect = Rect::new(modal.x + pad, footer_y, bio_w, 34.0);
-    let cancel_rect = Rect::new(modal.x + pad + bio_w + 8.0, footer_y, cancel_w, 34.0);
-    CarbonButton::new(bio_rect, "Fingerabdruck", ButtonVariant::Primary).render(canvas, pal);
-    CarbonButton::new(cancel_rect, "Abbrechen", ButtonVariant::Secondary).render(canvas, pal);
-    hits.push(HitRegion {
-        rect: bio_rect,
-        action: HitAction::TriggerBiometric,
-    });
-    hits.push(HitRegion {
-        rect: cancel_rect,
-        action: HitAction::LockscreenClosePin,
-    });
-    canvas.clear_tile_transform();
+    let btn_y = oy + grid_span + 64.0;
+    let clear_r = Rect::new(vp.x + vp.w * 0.5 - 124.0, btn_y, 112.0, 44.0);
+    let ok_r = Rect::new(vp.x + vp.w * 0.5 + 12.0, btn_y, 112.0, 44.0);
+    canvas.fill_pill(clear_r, scheme.secondary_container.with_alpha_f32(alpha));
+    canvas.draw_text(
+        clear_r,
+        "Clear",
+        FontFace::PlexSansMedium,
+        14.0,
+        scheme.on_secondary_container.with_alpha_f32(alpha),
+        TextAlign::Center,
+    );
+    canvas.fill_pill(ok_r, scheme.primary_container.with_alpha_f32(alpha));
+    canvas.draw_text(
+        ok_r,
+        "Confirm",
+        FontFace::PlexSansMedium,
+        14.0,
+        scheme.on_primary_container.with_alpha_f32(alpha),
+        TextAlign::Center,
+    );
+    if !locked_out {
+        hits.push(HitRegion {
+            rect: clear_r,
+            action: HitAction::PinClear,
+        });
+        hits.push(HitRegion {
+            rect: ok_r,
+            action: HitAction::PinSubmit,
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_password_bouncer(
+    canvas: &mut Canvas,
+    vp: Rect,
+    body_top: f32,
+    ls: &LockscreenState,
+    scheme: &M3ColorScheme,
+    locked_out: bool,
+    hits: &mut Vec<HitRegion>,
+) {
+    let alpha = if locked_out { 0.42 } else { 1.0 };
+    let field_w = (vp.w - 64.0).min(340.0);
+    let field_r = Rect::new(
+        vp.x + (vp.w - field_w) * 0.5,
+        body_top + 72.0,
+        field_w,
+        56.0,
+    );
+    canvas.fill_rounded_rect(
+        field_r,
+        [M3ERadii::EXTRA_LARGE_1; 4],
+        scheme.surface_container_highest.with_alpha_f32(alpha),
+    );
+    canvas.stroke_rounded_rect(
+        field_r,
+        [M3ERadii::EXTRA_LARGE_1; 4],
+        1.5,
+        if ls.pin_error {
+            scheme.error
+        } else {
+            scheme.primary
+        }
+        .with_alpha_f32(alpha),
+    );
+    let masked = if ls.pin_buffer.is_empty() {
+        "Password".to_string()
+    } else {
+        "•".repeat(ls.pin_buffer.len())
+    };
+    canvas.draw_text(
+        field_r.inset(12.0),
+        masked,
+        FontFace::PlexSansMedium,
+        18.0,
+        scheme.on_surface.with_alpha_f32(alpha),
+        TextAlign::Center,
+    );
+
+    let ok_r = Rect::new(vp.x + (vp.w - 168.0) * 0.5, field_r.y + 84.0, 168.0, 48.0);
+    canvas.fill_pill(ok_r, scheme.primary_container.with_alpha_f32(alpha));
+    canvas.draw_text(
+        ok_r,
+        "Unlock",
+        FontFace::PlexSansMedium,
+        15.0,
+        scheme.on_primary_container.with_alpha_f32(alpha),
+        TextAlign::Center,
+    );
+    if !locked_out {
+        hits.push(HitRegion {
+            rect: ok_r,
+            action: HitAction::PinSubmit,
+        });
+    }
+}
+
+fn lockscreen_notif_icon(category: Option<&str>, app_name: &str) -> CarbonIcon {
+    match category {
+        Some("setup") => CarbonIcon::Gear,
+        Some("msg") => CarbonIcon::Bell,
+        Some("usb") => CarbonIcon::Usb,
+        Some("media") => CarbonIcon::Audio,
+        Some("security") => CarbonIcon::Shield,
+        _ => {
+            let lower = app_name.to_ascii_lowercase();
+            if lower.contains("setup") || lower.contains("settings") {
+                CarbonIcon::Gear
+            } else if lower.contains("sim") || lower.contains("system") {
+                CarbonIcon::Usb
+            } else if lower.contains("play") || lower.contains("music") {
+                CarbonIcon::Audio
+            } else {
+                CarbonIcon::Bell
+            }
+        }
+    }
 }

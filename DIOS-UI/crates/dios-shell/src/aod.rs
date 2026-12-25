@@ -1,9 +1,13 @@
-//! DIOS Always-On Display (AOD) & OLED Screensaver: pure #000000 OLED canvas,
-//! burn-in pixel drift, IBM Plex Mono clock, 3-silo counters & morph-to-lockscreen.
+//! Stock Pixel Android 17 Always-On Display (AOD) — Stufe 1 parity.
+//!
+//! Pure `#000000` OLED canvas with clamped burn-in pixel drift, slim clock +
+//! Smartspace date, monochrome notification icon row (suppressed when FBE is
+//! locked), centered UDFPS fingerprint ring, and muted bottom battery line.
+//! Zero Stage-2 Carbon tags, telemetry strips, or AURA overlays.
 
-use dios_ipc::{NotificationSilo, SystemState};
-use dios_tokens::{FontFace, HAIRLINE_WIDTH, Palette, Rect, TypeScale, ibm};
-use dios_widgets::{Canvas, CarbonTag, TagVariant, TextAlign};
+use dios_ipc::SystemState;
+use dios_tokens::{FontFace, Palette, Rect, Rgba};
+use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
 use crate::layouts::LayoutMetrics;
 use crate::{HitAction, HitRegion};
@@ -25,133 +29,179 @@ impl AodState {
 
 pub fn render_aod(
     canvas: &mut Canvas,
-    pal: &Palette,
+    _pal: &Palette,
     metrics: &LayoutMetrics,
     state: &SystemState,
     drift: (f32, f32),
-    screensaver: bool,
+    _screensaver: bool,
     hits: &mut Vec<HitRegion>,
 ) {
     let vp = metrics.viewport;
-    // Pure #000000 OLED base (except when screensaver shader shines through slightly)
-    let bg_alpha = if screensaver { 120 } else { 246 };
-    canvas.fill_rect(vp, ibm::TRUE_BLACK.with_alpha(bg_alpha));
+    // Pure #000000 OLED canvas (no Stage-2 scrim/tags/telemetry).
+    canvas.fill_rect(vp, Rgba::rgb(0, 0, 0));
 
-    let dx = drift.0;
-    let dy = drift.1;
+    let dx = drift.0.clamp(-6.0, 6.0);
+    let dy = drift.1.clamp(-6.0, 6.0);
 
+    let fg_clock = Rgba::rgb(236, 224, 212);
+    let fg_muted = Rgba::rgb(176, 168, 160);
+    let fg_icon = Rgba::rgb(208, 200, 192);
+    let fg_foot = Rgba::rgb(172, 166, 160);
+
+    // Upper-center slim stacked or single-line Pixel 17 AOD clock
     let clock_w = (vp.w - 48.0).min(360.0);
     let cx = vp.x + (vp.w - clock_w) * 0.5 + dx;
-    let cy = vp.y + vp.h * 0.24 + dy;
+    let cy = vp.y + (vp.h * 0.19).clamp(112.0, 196.0) + dy;
 
+    if let Some((hh, mm)) = state.time_label.split_once(':') {
+        let hh_str = if hh.len() == 1 {
+            format!("0{hh}")
+        } else {
+            hh.to_string()
+        };
+        canvas.draw_text(
+            Rect::new(cx, cy, clock_w, 86.0),
+            &hh_str,
+            FontFace::PlexSansLight,
+            92.0,
+            fg_clock,
+            TextAlign::Center,
+        );
+        canvas.draw_text(
+            Rect::new(cx, cy + 78.0, clock_w, 86.0),
+            mm,
+            FontFace::PlexSansLight,
+            92.0,
+            fg_clock,
+            TextAlign::Center,
+        );
+    } else {
+        canvas.draw_text(
+            Rect::new(cx, cy + 28.0, clock_w, 96.0),
+            &state.time_label,
+            FontFace::PlexSansLight,
+            88.0,
+            fg_clock,
+            TextAlign::Center,
+        );
+    }
+
+    // Smartspace date beneath clock
+    let date_y = cy + 174.0;
     canvas.draw_text(
-        Rect::new(cx, cy, clock_w, 64.0),
-        &state.time_label,
-        FontFace::PlexMonoRegular,
-        52.0,
-        ibm::GRAY_10,
-        TextAlign::Center,
-    );
-    canvas.draw_text(
-        Rect::new(cx, cy + 68.0, clock_w, 22.0),
+        Rect::new(cx, date_y, clock_w, 26.0),
         &state.date_label,
         FontFace::PlexSansMedium,
-        TypeScale::BODY,
-        ibm::GRAY_40,
+        16.0,
+        fg_muted,
         TextAlign::Center,
     );
 
-    // 3-Silo notification counters: D:n  L:n  S:n
-    let direct_n = state
-        .notifications
-        .iter()
-        .filter(|n| n.silo == NotificationSilo::Direct)
-        .count();
-    let live_n = state
-        .notifications
-        .iter()
-        .filter(|n| n.silo == NotificationSilo::Live)
-        .count();
-    let silent_n = state
-        .notifications
-        .iter()
-        .filter(|n| n.silo == NotificationSilo::Silent)
-        .count();
+    // Monochrome notification icons row (or lock icon when FBE CE storage is still locked)
+    let row_y = date_y + 42.0;
+    if !state.keyguard.storage_unlocked {
+        let lock_sz = 18.0;
+        let lx = vp.x + vp.w * 0.5 - lock_sz * 0.5 + dx;
+        draw_icon(canvas, CarbonIcon::Lock, lx, row_y, lock_sz, fg_muted);
+        canvas.draw_text(
+            Rect::new(cx, row_y + 24.0, clock_w, 20.0),
+            "Restarted · PIN required",
+            FontFace::PlexSansRegular,
+            13.0,
+            fg_muted,
+            TextAlign::Center,
+        );
+    } else if !state.notifications.is_empty() {
+        let max_icons = 4usize;
+        let visible = state.notifications.len().min(max_icons);
+        let has_overflow = state.notifications.len() > max_icons;
+        let isz = 18.0;
+        let gap = 14.0;
+        let overflow_w = if has_overflow { 12.0 } else { 0.0 };
+        let total_w = visible as f32 * isz + (visible.saturating_sub(1) as f32) * gap + overflow_w;
+        let mut ix = vp.x + (vp.w - total_w) * 0.5 + dx;
+        for notif in state.notifications.iter().take(visible) {
+            let icon = aod_notif_icon(notif.category.as_deref(), &notif.app_name);
+            draw_icon(canvas, icon, ix, row_y, isz, fg_icon);
+            ix += isz + gap;
+        }
+        if has_overflow {
+            canvas.fill_circle(ix + 2.0, row_y + isz * 0.5, 2.5, fg_muted);
+        }
+    }
 
-    let silo_y = cy + 108.0;
-    let badge_w = 68.0;
-    let total_w = badge_w * 3.0 + 16.0;
-    let bx = vp.x + (vp.w - total_w) * 0.5 + dx;
-    CarbonTag::new(
-        Rect::new(bx, silo_y, badge_w, 24.0),
-        &format!("D:{direct_n}"),
-        if direct_n > 0 {
-            TagVariant::Signal
-        } else {
-            TagVariant::Gray
-        },
-    )
-    .render(canvas, pal);
-    CarbonTag::new(
-        Rect::new(bx + badge_w + 8.0, silo_y, badge_w, 24.0),
-        &format!("L:{live_n}"),
-        if live_n > 0 {
-            TagVariant::Blue
-        } else {
-            TagVariant::Gray
-        },
-    )
-    .render(canvas, pal);
-    CarbonTag::new(
-        Rect::new(bx + (badge_w + 8.0) * 2.0, silo_y, badge_w, 24.0),
-        &format!("S:{silent_n}"),
-        TagVariant::Gray,
-    )
-    .render(canvas, pal);
-
-    // Bottom OLED telemetry strip (Charging wattage + LTPO 1 HZ badge)
-    let foot_y = vp.y + vp.h - 92.0 + dy;
-    let pwr_str = if state.battery.charging {
-        format!(
-            "+{:.1} W  ·  {}%",
-            state.battery.wattage_w, state.battery.percent
-        )
-    } else {
-        format!("BAT {}%", state.battery.percent)
-    };
-    canvas.draw_text(
-        Rect::new(cx, foot_y, clock_w, 20.0),
-        pwr_str,
-        FontFace::PlexMonoRegular,
-        TypeScale::MONO_TELEMETRY,
-        if state.battery.charging {
-            pal.signal_connected
-        } else {
-            ibm::GRAY_40
-        },
-        TextAlign::Center,
-    );
-    let mode_badge = if screensaver {
-        "ARCHITECTURAL AXIS · TIPPEN ZUM WECKEN"
-    } else {
-        "DIOS AOD · 1 HZ LTPO · TIPPEN ZUM WECKEN"
-    };
-    canvas.stroke_rect(
-        Rect::new(cx, foot_y + 26.0, clock_w, 24.0),
-        HAIRLINE_WIDTH,
-        ibm::GRAY_80,
-    );
-    canvas.draw_text(
-        Rect::new(cx, foot_y + 26.0, clock_w, 24.0),
-        mode_badge,
-        FontFace::PlexMonoRegular,
-        10.0,
-        ibm::GRAY_50,
-        TextAlign::Center,
-    );
-
+    // Wake-from-AOD full-screen tap hit region (placed below UDFPS ring so ring takes precedence).
     hits.push(HitRegion {
         rect: vp,
         action: HitAction::WakeFromAod,
     });
+
+    // Centered UDFPS fingerprint ring (only when biometric is allowed: unlocked CE + no lockout)
+    if state.keyguard.can_use_biometric() {
+        let udfps_d = 68.6;
+        let udfps_r = udfps_d * 0.5;
+        let udfps_cx = vp.x + vp.w * 0.5 + dx;
+        let udfps_max_y = (vp.y + vp.h - 108.0).max(vp.y + 180.0);
+        let udfps_min_y = (vp.y + 240.0).min(udfps_max_y);
+        let udfps_cy = vp.y + (vp.h * 0.756).clamp(udfps_min_y - vp.y, udfps_max_y - vp.y) + dy;
+        canvas.stroke_circle(udfps_cx, udfps_cy, udfps_r, 1.5, Rgba::rgb(176, 176, 176));
+        draw_icon(
+            canvas,
+            CarbonIcon::Fingerprint,
+            udfps_cx - 17.0,
+            udfps_cy - 17.0,
+            34.0,
+            Rgba::rgb(212, 212, 212),
+        );
+        hits.push(HitRegion {
+            rect: Rect::new(udfps_cx - udfps_r, udfps_cy - udfps_r, udfps_d, udfps_d),
+            action: HitAction::TriggerBiometric,
+        });
+    }
+
+    // Bottom muted battery / charging indication
+    let foot_y = vp.y + vp.h - 68.0 + dy;
+    let bat_text = if state.keyguard.is_locked_out() {
+        format!("Try again in {}s", state.keyguard.lockout_remaining_secs())
+    } else if state.battery.charging {
+        if state.battery.wattage_w < 7.5 {
+            format!("{}% • Charging slowly", state.battery.percent)
+        } else if state.battery.wattage_w >= 15.0 {
+            format!("{}% • Charging rapidly", state.battery.percent)
+        } else {
+            format!("{}% • Charging", state.battery.percent)
+        }
+    } else {
+        format!("{}%", state.battery.percent)
+    };
+    canvas.draw_text(
+        Rect::new(cx, foot_y, clock_w, 22.0),
+        bat_text,
+        FontFace::PlexSansRegular,
+        13.5,
+        fg_foot,
+        TextAlign::Center,
+    );
+}
+
+fn aod_notif_icon(category: Option<&str>, app_name: &str) -> CarbonIcon {
+    match category {
+        Some("setup") => CarbonIcon::Gear,
+        Some("msg") => CarbonIcon::Bell,
+        Some("usb") => CarbonIcon::Usb,
+        Some("media") => CarbonIcon::Audio,
+        Some("security") => CarbonIcon::Shield,
+        _ => {
+            let lower = app_name.to_ascii_lowercase();
+            if lower.contains("setup") || lower.contains("settings") {
+                CarbonIcon::Gear
+            } else if lower.contains("sim") || lower.contains("system") {
+                CarbonIcon::Usb
+            } else if lower.contains("play") || lower.contains("music") {
+                CarbonIcon::Audio
+            } else {
+                CarbonIcon::Bell
+            }
+        }
+    }
 }

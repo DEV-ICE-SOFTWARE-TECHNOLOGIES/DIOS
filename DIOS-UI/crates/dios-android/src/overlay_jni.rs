@@ -120,7 +120,7 @@ impl OverlayHostState {
         };
         surface.configure(&device, &config);
 
-        let mut renderer = DiosRenderer::new(&device, format);
+        let mut renderer = DiosRenderer::new_with_queue(&device, &queue, format);
         let mut runtime = AndroidShellRuntime::<SocketBackend>::connect_default();
         runtime.update_surface_metrics(width.max(1), height.max(1), density_dpi.max(120));
         renderer.set_scale_factor(runtime.density_scale);
@@ -207,6 +207,9 @@ impl OverlayHostState {
         }
         if composite.interactive_fullscreen {
             flags |= 2;
+        }
+        if composite.layers.lockscreen {
+            flags |= 4;
         }
         flags
     }

@@ -194,8 +194,11 @@ pub enum HitAction {
     LockscreenOpenPin,
     LockscreenClosePin,
     PinDigit(char),
+    PinBackspace,
     PinClear,
     PinSubmit,
+    PatternNode(u8),
+    LockscreenEmergency,
     TriggerBiometric,
     DialerTab(DialerTab),
     DialerDigit(char),
@@ -457,7 +460,8 @@ impl DiosShell {
         self.panels.close(self.config.motion_mode);
         self.ime.visible = false;
         self.lockscreen.pin_open = false;
-        self.lockscreen.clear_pin();
+        self.lockscreen.emergency_notice = false;
+        self.lockscreen.clear_credential();
         self.navigate_to(ShellScreen::Lockscreen);
     }
 
@@ -481,7 +485,7 @@ impl DiosShell {
         self.hud.tick(dt_sec);
         self.recents.tick(dt_sec);
         backend.tick(dt_sec);
-        if backend.state().locked
+        if backend.state().is_locked()
             && !matches!(self.screen, ShellScreen::Lockscreen | ShellScreen::Aod)
             && self.pending_screen.is_none()
         {
@@ -498,12 +502,18 @@ impl DiosShell {
         if self.panels.replying_notif_id.is_some() {
             self.panels.reply_buffer.push(ch);
             self.sonic.emit(SonicCue::KeyClick);
-        } else if self.screen == ShellScreen::Lockscreen
-            && self.lockscreen.pin_open
-            && ch.is_ascii_digit()
-        {
-            self.lockscreen.push_pin_digit(ch);
-            self.sonic.emit(SonicCue::PinDigit);
+        } else if self.screen == ShellScreen::Lockscreen && self.lockscreen.pin_open {
+            let allow = match self.lockscreen.bouncer_mode {
+                dios_ipc::CredentialType::Password => ch.is_ascii_graphic() || ch == ' ',
+                dios_ipc::CredentialType::Pin | dios_ipc::CredentialType::None => {
+                    ch.is_ascii_digit()
+                }
+                dios_ipc::CredentialType::Pattern => false,
+            };
+            if allow {
+                self.lockscreen.push_pin_digit(ch);
+                self.sonic.emit(SonicCue::PinDigit);
+            }
         } else if self.screen == ShellScreen::AppDrawer {
             self.app_search_query.push(ch);
             self.sonic.emit(SonicCue::KeyClick);
@@ -549,19 +559,36 @@ impl DiosShell {
         }
     }
 
-    fn submit_pin(&mut self, backend: &mut dyn SystemBackend) {
-        let pin = self.lockscreen.pin_buffer.clone();
-        backend.send(BridgeCommand::VerifyPin(pin));
-        if !backend.state().locked {
-            self.lockscreen.clear_pin();
+    fn submit_credential(&mut self, backend: &mut dyn SystemBackend) {
+        if backend.state().keyguard.is_locked_out() {
+            self.lockscreen.pin_buffer.clear();
+            self.lockscreen.pattern_nodes.clear();
+            self.lockscreen.pin_error = true;
+            self.sonic.emit(SonicCue::PinError);
+            return;
+        }
+        let cred_type = backend.state().keyguard.credential_type;
+        let secret = self.lockscreen.credential_secret(cred_type);
+        backend.send(BridgeCommand::VerifyCredential {
+            credential_type: cred_type,
+            secret,
+        });
+        if !backend.state().is_locked() {
+            self.lockscreen.clear_credential();
             self.lockscreen.pin_open = false;
+            self.lockscreen.emergency_notice = false;
             self.sonic.emit(SonicCue::LockscreenUnlock);
             self.navigate_to(ShellScreen::Homescreen);
         } else {
             self.lockscreen.pin_buffer.clear();
+            self.lockscreen.pattern_nodes.clear();
             self.lockscreen.pin_error = true;
             self.sonic.emit(SonicCue::PinError);
         }
+    }
+
+    fn submit_pin(&mut self, backend: &mut dyn SystemBackend) {
+        self.submit_credential(backend);
     }
 
     fn exec_thumb_cli(&mut self, backend: &mut dyn SystemBackend) {
@@ -829,6 +856,26 @@ impl DiosShell {
             return;
         }
         if let Some((sx, sy, action)) = self.pointer_down {
+            if self.screen == ShellScreen::Lockscreen
+                && !self.lockscreen.pin_open
+                && !self.panels.is_visible()
+                && sy - y > 48.0
+                && (x - sx).abs() < 80.0
+            {
+                self.pointer_down = None;
+                if backend.state().keyguard.credential_type == dios_ipc::CredentialType::None {
+                    backend.send(BridgeCommand::DismissKeyguard);
+                    if !backend.state().is_locked() {
+                        self.sonic.emit(SonicCue::LockscreenUnlock);
+                        self.navigate_to(ShellScreen::Homescreen);
+                        return;
+                    }
+                }
+                self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
+                self.lockscreen.pin_open = true;
+                self.sonic.emit(SonicCue::PanelOpen);
+                return;
+            }
             if self.screen == ShellScreen::Lockscreen
                 && matches!(
                     action,
@@ -1281,7 +1328,7 @@ impl DiosShell {
                 HitAction::WakeFromAod => {
                     self.config.screensaver_active = false;
                     self.sonic.emit(SonicCue::LockscreenUnlock);
-                    if backend.state().locked {
+                    if backend.state().is_locked() {
                         self.navigate_to(ShellScreen::Lockscreen);
                     } else {
                         self.navigate_to(ShellScreen::Homescreen);
@@ -1456,29 +1503,57 @@ impl DiosShell {
                     }
                 }
                 HitAction::LockscreenOpenPin => {
+                    self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
+                    self.lockscreen.emergency_notice = false;
                     self.lockscreen.pin_open = true;
                     self.sonic.emit(SonicCue::PanelOpen);
                 }
                 HitAction::LockscreenClosePin => {
                     self.lockscreen.pin_open = false;
-                    self.lockscreen.clear_pin();
+                    self.lockscreen.emergency_notice = false;
+                    self.lockscreen.clear_credential();
                     self.sonic.emit(SonicCue::PanelClose);
                 }
                 HitAction::PinDigit(d) => {
                     self.lockscreen.push_pin_digit(d);
                     self.sonic.emit(SonicCue::PinDigit);
                 }
-                HitAction::PinClear => {
-                    self.lockscreen.clear_pin();
+                HitAction::PinBackspace => {
+                    self.lockscreen.pin_buffer.pop();
+                    self.lockscreen.pin_error = false;
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
-                HitAction::PinSubmit => self.submit_pin(backend),
+                HitAction::PatternNode(node) => {
+                    self.lockscreen.push_pattern_node(node);
+                    self.sonic.emit(SonicCue::PinDigit);
+                }
+                HitAction::LockscreenEmergency => {
+                    self.lockscreen.emergency_notice = true;
+                    self.sonic.emit(SonicCue::CallRing);
+                }
+                HitAction::PinClear => {
+                    self.lockscreen.clear_credential();
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::PinSubmit => self.submit_credential(backend),
                 HitAction::TriggerBiometric => {
-                    backend.send(BridgeCommand::TriggerBiometric);
-                    self.lockscreen.clear_pin();
-                    self.lockscreen.pin_open = false;
-                    self.sonic.emit(SonicCue::LockscreenUnlock);
-                    self.navigate_to(ShellScreen::Homescreen);
+                    if backend.state().keyguard.can_use_biometric() {
+                        backend.send(BridgeCommand::RequestBiometricPrompt);
+                        if !backend.state().is_locked() {
+                            self.lockscreen.clear_credential();
+                            self.lockscreen.pin_open = false;
+                            self.lockscreen.emergency_notice = false;
+                            self.sonic.emit(SonicCue::LockscreenUnlock);
+                            self.navigate_to(ShellScreen::Homescreen);
+                        } else {
+                            self.lockscreen.pin_error = true;
+                            self.sonic.emit(SonicCue::PinError);
+                        }
+                    } else {
+                        self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
+                        self.lockscreen.pin_open = true;
+                        self.sonic.emit(SonicCue::PinError);
+                    }
                 }
                 HitAction::DialerTab(tab) => {
                     self.dialer.tab = tab;
@@ -1854,14 +1929,15 @@ impl DiosShell {
         let state = backend.state();
         let vp = (metrics.viewport.w, metrics.viewport.h);
 
-        let active_screen = if self.screen == ShellScreen::Aod {
+        let active_screen = if self.screen == ShellScreen::Aod || state.keyguard.dozing {
             ShellScreen::Aod
-        } else if state.locked {
+        } else if state.is_locked() {
             ShellScreen::Lockscreen
         } else {
             self.screen
         };
 
+        // Pure Stufe-1 Pixel-17 AOD: zero Stage-2 telemetry, Carbon tags, or touch pointer.
         if active_screen == ShellScreen::Aod {
             let drift = self.aura_bg.burn_in_drift();
             render_aod(
@@ -1873,11 +1949,10 @@ impl DiosShell {
                 self.config.screensaver_active,
                 &mut self.hits,
             );
-            render_edge_telemetry(canvas, &pal, metrics.viewport, state);
-            self.render_touch_pointer(canvas, &pal);
             return;
         }
 
+        let m3_scheme = self.m3_scheme();
         match active_screen {
             ShellScreen::Aod => {}
             ShellScreen::Lockscreen => {
@@ -1893,6 +1968,8 @@ impl DiosShell {
                     &metrics,
                     state,
                     &self.lockscreen,
+                    &m3_scheme,
+                    self.panels.shade_fraction(),
                     [xf0, xf1],
                     &mut self.hits,
                 );
@@ -1946,7 +2023,6 @@ impl DiosShell {
             render_incall_overlay(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
         }
 
-        let m3_scheme = self.m3_scheme();
         let bar_ctx = SystemBarContext {
             nav_mode: self.config.nav_mode,
             ime_visible: self.ime.visible,
@@ -1958,12 +2034,24 @@ impl DiosShell {
             pill_scrub_offset: self.pill_scrub_offset,
             m3_scheme,
             over_dark_wallpaper: self.config.theme.is_dark(),
+            is_lockscreen: active_screen == ShellScreen::Lockscreen,
         };
         if active_screen == ShellScreen::Lockscreen {
             render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
-        } else {
-            render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+            if !self.lockscreen.pin_open {
+                render_active_panel(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    &self.panels,
+                    &m3_scheme,
+                    &mut self.hits,
+                );
+            }
+            return;
         }
+        render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
         render_active_panel(
             canvas,
             &pal,
@@ -2132,8 +2220,36 @@ impl DiosShell {
         let pal = self.palette();
         let state = backend.state();
         let vp = (metrics.viewport.w, metrics.viewport.h);
+        let incall_active = state.call.phase != CallPhase::Idle;
+        let is_locked = state.is_locked();
+        let is_aod = self.screen == ShellScreen::Aod || state.keyguard.dozing;
 
-        if state.locked {
+        if is_aod {
+            let drift = self.aura_bg.burn_in_drift();
+            render_aod(
+                canvas,
+                &pal,
+                &metrics,
+                state,
+                drift,
+                self.config.screensaver_active,
+                &mut self.hits,
+            );
+            return OverlayCompositeState {
+                opaque_background: true,
+                interactive_fullscreen: true,
+                layers: OverlayLayerMask {
+                    statusbar: false,
+                    honeycomb_bar: false,
+                    panels: false,
+                    incall: incall_active,
+                    lockscreen: true,
+                },
+            };
+        }
+
+        let m3_scheme = self.m3_scheme();
+        if is_locked {
             let xf0 = self
                 .deconstructor
                 .transform_for(0, metrics.content_area, vp);
@@ -2146,20 +2262,60 @@ impl DiosShell {
                 &metrics,
                 state,
                 &self.lockscreen,
+                &m3_scheme,
+                self.panels.shade_fraction(),
                 [xf0, xf1],
                 &mut self.hits,
             );
             canvas.clear_tile_transform();
+            if incall_active {
+                render_incall_overlay(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
+            }
+            let bar_ctx = SystemBarContext {
+                nav_mode: self.config.nav_mode,
+                ime_visible: self.ime.visible,
+                notif_open: self.panels.active == ActivePanel::NotificationCenter,
+                qs_open: self.panels.active == ActivePanel::QuickSettings,
+                xray_open: false,
+                pie_open: false,
+                pill_hover: false,
+                pill_scrub_offset: 0.0,
+                m3_scheme,
+                over_dark_wallpaper: self.config.theme.is_dark(),
+                is_lockscreen: true,
+            };
+            render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+            let panel_open = self.panels.is_visible() && !self.lockscreen.pin_open;
+            if panel_open {
+                render_active_panel(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    &self.panels,
+                    &m3_scheme,
+                    &mut self.hits,
+                );
+            }
+            return OverlayCompositeState {
+                opaque_background: true,
+                interactive_fullscreen: true,
+                layers: OverlayLayerMask {
+                    statusbar: metrics.status_bar.is_some(),
+                    honeycomb_bar: false,
+                    panels: panel_open,
+                    incall: incall_active,
+                    lockscreen: true,
+                },
+            };
         }
 
-        let incall_active = state.call.phase != CallPhase::Idle;
         let incall_fullscreen = incall_active
             && !(self.dialer.incall_minimized && state.call.phase == CallPhase::Active);
         if incall_active {
             render_incall_overlay(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
         }
 
-        let m3_scheme = self.m3_scheme();
         let bar_ctx = SystemBarContext {
             nav_mode: self.config.nav_mode,
             ime_visible: self.ime.visible,
@@ -2171,12 +2327,9 @@ impl DiosShell {
             pill_scrub_offset: self.pill_scrub_offset,
             m3_scheme,
             over_dark_wallpaper: self.config.theme.is_dark(),
+            is_lockscreen: false,
         };
-        if state.locked {
-            render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
-        } else {
-            render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
-        }
+        render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
         render_active_panel(
             canvas,
             &pal,
@@ -2194,7 +2347,7 @@ impl DiosShell {
         render_hud(canvas, &pal, &metrics, &self.hud);
 
         let panel_open = self.panels.is_visible() || self.xray.is_visible() || self.carbon_pie.open;
-        let opaque_background = state.locked || panel_open || incall_fullscreen;
+        let opaque_background = panel_open || incall_fullscreen;
 
         OverlayCompositeState {
             opaque_background,
@@ -2204,7 +2357,7 @@ impl DiosShell {
                 honeycomb_bar: metrics.nav_bar.h > 0.0,
                 panels: panel_open,
                 incall: incall_active,
-                lockscreen: state.locked,
+                lockscreen: false,
             },
         }
     }
@@ -2642,5 +2795,139 @@ mod tests {
         assert!(shell.panels.release_swipe(2, 379.4, MotionMode::Reduced));
         shell.panels.set_swipe_drag(3, 40.0);
         assert!(!shell.panels.release_swipe(3, 379.4, MotionMode::Reduced));
+    }
+
+    #[test]
+    fn p2_aod_lockscreen_fbe_bouncer_and_lockout_flows() {
+        use dios_ipc::CredentialType;
+        use dios_tokens::Pixel17Display;
+        use dios_widgets::DrawCmd;
+
+        let lw = Pixel17Display::LOGICAL_WIDTH_DP;
+        let lh = Pixel17Display::LOGICAL_HEIGHT_DP;
+        let mut canvas = Canvas::new(lw, lh);
+
+        // 1. AOD renders zero Stage-2 telemetry/tags and sets lockscreen-only OverlayLayerMask
+        let aod_backend = MockBackend::pixel17_lockscreen_reference(
+            true,
+            false,
+            false,
+            CredentialType::Pin,
+            true,
+        );
+        let mut shell = DiosShell::default();
+        shell.set_logical_size(lw, lh);
+        shell.screen = ShellScreen::Aod;
+        let aod_comp = shell.render_overlay(&mut canvas, &aod_backend);
+        assert!(aod_comp.opaque_background);
+        assert!(aod_comp.interactive_fullscreen);
+        assert!(aod_comp.layers.lockscreen);
+        assert!(!aod_comp.layers.statusbar);
+        assert!(!aod_comp.layers.honeycomb_bar);
+        assert!(!aod_comp.layers.panels);
+        for cmd in canvas.commands() {
+            if let DrawCmd::DrawText { text, .. } = cmd {
+                assert!(
+                    !text.contains("DIOS AOD")
+                        && !text.contains("LTPO")
+                        && !text.contains("D:")
+                        && !text.contains("ARCHITECTURAL"),
+                    "Stage-2 leak in AOD: {text}"
+                );
+            }
+        }
+
+        // 2. Lockscreen FBE locked hides user notifications/media and disables biometric
+        let fbe_backend =
+            MockBackend::pixel17_lockscreen_reference(true, false, true, CredentialType::Pin, true);
+        shell.screen = ShellScreen::Lockscreen;
+        shell.render(&mut canvas, &fbe_backend);
+        assert!(
+            !shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::TriggerBiometric)
+        );
+        assert!(canvas.commands().iter().any(|c| matches!(
+            c,
+            DrawCmd::DrawText { text, .. } if text.contains("Device locked after restart")
+        )));
+
+        // 3. Shade-coupled shelf fades cleanly when shade expands
+        let ls_backend = MockBackend::pixel17_lockscreen_reference(
+            true,
+            false,
+            false,
+            CredentialType::Pin,
+            true,
+        );
+        shell
+            .panels
+            .set_shade_fraction(0.0, true, MotionMode::Reduced);
+        shell.render(&mut canvas, &ls_backend);
+        assert!(canvas.commands().iter().any(|c| matches!(
+            c,
+            DrawCmd::DrawText { text, .. } if text.contains("App updates")
+        )));
+        shell
+            .panels
+            .set_shade_fraction(1.0, true, MotionMode::Reduced);
+        shell.render(&mut canvas, &ls_backend);
+        assert!(shell.panels.is_visible());
+
+        // 4. Lockout blocks PIN and emits PinError; ticking past lockout unlocks
+        let mut lockout_backend = MockBackend::pixel17_lockscreen_reference(
+            true,
+            true,
+            false,
+            CredentialType::Pin,
+            false,
+        );
+        shell
+            .panels
+            .set_shade_fraction(0.0, true, MotionMode::Reduced);
+        shell.lockscreen.pin_open = true;
+        shell.lockscreen.pin_buffer = "1234".to_string();
+        shell.render(&mut canvas, &lockout_backend);
+        assert!(
+            !shell
+                .hits
+                .iter()
+                .any(|h| matches!(h.action, HitAction::PinDigit(_)))
+        );
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::LockscreenEmergency)
+        );
+        shell.submit_credential(&mut lockout_backend);
+        assert!(lockout_backend.state().is_locked());
+        assert_eq!(
+            shell.sonic.last_event().map(|e| e.cue),
+            Some(SonicCue::PinError)
+        );
+        lockout_backend.tick(29.0);
+        shell.lockscreen.pin_buffer = "1234".to_string();
+        shell.submit_credential(&mut lockout_backend);
+        assert!(!lockout_backend.state().is_locked());
+        assert!(!shell.lockscreen.pin_open);
+
+        // 5. Pattern bouncer unlock flow
+        let mut pat_backend = MockBackend::pixel17_lockscreen_reference(
+            true,
+            false,
+            false,
+            CredentialType::Pattern,
+            false,
+        );
+        shell.screen = ShellScreen::Lockscreen;
+        shell.lockscreen.pin_open = true;
+        shell.lockscreen.clear_credential();
+        for n in [1, 2, 3, 6, 9] {
+            shell.lockscreen.push_pattern_node(n);
+        }
+        shell.submit_credential(&mut pat_backend);
+        assert!(!pat_backend.state().is_locked());
     }
 }

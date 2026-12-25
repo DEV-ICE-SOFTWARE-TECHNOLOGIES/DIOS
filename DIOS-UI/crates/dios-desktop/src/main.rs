@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use dios_ipc::{MockBackend, SystemBackend};
+use dios_ipc::{CredentialType, MockBackend, SystemBackend};
 use dios_render::{DiosRenderer, generate_warm_amber_wallpaper};
 use dios_shell::{DiosShell, ShellConfig, ShellScreen, settings::SettingsDomain};
 use dios_tokens::{MotionMode, Pixel17Display, Pixel17DisplayMode, Rgba, ThemeId, ViewportPreset};
@@ -408,6 +408,81 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
             &mut shell,
             &mut backend,
         );
+    }
+
+    // P2 Golden-Master Reference Renders (AOD, Lockscreen+Shelf, FBE, Bouncer, Lockout)
+    {
+        let mut backend = MockBackend::pixel17_lockscreen_reference(
+            true,
+            false,
+            false,
+            CredentialType::Pin,
+            false,
+        );
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Aod;
+        render_to_png("p2_aod_dark.png", &mut renderer, &mut shell, &mut backend);
+    }
+    for (filename, is_dark, th) in [
+        ("p2_lockscreen_shelf_dark.png", true, ThemeId::Gray100),
+        ("p2_lockscreen_shelf_light.png", false, ThemeId::White),
+    ] {
+        let mut backend = MockBackend::pixel17_lockscreen_reference(
+            is_dark,
+            false,
+            false,
+            CredentialType::Pin,
+            false,
+        );
+        let mut shell = DiosShell::default();
+        shell.config.theme = th;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Lockscreen;
+        render_to_png(filename, &mut renderer, &mut shell, &mut backend);
+    }
+    {
+        let mut backend = MockBackend::pixel17_lockscreen_reference(
+            true,
+            false,
+            true,
+            CredentialType::Pin,
+            false,
+        );
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Lockscreen;
+        render_to_png(
+            "p2_lockscreen_fbe_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    for (filename, is_dark, th, locked_out) in [
+        ("p2_bouncer_pin_dark.png", true, ThemeId::Gray100, false),
+        ("p2_bouncer_pin_light.png", false, ThemeId::White, false),
+        ("p2_lockout_dark.png", true, ThemeId::Gray100, true),
+        ("p2_lockout_light.png", false, ThemeId::White, true),
+    ] {
+        let mut backend = MockBackend::pixel17_lockscreen_reference(
+            is_dark,
+            locked_out,
+            false,
+            CredentialType::Pin,
+            false,
+        );
+        let mut shell = DiosShell::default();
+        shell.config.theme = th;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Lockscreen;
+        shell.lockscreen.pin_open = true;
+        if !locked_out {
+            shell.lockscreen.pin_buffer = "12".to_string();
+        }
+        render_to_png(filename, &mut renderer, &mut shell, &mut backend);
     }
 
     for (filename, is_dark) in [

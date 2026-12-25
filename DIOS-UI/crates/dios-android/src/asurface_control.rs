@@ -341,4 +341,26 @@ mod tests {
         let res = unsafe { ASurfaceOverlayHierarchy::from_native_window(std::ptr::null_mut()) };
         assert!(res.is_err());
     }
+
+    #[test]
+    fn asurface_overlay_zorders_are_strictly_monotonic_and_handle_aod_lockscreen() {
+        let z: Vec<i32> = OverlayLayerKind::ALL.iter().map(|k| k.z_order()).collect();
+        assert_eq!(z, vec![100, 110, 150, 200, 300]);
+        for pair in z.windows(2) {
+            assert!(pair[0] < pair[1]);
+        }
+
+        let sentinel = std::ptr::dangling_mut::<std::ffi::c_void>();
+        let mut h =
+            unsafe { ASurfaceOverlayHierarchy::from_native_window(sentinel) }.expect("init");
+        h.apply_layer_mask(OverlayLayerMask {
+            statusbar: false,
+            honeycomb_bar: false,
+            panels: false,
+            incall: false,
+            lockscreen: true,
+        });
+        assert!(!h.visibility[OverlayLayerKind::StatusBar as usize]);
+        assert!(h.visibility[OverlayLayerKind::Lockscreen as usize]);
+    }
 }

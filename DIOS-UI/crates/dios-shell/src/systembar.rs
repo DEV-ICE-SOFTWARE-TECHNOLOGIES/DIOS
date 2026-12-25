@@ -28,6 +28,7 @@ pub struct SystemBarContext {
     pub pill_scrub_offset: f32,
     pub m3_scheme: M3ColorScheme,
     pub over_dark_wallpaper: bool,
+    pub is_lockscreen: bool,
 }
 
 pub fn render_system_bars(
@@ -96,35 +97,52 @@ fn render_pixel17_status_bar(
     let band_h = 22.0;
     let band_y = cy - band_h * 0.5;
 
-    // Left zone: clock + compact notification app icons + overflow dot
-    let clock_size = M3TypeScale::STATUS_BAR_CLOCK_SP;
-    let clock_w = measure_text(&state.time_label, FontFace::PlexSansMedium, clock_size);
-    canvas.draw_text(
-        Rect::new(rect.x + pad, band_y, clock_w + 4.0, band_h),
-        &state.time_label,
-        FontFace::PlexSansMedium,
-        clock_size,
-        fg,
-        TextAlign::Left,
-    );
-
-    let mut lx = rect.x + pad + clock_w + 10.0;
-    let isz = 13.5;
-    let icon_gap = 6.0;
+    // Left zone: carrier text on Lockscreen (`01_lockscreen.png`), clock + notif icons otherwise
     let max_left_x = cutout_left - 6.0;
-    let mut drawn = 0usize;
-    let total_notifs = state.notifications.len();
-    for notif in &state.notifications {
-        if drawn >= 4 || lx + isz > max_left_x - 10.0 {
-            break;
+    if ctx.is_lockscreen {
+        let carrier = if state.network.sim_carrier.trim().is_empty() {
+            "No service"
+        } else {
+            state.network.sim_carrier.trim()
+        };
+        let carrier_w = (max_left_x - (rect.x + pad)).max(40.0);
+        canvas.draw_text(
+            Rect::new(rect.x + pad, band_y, carrier_w, band_h),
+            dios_tokens::truncate_to_width(carrier, FontFace::PlexSansMedium, 13.5, carrier_w),
+            FontFace::PlexSansMedium,
+            13.5,
+            fg,
+            TextAlign::Left,
+        );
+    } else {
+        let clock_size = M3TypeScale::STATUS_BAR_CLOCK_SP;
+        let clock_w = measure_text(&state.time_label, FontFace::PlexSansMedium, clock_size);
+        canvas.draw_text(
+            Rect::new(rect.x + pad, band_y, clock_w + 4.0, band_h),
+            &state.time_label,
+            FontFace::PlexSansMedium,
+            clock_size,
+            fg,
+            TextAlign::Left,
+        );
+
+        let mut lx = rect.x + pad + clock_w + 10.0;
+        let isz = 13.5;
+        let icon_gap = 6.0;
+        let mut drawn = 0usize;
+        let total_notifs = state.notifications.len();
+        for notif in &state.notifications {
+            if drawn >= 4 || lx + isz > max_left_x - 10.0 {
+                break;
+            }
+            let icon = notif_status_icon(notif.category.as_deref(), &notif.app_name);
+            draw_icon(canvas, icon, lx, cy - isz * 0.5, isz, fg);
+            lx += isz + icon_gap;
+            drawn += 1;
         }
-        let icon = notif_status_icon(notif.category.as_deref(), &notif.app_name);
-        draw_icon(canvas, icon, lx, cy - isz * 0.5, isz, fg);
-        lx += isz + icon_gap;
-        drawn += 1;
-    }
-    if total_notifs > drawn && lx + 4.0 <= max_left_x {
-        canvas.fill_circle(lx + 2.0, cy, 2.0, fg.with_alpha(220));
+        if total_notifs > drawn && lx + 4.0 <= max_left_x {
+            canvas.fill_circle(lx + 2.0, cy, 2.0, fg.with_alpha(220));
+        }
     }
 
     hits.push(HitRegion {
@@ -142,7 +160,7 @@ fn render_pixel17_status_bar(
         cy,
         state.battery.percent,
         state.battery.charging,
-        false,
+        ctx.is_lockscreen,
         fg,
         ctx.m3_scheme.is_dark || ctx.over_dark_wallpaper,
     );
