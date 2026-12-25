@@ -12,5 +12,5 @@ pub use aura_bg::{AURA_BG_WGSL, AuraBgState, AuraBgUniforms, AuraChapter, AuraIm
 pub use curves::{IbmCurve, TouchPulse, Tween, cubic_bezier, stagger_progress};
 pub use deconstruct::{TileDeconstructor, TileTransform, TransitionPhase};
 pub use pointer::{PointerShard, TouchPointerState};
-pub use spring::{Spring1D, Spring2D, SpringParams};
+pub use spring::{M3Spring, Spring1D, Spring2D, SpringParams};
 pub use wireframe::WireframeLaunchState;
