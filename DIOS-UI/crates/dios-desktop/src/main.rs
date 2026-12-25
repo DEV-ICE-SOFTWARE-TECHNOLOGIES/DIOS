@@ -11,7 +11,10 @@ use dios_ipc::{CredentialType, MockBackend, SystemBackend};
 use dios_render::{
     DiosRenderer, generate_warm_amber_light_wallpaper, generate_warm_amber_wallpaper,
 };
-use dios_shell::{DiosShell, ShellConfig, ShellScreen, settings::SettingsDomain};
+use dios_shell::{
+    DiosShell, ShellConfig, ShellScreen,
+    settings::{SettingsCategory, SettingsDomain},
+};
 use dios_tokens::{
     MotionMode, Pixel17Display, Pixel17DisplayMode, Rect, Rgba, ThemeId, ViewportPreset,
 };
@@ -656,6 +659,54 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         );
     }
 
+    // P5 Golden-Master Reference Renders (Stock Android 17 Settings Homepage, Display & touch, Battery HW)
+    for (filename, is_dark, th, cat, open_sub) in [
+        (
+            "p5_settings_main_dark.png",
+            true,
+            ThemeId::Gray100,
+            SettingsCategory::DisplayTouch,
+            false,
+        ),
+        (
+            "p5_settings_main_light.png",
+            false,
+            ThemeId::White,
+            SettingsCategory::DisplayTouch,
+            false,
+        ),
+        (
+            "p5_settings_display_dark.png",
+            true,
+            ThemeId::Gray100,
+            SettingsCategory::DisplayTouch,
+            true,
+        ),
+        (
+            "p5_settings_display_light.png",
+            false,
+            ThemeId::White,
+            SettingsCategory::DisplayTouch,
+            true,
+        ),
+        (
+            "p5_settings_battery_hw_dark.png",
+            true,
+            ThemeId::Gray100,
+            SettingsCategory::Battery,
+            true,
+        ),
+    ] {
+        let mut backend = MockBackend::pixel17_settings_reference(is_dark);
+        let mut shell = DiosShell::default();
+        shell.config.theme = th;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Settings;
+        shell.settings.select_category(cat);
+        shell.settings.compact_detail_open = open_sub;
+        render_to_png(filename, &mut renderer, &mut shell, &mut backend);
+    }
+
     for (filename, is_dark) in [
         ("p0_showcase_dark.png", true),
         ("p0_showcase_light.png", false),
@@ -850,11 +901,17 @@ fn run_smoke_test() {
 
         shell.navigate_to(ShellScreen::Settings);
         for dom in SettingsDomain::ALL {
-            shell.settings.domain = dom;
+            shell.settings.select_domain(dom);
             shell.settings.extended_mode = true;
             shell.tick(1.0 / 60.0, &mut backend);
             shell.render(&mut canvas, &backend);
         }
+        for cat in SettingsCategory::ALL {
+            shell.settings.select_category(cat);
+            shell.settings.compact_detail_open = true;
+            shell.render(&mut canvas, &backend);
+        }
+        shell.settings.compact_detail_open = false;
         shell.settings.search_query = "display geht zu schnell aus".to_string();
         shell.render(&mut canvas, &backend);
         shell.settings.search_query.clear();

@@ -550,6 +550,22 @@ impl MockBackend {
     }
 
     /// Reference snapshot tuned for 1:1 visual comparison against
+    /// `refs/pixel17-dump/screenshots/{10_settings_main,11_settings_sub}.png`.
+    pub fn pixel17_settings_reference(is_dark: bool) -> Self {
+        let mut backend = Self::pixel17_overlays_reference(is_dark);
+        backend.state.dark_theme = is_dark;
+        backend.state.brightness = 0.36;
+        backend.state.display_pro.adaptive_brightness = true;
+        backend.state.display_pro.enhanced_hdr_brightness = true;
+        backend.state.display_pro.aod_enabled = false;
+        backend.state.display_pro.screen_timeout_sec = 30;
+        backend.state.telemetry.cam_active = false;
+        backend.state.telemetry.mic_active = false;
+        backend.state.telemetry.gps_active = false;
+        backend
+    }
+
+    /// Reference snapshot tuned for 1:1 visual comparison against
     /// `refs/pixel17-dump/screenshots/01_lockscreen.png`.
     pub fn pixel17_lockscreen_reference(
         is_dark: bool,
@@ -1064,6 +1080,12 @@ impl SystemBackend for MockBackend {
             BridgeCommand::SetDcDimming(on) => self.state.display_pro.dc_dimming = on,
             BridgeCommand::SetDynamicHzPacer(on) => self.state.display_pro.dynamic_hz_pacer = on,
             BridgeCommand::SetAodEnabled(on) => self.state.display_pro.aod_enabled = on,
+            BridgeCommand::SetAdaptiveBrightness(on) => {
+                self.state.display_pro.adaptive_brightness = on;
+            }
+            BridgeCommand::SetEnhancedHdrBrightness(on) => {
+                self.state.display_pro.enhanced_hdr_brightness = on;
+            }
             BridgeCommand::SetScreenTimeout(sec) => {
                 self.state.display_pro.screen_timeout_sec = sec.clamp(15, 600);
             }
@@ -1846,5 +1868,33 @@ mod tests {
             .clone();
         backend.send(BridgeCommand::DeleteScreenshot(shot_path));
         assert!(backend.state().last_screenshot.is_none());
+    }
+
+    #[test]
+    fn p5_legacy_display_pro_serde_and_settings_commands() {
+        let mut backend = MockBackend::pixel17_settings_reference(true);
+        let mut val: serde_json::Value =
+            serde_json::to_value(backend.state()).expect("state to value");
+        if let Some(dp) = val.get_mut("display_pro").and_then(|v| v.as_object_mut()) {
+            dp.remove("adaptive_brightness");
+            dp.remove("enhanced_hdr_brightness");
+        }
+        let legacy: SystemState = serde_json::from_value(val).expect("legacy display_pro");
+        assert!(legacy.display_pro.adaptive_brightness);
+        assert!(legacy.display_pro.enhanced_hdr_brightness);
+
+        for cmd in [
+            BridgeCommand::SetAdaptiveBrightness(false),
+            BridgeCommand::SetEnhancedHdrBrightness(false),
+        ] {
+            let enc = serde_json::to_string(&cmd).expect("encode");
+            let dec: BridgeCommand = serde_json::from_str(&enc).expect("decode");
+            assert_eq!(dec, cmd);
+        }
+
+        backend.send(BridgeCommand::SetAdaptiveBrightness(false));
+        backend.send(BridgeCommand::SetEnhancedHdrBrightness(false));
+        assert!(!backend.state().display_pro.adaptive_brightness);
+        assert!(!backend.state().display_pro.enhanced_hdr_brightness);
     }
 }

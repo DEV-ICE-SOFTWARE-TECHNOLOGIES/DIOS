@@ -164,6 +164,25 @@ public final class DIOSCommandExecutor {
                 }
             }
             case "SetScreenTimeout" -> setScreenTimeout((int) cmd.longArg);
+            case "SetAdaptiveBrightness" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.adaptiveBrightness = cmd.boolArg;
+                }
+                try {
+                    Settings.System.putInt(
+                            context.getContentResolver(),
+                            Settings.System.SCREEN_BRIGHTNESS_MODE,
+                            cmd.boolArg
+                                    ? Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC
+                                    : Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                } catch (Exception ignored) {
+                }
+            }
+            case "SetEnhancedHdrBrightness" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.enhancedHdrBrightness = cmd.boolArg;
+                }
+            }
             case "SetRefreshRate" -> {
                 DIOSPlatformHooks.get().setRefreshRate(context, (int) cmd.longArg);
                 forwardToDiosd("{\"cmd\":\"SetRefreshHz\",\"hz\":" + cmd.longArg + "}");

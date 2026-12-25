@@ -180,6 +180,12 @@ public final class DIOSBridgeProtocolTest {
 
         DIOSBridgeProtocol.ParsedCommand delShot = DIOSBridgeProtocol.parseCommand("{\"DeleteScreenshot\":\"/tmp/s.png\"}");
         assertTrue("DeleteScreenshot".equals(delShot.name) && "/tmp/s.png".equals(delShot.strArg), "DeleteScreenshot");
+
+        DIOSBridgeProtocol.ParsedCommand adaptBr = DIOSBridgeProtocol.parseCommand("{\"SetAdaptiveBrightness\":false}");
+        assertTrue("SetAdaptiveBrightness".equals(adaptBr.name) && !adaptBr.boolArg, "SetAdaptiveBrightness");
+
+        DIOSBridgeProtocol.ParsedCommand enhHdr = DIOSBridgeProtocol.parseCommand("{\"SetEnhancedHdrBrightness\":true}");
+        assertTrue("SetEnhancedHdrBrightness".equals(enhHdr.name) && enhHdr.boolArg, "SetEnhancedHdrBrightness");
     }
 
     private static void testEncodeBridgeEvents() throws IOException {
@@ -211,6 +217,8 @@ public final class DIOSBridgeProtocolTest {
         assertTrue(stateJson.contains("\"ring_volume\":0.700"), "audio ring_volume field");
         assertTrue(stateJson.contains("\"live_caption_enabled\":true"), "audio live_caption_enabled field");
         assertTrue(stateJson.contains("\"last_screenshot\":{\"id\":9"), "last_screenshot field");
+        assertTrue(stateJson.contains("\"adaptive_brightness\":true"), "adaptive_brightness field");
+        assertTrue(stateJson.contains("\"enhanced_hdr_brightness\":true"), "enhanced_hdr_brightness field");
 
         String imeJson = DIOSBridgeProtocol.encodeImeVisibilityEvent(true);
         assertTrue("{\"ImeVisibilityChanged\":true}".equals(imeJson), "ImeVisibilityChanged");

@@ -143,6 +143,8 @@ public final class DIOSBridgeProtocol {
         public boolean dynamicHzPacer = true;
         public boolean aodEnabled = true;
         public int screenTimeoutSec = 60;
+        public boolean adaptiveBrightness = true;
+        public boolean enhancedHdrBrightness = true;
     }
 
     public static final class AppVolumeRecord {
@@ -398,6 +400,8 @@ public final class DIOSBridgeProtocol {
             case "SetDcDimming":
             case "SetDynamicHzPacer":
             case "SetAodEnabled":
+            case "SetAdaptiveBrightness":
+            case "SetEnhancedHdrBrightness":
             case "SetSpatialAudio":
             case "SetHeadTracking":
             case "SetUsbDacBitPerfect":
@@ -760,6 +764,8 @@ public final class DIOSBridgeProtocol {
                 .append(",\"dynamic_hz_pacer\":").append(s.displayPro.dynamicHzPacer)
                 .append(",\"aod_enabled\":").append(s.displayPro.aodEnabled)
                 .append(",\"screen_timeout_sec\":").append(s.displayPro.screenTimeoutSec)
+                .append(",\"adaptive_brightness\":").append(s.displayPro.adaptiveBrightness)
+                .append(",\"enhanced_hdr_brightness\":").append(s.displayPro.enhancedHdrBrightness)
                 .append('}');
 
         sb.append(",\"audio_pro\":{")

@@ -344,8 +344,14 @@ public final class DIOSStateCollector {
         try {
             int timeoutMs = Settings.System.getInt(
                     context.getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 60000);
+            int brMode = Settings.System.getInt(
+                    context.getContentResolver(),
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC);
             synchronized (displayProState) {
                 displayProState.screenTimeoutSec = Math.max(15, timeoutMs / 1000);
+                displayProState.adaptiveBrightness =
+                        brMode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC;
             }
         } catch (Exception ignored) {
         }
@@ -864,6 +870,8 @@ public final class DIOSStateCollector {
             s.displayPro.dynamicHzPacer = displayProState.dynamicHzPacer;
             s.displayPro.aodEnabled = displayProState.aodEnabled;
             s.displayPro.screenTimeoutSec = displayProState.screenTimeoutSec;
+            s.displayPro.adaptiveBrightness = displayProState.adaptiveBrightness;
+            s.displayPro.enhancedHdrBrightness = displayProState.enhancedHdrBrightness;
         }
         synchronized (audioProState) {
             s.audioPro.spatialAudio = audioProState.spatialAudio;

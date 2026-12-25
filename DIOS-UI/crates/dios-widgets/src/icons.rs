@@ -98,6 +98,12 @@ pub enum CarbonIcon {
     EditPen,
     CaptureMore,
     Captions,
+    // Pixel 17 / Material 3 Expressive P5 settings icons
+    Wrench,
+    Devices,
+    Palette,
+    ArrowLeft,
+    InfoCircle,
 }
 
 /// Emit an IBM Carbon vector icon mapped from the canonical 32x32 IBM grid into `(x, y, size)`.
@@ -899,6 +905,55 @@ pub fn draw_icon(canvas: &mut Canvas, icon: CarbonIcon, x: f32, y: f32, size: f3
                 &[(22.0, 13.0), (18.0, 13.0), (18.0, 19.0), (22.0, 19.0)],
                 false,
             );
+        }
+        CarbonIcon::Wrench => {
+            line(canvas, 8.0, 24.0, 19.0, 13.0);
+            poly(
+                canvas,
+                &[
+                    (19.0, 13.0),
+                    (19.0, 8.5),
+                    (23.5, 6.0),
+                    (22.0, 10.5),
+                    (25.5, 11.5),
+                    (22.0, 15.0),
+                    (19.0, 13.0),
+                ],
+                false,
+            );
+            canvas.fill_circle(tx(8.2), ty(23.8), 2.3 * s, color);
+        }
+        CarbonIcon::Devices => {
+            // Laptop/tablet frame + phone on right (matches 10_settings_main Connected devices)
+            canvas.stroke_rounded_rect(
+                Rect::new(tx(4.5), ty(9.0), 13.0 * s, 11.5 * s),
+                [2.0 * s; 4],
+                sw,
+                color,
+            );
+            line(canvas, 3.0, 23.0, 16.5, 23.0);
+            canvas.stroke_rounded_rect(
+                Rect::new(tx(19.5), ty(11.0), 8.0 * s, 13.5 * s),
+                [1.8 * s; 4],
+                sw,
+                color,
+            );
+        }
+        CarbonIcon::Palette => {
+            canvas.stroke_circle(tx(16.0), ty(16.0), 10.5 * s, sw, color);
+            canvas.fill_circle(tx(12.0), ty(12.0), 1.9 * s, color);
+            canvas.fill_circle(tx(19.5), ty(11.5), 1.9 * s, color);
+            canvas.fill_circle(tx(10.5), ty(18.5), 1.9 * s, color);
+            canvas.fill_circle(tx(17.5), ty(21.0), 2.1 * s, color);
+        }
+        CarbonIcon::ArrowLeft => {
+            line(canvas, 25.0, 16.0, 7.5, 16.0);
+            poly(canvas, &[(14.5, 9.0), (7.5, 16.0), (14.5, 23.0)], false);
+        }
+        CarbonIcon::InfoCircle => {
+            canvas.stroke_circle(tx(16.0), ty(16.0), 11.0 * s, sw, color);
+            canvas.fill_circle(tx(16.0), ty(10.8), 1.5 * s, color);
+            line(canvas, 16.0, 15.0, 16.0, 22.0);
         }
     }
 }

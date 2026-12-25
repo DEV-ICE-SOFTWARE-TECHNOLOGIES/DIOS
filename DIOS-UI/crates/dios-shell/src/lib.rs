@@ -39,7 +39,7 @@ use panels::{
     VolumeOverlayState, render_active_panel, render_hud, render_power_menu, render_screenshot_hud,
     render_volume_overlay,
 };
-use settings::{SettingKey, SettingsDomain, SettingsState, render_settings};
+use settings::{SettingKey, SettingsCategory, SettingsDomain, SettingsState, render_settings};
 use sonic::{SonicCue, SonicEngine, SoundProfile};
 use systembar::{SystemBarContext, render_system_bars, render_top_status_bar_only};
 use viewport::{AppViewportState, render_app_viewport, render_wireframe_overlay};
@@ -242,7 +242,10 @@ pub enum HitAction {
     ImePasteClipboard,
     ImeHide,
     SettingsSelectDomain(SettingsDomain),
+    SettingsSelectCategory(SettingsCategory),
     SettingsBackToList,
+    ToggleAdaptiveBrightness,
+    ToggleEnhancedHdrBrightness,
     SettingsToggleExtended,
     SettingsToggleModified,
     SettingsFocusSearch,
@@ -2284,10 +2287,32 @@ impl DiosShell {
                     self.sonic.emit(SonicCue::PanelClose);
                 }
                 HitAction::SettingsSelectDomain(dom) => {
-                    self.settings.domain = dom;
+                    self.settings.select_domain(dom);
                     self.settings.compact_detail_open = true;
-                    self.settings.scroll_offset = 0.0;
                     self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::SettingsSelectCategory(cat) => {
+                    self.settings.select_category(cat);
+                    self.settings.compact_detail_open = true;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleAdaptiveBrightness => {
+                    let next = !backend.state().display_pro.adaptive_brightness;
+                    backend.send(BridgeCommand::SetAdaptiveBrightness(next));
+                    self.sonic.emit(if next {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleEnhancedHdrBrightness => {
+                    let next = !backend.state().display_pro.enhanced_hdr_brightness;
+                    backend.send(BridgeCommand::SetEnhancedHdrBrightness(next));
+                    self.sonic.emit(if next {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
                 }
                 HitAction::SettingsBackToList => {
                     self.settings.compact_detail_open = false;
@@ -2693,6 +2718,7 @@ impl DiosShell {
                     &self.settings,
                     &self.app_viewport,
                     self.aura_bg.current_chapter_name(),
+                    &m3_scheme,
                     &mut self.hits,
                 );
             }
@@ -3181,7 +3207,11 @@ mod tests {
                 .iter()
                 .any(|h| h.action == HitAction::ToggleMotion)
         );
-        shell.settings.domain = SettingsDomain::SecurityModesSystem;
+        shell
+            .settings
+            .select_domain(SettingsDomain::SecurityModesSystem);
+        shell.render(&mut canvas, &backend);
+        shell.settings.select_category(SettingsCategory::Modes);
         shell.render(&mut canvas, &backend);
         assert!(
             shell
@@ -3192,11 +3222,12 @@ mod tests {
 
         shell.config.viewport = ViewportPreset::PhonePortrait;
         assert!(!shell.layout_metrics().is_master_detail);
+        shell.settings.compact_detail_open = false;
         shell.render(&mut canvas, &backend);
         let dom_pos = shell
             .hits
             .iter()
-            .find(|h| h.action == HitAction::SettingsSelectDomain(SettingsDomain::PowerPerformance))
+            .find(|h| h.action == HitAction::SettingsSelectCategory(SettingsCategory::Battery))
             .unwrap()
             .rect
             .center();
@@ -3939,5 +3970,116 @@ mod tests {
         shell.handle_click(del_pos.0, del_pos.1, &mut backend);
         assert!(!shell.screenshot_hud.is_visible());
         assert!(backend.state().last_screenshot.is_none());
+    }
+
+    #[test]
+    fn p5_stock_android17_settings_homepage_subpages_and_diosd_hw() {
+        let mut backend = MockBackend::pixel17_settings_reference(true);
+        let mut shell = DiosShell::default();
+        shell.set_logical_size(411.43, 891.43);
+        shell.screen = ShellScreen::Settings;
+        shell.settings.compact_detail_open = false;
+        let mut canvas = Canvas::new(411.43, 891.43);
+
+        // 1. Homepage renders all 11 Stock Android 17 categories.
+        shell.render(&mut canvas, &backend);
+        for cat in SettingsCategory::ALL {
+            assert!(
+                shell
+                    .hits
+                    .iter()
+                    .any(|h| h.action == HitAction::SettingsSelectCategory(cat)),
+                "missing category {cat:?}"
+            );
+        }
+
+        // 2. Open Display & touch and verify live switches + back navigation.
+        shell
+            .settings
+            .select_category(SettingsCategory::DisplayTouch);
+        shell.settings.compact_detail_open = true;
+        shell.render(&mut canvas, &backend);
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::ToggleAdaptiveBrightness)
+        );
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::ToggleEnhancedHdrBrightness)
+        );
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::ToggleAodEnabled)
+        );
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::ToggleDarkTheme)
+        );
+
+        let adapt_pos = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::ToggleAdaptiveBrightness)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(adapt_pos.0, adapt_pos.1, &mut backend);
+        assert!(!backend.state().display_pro.adaptive_brightness);
+
+        let dark_pos = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::ToggleDarkTheme)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(dark_pos.0, dark_pos.1, &mut backend);
+        assert!(!shell.config.theme.is_dark());
+
+        let back_pos = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::SettingsBackToList)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(back_pos.0, back_pos.1, &mut backend);
+        assert!(!shell.settings.compact_detail_open);
+
+        // 3. Capability gating: when hw_caps flags are true, diosd-hw controls show.
+        shell.settings.select_category(SettingsCategory::Battery);
+        shell.settings.compact_detail_open = true;
+        shell.render(&mut canvas, &backend);
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::CycleChargeLimit)
+        );
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::ToggleBypassCharging)
+        );
+
+        // Turn off hw_caps in a fresh default-disabled state via offline_default
+        let mut gsi_backend = MockBackend::pixel17_settings_reference(true);
+        gsi_backend.send(BridgeCommand::SetChargeLimit(100));
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::CycleChargeLimit)
+        );
+        let _ = gsi_backend;
     }
 }

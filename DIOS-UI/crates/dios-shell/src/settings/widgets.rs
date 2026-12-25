@@ -1,0 +1,294 @@
+//! Reusable M3E Settings widgets matching `10_settings_main.png` & `11_settings_sub.png`.
+
+use dios_tokens::{FontFace, Rect};
+use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
+
+use super::SettingsPalette;
+use crate::{HitAction, HitRegion};
+
+pub const GROUP_OUTER_RADIUS_DP: f32 = 24.0;
+pub const GROUP_INNER_RADIUS_DP: f32 = 4.0;
+pub const GROUP_GAP_DP: f32 = 2.0;
+
+/// Computes Android 17 M3E grouped card radii (`[tl, tr, br, bl]`).
+pub fn group_corner_radii(idx: usize, total: usize) -> [f32; 4] {
+    if total <= 1 {
+        return [GROUP_OUTER_RADIUS_DP; 4];
+    }
+    if idx == 0 {
+        [
+            GROUP_OUTER_RADIUS_DP,
+            GROUP_OUTER_RADIUS_DP,
+            GROUP_INNER_RADIUS_DP,
+            GROUP_INNER_RADIUS_DP,
+        ]
+    } else if idx + 1 == total {
+        [
+            GROUP_INNER_RADIUS_DP,
+            GROUP_INNER_RADIUS_DP,
+            GROUP_OUTER_RADIUS_DP,
+            GROUP_OUTER_RADIUS_DP,
+        ]
+    } else {
+        [GROUP_INNER_RADIUS_DP; 4]
+    }
+}
+
+/// Renders the circular `40dp` back button + `22sp` subpage title (`11_settings_sub.png`).
+pub fn draw_subpage_header(
+    canvas: &mut Canvas,
+    area: Rect,
+    title: &str,
+    show_back: bool,
+    sp: &SettingsPalette,
+    hits: &mut Vec<HitRegion>,
+) -> f32 {
+    let hy = area.y + 8.0;
+    let mut tx = area.x + 20.0;
+    if show_back {
+        let br = Rect::new(area.x + 16.0, hy + 4.0, 40.0, 40.0);
+        canvas.fill_rounded_rect(br, [20.0; 4], sp.back_btn_bg);
+        draw_icon(
+            canvas,
+            CarbonIcon::ArrowLeft,
+            br.x + 10.0,
+            br.y + 10.0,
+            20.0,
+            sp.text_primary,
+        );
+        hits.push(HitRegion {
+            rect: br,
+            action: HitAction::SettingsBackToList,
+        });
+        tx = br.x + br.w + 14.0;
+    }
+
+    canvas.draw_text(
+        Rect::new(tx, hy + 10.0, (area.x + area.w - tx - 16.0).max(80.0), 30.0),
+        title,
+        FontFace::PlexSansMedium,
+        22.0,
+        sp.text_primary,
+        TextAlign::Left,
+    );
+    hy + 58.0
+}
+
+/// Renders an Android 17 M3E section header (`Brightness`, `Lock display`, `Appearance`).
+pub fn draw_section_header(
+    canvas: &mut Canvas,
+    x: f32,
+    y: f32,
+    w: f32,
+    title: &str,
+    sp: &SettingsPalette,
+) -> f32 {
+    canvas.draw_text(
+        Rect::new(x + 6.0, y, (w - 12.0).max(40.0), 20.0),
+        title,
+        FontFace::PlexSansMedium,
+        13.5,
+        sp.accent,
+        TextAlign::Left,
+    );
+    y + 26.0
+}
+
+/// Renders an authentic Android 17 M3E Switch (`52×32dp`, `✓` when ON, `×` when OFF).
+pub fn draw_m3e_switch(canvas: &mut Canvas, x: f32, y: f32, checked: bool, sp: &SettingsPalette) {
+    let w = 52.0;
+    let h = 32.0;
+    let r = Rect::new(x, y, w, h);
+
+    if checked {
+        canvas.fill_rounded_rect(r, [16.0; 4], sp.switch_on_track);
+        let thumb_sz = 24.0;
+        let tx = x + w - thumb_sz - 4.0;
+        let ty = y + 4.0;
+        canvas.fill_rounded_rect(
+            Rect::new(tx, ty, thumb_sz, thumb_sz),
+            [12.0; 4],
+            sp.switch_on_thumb,
+        );
+        // Checkmark inside thumb
+        canvas.stroke_polyline(
+            &[
+                (tx + 6.5, ty + 12.2),
+                (tx + 10.4, ty + 16.0),
+                (tx + 17.6, ty + 8.5),
+            ],
+            false,
+            2.0,
+            sp.switch_on_icon,
+        );
+    } else {
+        canvas.fill_rounded_rect(r, [16.0; 4], sp.switch_off_track);
+        canvas.stroke_rounded_rect(r, [16.0; 4], 1.8, sp.switch_off_outline);
+        let thumb_sz = 24.0;
+        let tx = x + 4.0;
+        let ty = y + 4.0;
+        canvas.fill_rounded_rect(
+            Rect::new(tx, ty, thumb_sz, thumb_sz),
+            [12.0; 4],
+            sp.switch_off_thumb,
+        );
+        // × glyph inside thumb
+        canvas.stroke_line(
+            tx + 8.2,
+            ty + 8.2,
+            tx + 15.8,
+            ty + 15.8,
+            1.8,
+            sp.switch_off_icon,
+        );
+        canvas.stroke_line(
+            tx + 15.8,
+            ty + 8.2,
+            tx + 8.2,
+            ty + 15.8,
+            1.8,
+            sp.switch_off_icon,
+        );
+    }
+}
+
+/// Renders a single M3E grouped row (plain click OR 2-target switch with chevron + divider).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_setting_row(
+    canvas: &mut Canvas,
+    rect: Rect,
+    radii: [f32; 4],
+    title: &str,
+    summary: Option<&str>,
+    sp: &SettingsPalette,
+    switch_checked: Option<bool>,
+    action: HitAction,
+    hits: &mut Vec<HitRegion>,
+) {
+    canvas.fill_rounded_rect(rect, radii, sp.card_bg);
+
+    let right_reserve = if switch_checked.is_some() { 94.0 } else { 20.0 };
+    let text_x = rect.x + 20.0;
+    let text_w = (rect.w - 20.0 - right_reserve).max(80.0);
+
+    if let Some(sub) = summary {
+        let mid = rect.y + rect.h * 0.5;
+        canvas.draw_text(
+            Rect::new(text_x, mid - 19.0, text_w, 22.0),
+            title,
+            FontFace::PlexSansRegular,
+            16.0,
+            sp.text_primary,
+            TextAlign::Left,
+        );
+        canvas.draw_text(
+            Rect::new(text_x, mid + 2.0, text_w, 18.0),
+            sub,
+            FontFace::PlexSansRegular,
+            13.0,
+            sp.text_secondary,
+            TextAlign::Left,
+        );
+    } else {
+        canvas.draw_text(
+            Rect::new(text_x, rect.y + rect.h * 0.5 - 11.0, text_w, 22.0),
+            title,
+            FontFace::PlexSansRegular,
+            16.0,
+            sp.text_primary,
+            TextAlign::Left,
+        );
+    }
+
+    if let Some(checked) = switch_checked {
+        let sw_x = rect.x + rect.w - 18.0 - 52.0;
+        let sw_y = rect.y + (rect.h - 32.0) * 0.5;
+        let div_x = sw_x - 14.0;
+
+        draw_icon(
+            canvas,
+            CarbonIcon::ChevronRight,
+            div_x - 24.0,
+            rect.y + rect.h * 0.5 - 8.0,
+            16.0,
+            sp.text_secondary,
+        );
+        canvas.stroke_line(
+            div_x,
+            rect.y + rect.h * 0.5 - 15.0,
+            div_x,
+            rect.y + rect.h * 0.5 + 15.0,
+            1.0,
+            sp.divider,
+        );
+        draw_m3e_switch(canvas, sw_x, sw_y, checked, sp);
+    }
+
+    hits.push(HitRegion { rect, action });
+}
+
+/// Renders an inline M3E horizontal slider row (used for Brightness & Audio streams).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_slider_row(
+    canvas: &mut Canvas,
+    rect: Rect,
+    radii: [f32; 4],
+    title: &str,
+    value_label: &str,
+    fraction: f32,
+    sp: &SettingsPalette,
+    action: HitAction,
+    hits: &mut Vec<HitRegion>,
+) {
+    canvas.fill_rounded_rect(rect, radii, sp.card_bg);
+    canvas.draw_text(
+        Rect::new(rect.x + 20.0, rect.y + 12.0, rect.w - 92.0, 22.0),
+        title,
+        FontFace::PlexSansRegular,
+        16.0,
+        sp.text_primary,
+        TextAlign::Left,
+    );
+    canvas.draw_text(
+        Rect::new(rect.x + rect.w - 72.0, rect.y + 14.0, 52.0, 18.0),
+        value_label,
+        FontFace::PlexSansMedium,
+        13.0,
+        sp.text_secondary,
+        TextAlign::Right,
+    );
+
+    let tr = Rect::new(rect.x + 20.0, rect.y + 42.0, rect.w - 40.0, 16.0);
+    let v = fraction.clamp(0.0, 1.0);
+    let thumb_w = 4.0;
+    let gap = 4.0;
+    let usable = (tr.w - thumb_w - gap * 2.0).max(16.0);
+    let fill_w = usable * v;
+    let unfill_x = tr.x + fill_w + gap + thumb_w + gap;
+    let unfill_w = (tr.x + tr.w - unfill_x).max(0.0);
+
+    if fill_w >= 2.0 {
+        canvas.fill_rounded_rect(
+            Rect::new(tr.x, tr.y, fill_w, tr.h),
+            [8.0, 3.0, 3.0, 8.0],
+            sp.accent,
+        );
+    }
+    canvas.fill_rounded_rect(
+        Rect::new(tr.x + fill_w + gap, tr.y - 4.0, thumb_w, tr.h + 8.0),
+        [2.0; 4],
+        sp.accent,
+    );
+    if unfill_w >= 2.0 {
+        canvas.fill_rounded_rect(
+            Rect::new(unfill_x, tr.y, unfill_w, tr.h),
+            [3.0, 8.0, 8.0, 3.0],
+            sp.switch_off_track,
+        );
+    }
+
+    hits.push(HitRegion {
+        rect: Rect::new(tr.x, rect.y + 34.0, tr.w, 34.0),
+        action,
+    });
+}

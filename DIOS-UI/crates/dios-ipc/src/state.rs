@@ -542,6 +542,10 @@ impl Default for HwCapabilities {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DisplayProState {
@@ -557,6 +561,10 @@ pub struct DisplayProState {
     pub dynamic_hz_pacer: bool,
     pub aod_enabled: bool,
     pub screen_timeout_sec: u32,
+    #[serde(default = "default_true")]
+    pub adaptive_brightness: bool,
+    #[serde(default = "default_true")]
+    pub enhanced_hdr_brightness: bool,
 }
 
 impl Default for DisplayProState {
@@ -574,6 +582,8 @@ impl Default for DisplayProState {
             dynamic_hz_pacer: true,
             aod_enabled: true,
             screen_timeout_sec: 60,
+            adaptive_brightness: true,
+            enhanced_hdr_brightness: true,
         }
     }
 }
@@ -913,6 +923,8 @@ pub enum BridgeCommand {
     SetDynamicHzPacer(bool),
     SetAodEnabled(bool),
     SetScreenTimeout(u32),
+    SetAdaptiveBrightness(bool),
+    SetEnhancedHdrBrightness(bool),
     SetSpatialAudio(bool),
     SetHeadTracking(bool),
     SetBtCodec(BtAudioCodec),
