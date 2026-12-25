@@ -34,7 +34,11 @@ use launcher::{
 use layouts::{HoneycombLayout, LayoutMetrics, NavMode, ShellLayout};
 use lockscreen::{LockscreenState, ThumbSide, render_lockscreen};
 use magnetic_edge::{MagneticEdgeState, render_magnetic_edge};
-use panels::{ActivePanel, HudState, InlineExpand, PanelsState, render_active_panel, render_hud};
+use panels::{
+    ActivePanel, HudState, InlineExpand, PanelsState, PowerMenuState, ScreenshotHudState,
+    VolumeOverlayState, render_active_panel, render_hud, render_power_menu, render_screenshot_hud,
+    render_volume_overlay,
+};
 use settings::{SettingKey, SettingsDomain, SettingsState, render_settings};
 use sonic::{SonicCue, SonicEngine, SoundProfile};
 use systembar::{SystemBarContext, render_system_bars, render_top_status_bar_only};
@@ -278,6 +282,23 @@ pub enum HitAction {
     NavBack,
     NavPill,
     NavContextSlot,
+    // P4 System Overlays (Volume HUD / Mixer, Power Menu, Screenshot Preview HUD)
+    VolumeCycleRinger,
+    VolumeOverlayDrag,
+    VolumeToggleMixer,
+    VolumeMixerDrag(u8),
+    VolumeSetRinger(dios_ipc::RingerMode),
+    VolumeToggleLiveCaption,
+    VolumeClose,
+    ClosePowerMenu,
+    PowerMenuEmergency,
+    PowerMenuPowerOff,
+    PowerMenuRestart,
+    ScreenshotDismiss,
+    ScreenshotShare,
+    ScreenshotEdit,
+    ScreenshotCaptureMore,
+    ScreenshotDelete,
 }
 
 #[derive(Debug, Clone)]
@@ -325,6 +346,9 @@ pub struct DiosShell {
     pub deconstructor: TileDeconstructor,
     pub sonic: SonicEngine,
     pub panels: PanelsState,
+    pub volume_overlay: VolumeOverlayState,
+    pub power_menu: PowerMenuState,
+    pub screenshot_hud: ScreenshotHudState,
     pub hud: HudState,
     pub lockscreen: LockscreenState,
     pub launcher: LauncherState,
@@ -371,6 +395,9 @@ impl DiosShell {
             deconstructor: TileDeconstructor::new(),
             sonic,
             panels: PanelsState::default(),
+            volume_overlay: VolumeOverlayState::default(),
+            power_menu: PowerMenuState::default(),
+            screenshot_hud: ScreenshotHudState::default(),
             hud: HudState::default(),
             lockscreen: LockscreenState::default(),
             launcher: LauncherState::default(),
@@ -491,6 +518,34 @@ impl DiosShell {
         });
     }
 
+    pub fn open_volume_hud(&mut self) {
+        self.volume_overlay.show(self.config.motion_mode, false);
+        self.sonic.emit(SonicCue::SliderTick);
+    }
+
+    pub fn open_power_menu(&mut self) {
+        self.power_menu.show(self.config.motion_mode, false);
+        self.sonic.emit(SonicCue::PanelOpen);
+    }
+
+    pub fn trigger_screenshot(&mut self, backend: &mut dyn SystemBackend) {
+        backend.send(BridgeCommand::TakeScreenshot);
+        let (path, ts) = backend
+            .state()
+            .last_screenshot
+            .as_ref()
+            .map(|s| (s.path.clone(), s.timestamp.clone()))
+            .unwrap_or_else(|| {
+                (
+                    "/sdcard/Pictures/Screenshots/DIOS_0001.png".to_string(),
+                    backend.state().time_label.clone(),
+                )
+            });
+        self.screenshot_hud
+            .show(path, ts, self.config.motion_mode, false);
+        self.sonic.emit(SonicCue::PillTap);
+    }
+
     pub fn cycle_sound_profile(&mut self) {
         self.config.sound_profile = self.config.sound_profile.next();
         self.sonic.set_profile(self.config.sound_profile);
@@ -526,6 +581,9 @@ impl DiosShell {
         self.xray.tick(dt_sec);
         self.panels
             .tick_with_mode(dt_sec, self.config.motion_mode, Some(backend.state()));
+        self.volume_overlay.tick(dt_sec, self.config.motion_mode);
+        self.power_menu.tick(dt_sec, self.config.motion_mode);
+        self.screenshot_hud.tick(dt_sec, self.config.motion_mode);
         self.hud.tick(dt_sec);
         self.launcher.tick(dt_sec, self.config.motion_mode);
         self.recents.tick_with_mode(dt_sec, self.config.motion_mode);
@@ -903,6 +961,28 @@ impl DiosShell {
                     self.pill_scrub_offset = (x - start_x).clamp(-24.0, 24.0);
                     self.aura_bg.edge_tension = ((x - start_x) / 48.0).clamp(-1.0, 1.0);
                 }
+                HitAction::VolumeOverlayDrag => {
+                    if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
+                        let v =
+                            (1.0 - (y - region.rect.y) / region.rect.h.max(1.0)).clamp(0.0, 1.0);
+                        self.volume_overlay.dragging_stream = Some(0);
+                        self.volume_overlay.ttl_sec = 3.5;
+                        backend.send(BridgeCommand::SetMediaVolume(v));
+                    }
+                }
+                HitAction::VolumeMixerDrag(stream_idx) => {
+                    if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
+                        let v = ((x - region.rect.x) / region.rect.w.max(1.0)).clamp(0.0, 1.0);
+                        self.volume_overlay.dragging_stream = Some(stream_idx);
+                        match stream_idx {
+                            0 => backend.send(BridgeCommand::SetMediaVolume(v)),
+                            1 => backend.send(BridgeCommand::SetCallVolume(v)),
+                            2 => backend.send(BridgeCommand::SetRingVolume(v)),
+                            3 => backend.send(BridgeCommand::SetAlarmVolume(v)),
+                            _ => {}
+                        }
+                    }
+                }
                 HitAction::SetBrightness if self.panels.is_visible() => {
                     if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
                         let v = ((x - region.rect.x) / region.rect.w.max(1.0)).clamp(0.05, 1.0);
@@ -1078,6 +1158,7 @@ impl DiosShell {
         self.panels.nonius_micro_gear = None;
         self.nonius_drag_start = None;
         self.settings_drag_prev_y = None;
+        self.volume_overlay.dragging_stream = None;
         if let Some((_sx, sy, _start_frac)) = self.shade_drag_start.take() {
             let was_dragging = self.panels.dragging_shade;
             self.shade_drag_last = None;
@@ -1479,10 +1560,101 @@ impl DiosShell {
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::OpenPowerMenu => {
+                    self.open_power_menu();
                     backend.send(BridgeCommand::OpenPowerMenu);
                     self.panels.power_menu_hint = true;
-                    self.hud.show("POWER", "GLOBAL ACTIONS", None);
+                }
+                HitAction::ClosePowerMenu => {
+                    self.power_menu.close(self.config.motion_mode);
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::PowerMenuEmergency => {
+                    self.power_menu.close(self.config.motion_mode);
+                    backend.send(BridgeCommand::OpenEmergencyDialer);
+                    self.hud.show("EMERGENCY", "DIALER", None);
                     self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::PowerMenuPowerOff => {
+                    self.power_menu.close(self.config.motion_mode);
+                    backend.send(BridgeCommand::PowerOff);
+                    self.hud.show("POWER", "SHUTTING DOWN", None);
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::PowerMenuRestart => {
+                    self.power_menu.close(self.config.motion_mode);
+                    backend.send(BridgeCommand::Reboot);
+                    self.hud.show("POWER", "RESTARTING", None);
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::VolumeCycleRinger => {
+                    let next = backend.state().audio.ringer_mode.next();
+                    backend.send(BridgeCommand::SetRingerMode(next));
+                    self.volume_overlay.ttl_sec = 3.5;
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::VolumeOverlayDrag => {
+                    let v = (1.0 - (y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
+                    backend.send(BridgeCommand::SetMediaVolume(v));
+                    self.volume_overlay.ttl_sec = 3.5;
+                    self.sonic.emit(SonicCue::SliderTick);
+                }
+                HitAction::VolumeToggleMixer => {
+                    self.volume_overlay.toggle_mixer(self.config.motion_mode);
+                    self.sonic.emit(SonicCue::PanelOpen);
+                }
+                HitAction::VolumeMixerDrag(stream_idx) => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    match stream_idx {
+                        0 => backend.send(BridgeCommand::SetMediaVolume(v)),
+                        1 => backend.send(BridgeCommand::SetCallVolume(v)),
+                        2 => backend.send(BridgeCommand::SetRingVolume(v)),
+                        3 => backend.send(BridgeCommand::SetAlarmVolume(v)),
+                        _ => {}
+                    }
+                    self.sonic.emit(SonicCue::SliderTick);
+                }
+                HitAction::VolumeSetRinger(mode) => {
+                    backend.send(BridgeCommand::SetRingerMode(mode));
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::VolumeToggleLiveCaption => {
+                    let next = !backend.state().audio.live_caption_enabled;
+                    backend.send(BridgeCommand::SetLiveCaption(next));
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::VolumeClose => {
+                    self.volume_overlay.close(self.config.motion_mode);
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::ScreenshotDismiss => {
+                    self.screenshot_hud.close(self.config.motion_mode);
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::ScreenshotShare => {
+                    let p = self.screenshot_hud.path.clone();
+                    backend.send(BridgeCommand::ShareScreenshot(p));
+                    self.screenshot_hud.close(self.config.motion_mode);
+                    self.hud.show("SCREENSHOT", "SHARING", None);
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::ScreenshotEdit => {
+                    let p = self.screenshot_hud.path.clone();
+                    backend.send(BridgeCommand::EditScreenshot(p));
+                    self.screenshot_hud.close(self.config.motion_mode);
+                    self.hud.show("SCREENSHOT", "OPENING EDITOR", None);
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::ScreenshotCaptureMore => {
+                    self.screenshot_hud.ttl_sec = 6.0;
+                    self.hud.show("SCREENSHOT", "SCROLL CAPTURE", None);
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ScreenshotDelete => {
+                    let p = self.screenshot_hud.path.clone();
+                    backend.send(BridgeCommand::DeleteScreenshot(p));
+                    self.screenshot_hud.close(self.config.motion_mode);
+                    self.hud.show("SCREENSHOT", "DELETED", None);
+                    self.sonic.emit(SonicCue::PanelClose);
                 }
                 HitAction::MediaTogglePlayPause => {
                     backend.send(BridgeCommand::MediaTogglePlayPause);
@@ -1870,9 +2042,7 @@ impl DiosShell {
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::RecentsScreenshot => {
-                    backend.send(BridgeCommand::TakeScreenshot);
-                    self.hud.show("SCREENSHOT", "SAVED", None);
-                    self.sonic.emit(SonicCue::PillTap);
+                    self.trigger_screenshot(backend);
                 }
                 HitAction::RecentsSelect => {
                     self.recents.select_mode = !self.recents.select_mode;
@@ -2573,6 +2743,28 @@ impl DiosShell {
             &m3_scheme,
             &mut self.hits,
         );
+        render_volume_overlay(
+            canvas,
+            &metrics,
+            state,
+            &self.volume_overlay,
+            &m3_scheme,
+            &mut self.hits,
+        );
+        render_screenshot_hud(
+            canvas,
+            &metrics,
+            &self.screenshot_hud,
+            &m3_scheme,
+            &mut self.hits,
+        );
+        render_power_menu(
+            canvas,
+            &metrics,
+            &self.power_menu,
+            &m3_scheme,
+            &mut self.hits,
+        );
         render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
         render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
         if self.magnetic_edge.expanded
@@ -2851,6 +3043,28 @@ impl DiosShell {
             &m3_scheme,
             &mut self.hits,
         );
+        render_volume_overlay(
+            canvas,
+            &metrics,
+            state,
+            &self.volume_overlay,
+            &m3_scheme,
+            &mut self.hits,
+        );
+        render_screenshot_hud(
+            canvas,
+            &metrics,
+            &self.screenshot_hud,
+            &m3_scheme,
+            &mut self.hits,
+        );
+        render_power_menu(
+            canvas,
+            &metrics,
+            &self.power_menu,
+            &m3_scheme,
+            &mut self.hits,
+        );
         render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
         render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
         if !self.panels.is_visible() && self.config.nav_mode != NavMode::FullGesture {
@@ -2858,12 +3072,18 @@ impl DiosShell {
         }
         render_hud(canvas, &pal, &metrics, &self.hud);
 
-        let panel_open = self.panels.is_visible() || self.xray.is_visible() || self.carbon_pie.open;
+        let p4_blocking = self.power_menu.is_visible() || self.volume_overlay.mixer_open;
+        let panel_open = self.panels.is_visible()
+            || self.xray.is_visible()
+            || self.carbon_pie.open
+            || self.volume_overlay.is_visible()
+            || self.power_menu.is_visible()
+            || self.screenshot_hud.is_visible();
         let opaque_background = panel_open || incall_fullscreen;
 
         OverlayCompositeState {
             opaque_background,
-            interactive_fullscreen: opaque_background,
+            interactive_fullscreen: opaque_background || p4_blocking,
             layers: OverlayLayerMask {
                 statusbar: metrics.status_bar.is_some(),
                 honeycomb_bar: metrics.nav_bar.h > 0.0,
@@ -3570,7 +3790,8 @@ mod tests {
             .rect
             .center();
         shell.handle_click(shot_pos.0, shot_pos.1, &mut backend);
-        assert!(shell.hud.is_visible());
+        assert!(shell.screenshot_hud.is_visible());
+        shell.screenshot_hud.close(MotionMode::Reduced);
 
         let initial_tasks = backend.state().launcher.recent_tasks.len();
         let card_pos = shell
@@ -3594,5 +3815,129 @@ mod tests {
             c,
             DrawCmd::DrawText { text, .. } if text.contains("No recent items")
         )));
+    }
+
+    #[test]
+    fn p4_volume_power_and_screenshot_overlays_flow() {
+        let mut backend = MockBackend::pixel17_overlays_reference(true);
+        let mut shell = DiosShell::default();
+        shell.set_logical_size(411.43, 891.43);
+        shell.config.motion_mode = MotionMode::Reduced;
+        let mut canvas = Canvas::new(411.43, 891.43);
+
+        // 1. Volume HUD capsule: ringer cycle, vertical drag, mixer toggle & Live Caption.
+        shell.open_volume_hud();
+        assert!(shell.volume_overlay.is_visible());
+        shell.render(&mut canvas, &backend);
+        let ringer_pos = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == HitAction::VolumeCycleRinger)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(ringer_pos.0, ringer_pos.1, &mut backend);
+        assert_eq!(
+            backend.state().audio.ringer_mode,
+            dios_ipc::RingerMode::Silent
+        );
+
+        let slider_rect = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == HitAction::VolumeOverlayDrag)
+            .unwrap()
+            .rect;
+        shell.handle_click(
+            slider_rect.center().0,
+            slider_rect.y + slider_rect.h * 0.2,
+            &mut backend,
+        );
+        assert!(backend.state().audio.media_volume > 0.7);
+
+        let mixer_pos = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == HitAction::VolumeToggleMixer)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(mixer_pos.0, mixer_pos.1, &mut backend);
+        assert!(shell.volume_overlay.mixer_open);
+        shell.render(&mut canvas, &backend);
+        let lc_pos = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == HitAction::VolumeToggleLiveCaption)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(lc_pos.0, lc_pos.1, &mut backend);
+        assert!(backend.state().audio.live_caption_enabled);
+        let done_pos = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == HitAction::VolumeClose)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(done_pos.0, done_pos.1, &mut backend);
+        assert!(!shell.volume_overlay.is_visible());
+
+        // 2. Power Menu: centered 3-button card & actions.
+        shell.open_power_menu();
+        let comp = shell.render_overlay(&mut canvas, &backend);
+        assert!(comp.interactive_fullscreen);
+        assert!(comp.layers.panels);
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::PowerMenuEmergency)
+        );
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::PowerMenuPowerOff)
+        );
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::PowerMenuRestart)
+        );
+        let restart_pos = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == HitAction::PowerMenuRestart)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(restart_pos.0, restart_pos.1, &mut backend);
+        assert!(!shell.power_menu.is_visible());
+
+        // 3. Screenshot Preview HUD & Delete action.
+        shell.trigger_screenshot(&mut backend);
+        assert!(shell.screenshot_hud.is_visible());
+        assert!(backend.state().last_screenshot.is_some());
+        shell.render(&mut canvas, &backend);
+        let del_pos = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == HitAction::ScreenshotDelete)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(del_pos.0, del_pos.1, &mut backend);
+        assert!(!shell.screenshot_hud.is_visible());
+        assert!(backend.state().last_screenshot.is_none());
     }
 }

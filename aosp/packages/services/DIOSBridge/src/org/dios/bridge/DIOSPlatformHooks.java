@@ -265,4 +265,16 @@ public class DIOSPlatformHooks {
             return false;
         }
     }
+
+    public boolean shutdownDevice(Context ctx) {
+        return false;
+    }
+
+    public boolean rebootDevice(Context ctx, String reason) {
+        return false;
+    }
+
+    public boolean requestSystemScreenshot(Context ctx) {
+        return false;
+    }
 }

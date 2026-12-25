@@ -77,7 +77,25 @@ public final class DIOSCommandExecutor {
             case "SetAutoRotate" -> setAutoRotate(cmd.boolArg);
             case "SetDnd" -> setDnd(cmd.boolArg);
             case "SetBrightness" -> setBrightness((float) cmd.numberArg);
-            case "SetMediaVolume" -> setMediaVolume((float) cmd.numberArg);
+            case "SetMediaVolume" -> setStreamVolume(AudioManager.STREAM_MUSIC, (float) cmd.numberArg);
+            case "SetRingVolume" -> setStreamVolume(AudioManager.STREAM_RING, (float) cmd.numberArg);
+            case "SetNotificationVolume" ->
+                    setStreamVolume(AudioManager.STREAM_NOTIFICATION, (float) cmd.numberArg);
+            case "SetAlarmVolume" -> setStreamVolume(AudioManager.STREAM_ALARM, (float) cmd.numberArg);
+            case "SetCallVolume" -> setStreamVolume(AudioManager.STREAM_VOICE_CALL, (float) cmd.numberArg);
+            case "SetRingerMode" -> setRingerMode(cmd.strArg);
+            case "SetLiveCaption" -> collector.liveCaptionEnabled = cmd.boolArg;
+            case "PowerOff" -> {
+                if (!DIOSPlatformHooks.get().shutdownDevice(context)) {
+                    forwardToDiosd("{\"cmd\":\"PowerOff\"}");
+                }
+            }
+            case "Reboot" -> {
+                if (!DIOSPlatformHooks.get().rebootDevice(context, "userrequested")) {
+                    forwardToDiosd("{\"cmd\":\"Reboot\"}");
+                }
+            }
+            case "OpenEmergencyDialer" -> openEmergencyDialer();
             case "SetNfc" -> {
                 if (!DIOSPlatformHooks.get().setNfcEnabled(context, cmd.boolArg)) {
                     openSettingsPanel(Settings.ACTION_NFC_SETTINGS);
@@ -278,7 +296,18 @@ public final class DIOSCommandExecutor {
             }
             case "CloseTask" -> hub.removeRecentTaskById((int) cmd.longArg);
             case "ClearAllRecents" -> hub.clearRecentApps();
-            case "TakeScreenshot" -> hub.onStatusBarCommand("takeScreenshot");
+            case "TakeScreenshot" -> {
+                if (!DIOSPlatformHooks.get().requestSystemScreenshot(context)) {
+                    hub.onStatusBarCommand("takeScreenshot");
+                }
+                collector.recordScreenshot(
+                        "/sdcard/Pictures/Screenshots/DIOS_" + System.currentTimeMillis() + ".png",
+                        1080,
+                        2340);
+            }
+            case "ShareScreenshot" -> shareScreenshot(cmd.strArg);
+            case "EditScreenshot" -> editScreenshot(cmd.strArg);
+            case "DeleteScreenshot" -> deleteScreenshot(cmd.strArg);
             case "RenameFolder" -> Log.i(TAG, "RenameFolder: " + cmd.strArg + " -> " + cmd.textArg);
             case "LaunchCameraSecure" -> launchCameraSecure();
             case "DismissNotification" -> DIOSNotificationService.dismissById(cmd.longArg);
@@ -431,15 +460,85 @@ public final class DIOSCommandExecutor {
         DIOSPlatformHooks.get().setBrightness(context, value);
     }
 
-    private void setMediaVolume(float value) {
+    private void setStreamVolume(int streamType, float value) {
         try {
             AudioManager am = context.getSystemService(AudioManager.class);
             if (am != null) {
-                int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                int max = Math.max(1, am.getStreamMaxVolume(streamType));
                 int target = Math.max(0, Math.min(max, Math.round(value * max)));
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+                am.setStreamVolume(streamType, target, 0);
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    private void setRingerMode(String mode) {
+        try {
+            AudioManager am = context.getSystemService(AudioManager.class);
+            if (am != null) {
+                int m = switch (mode) {
+                    case "Vibrate" -> AudioManager.RINGER_MODE_VIBRATE;
+                    case "Silent" -> AudioManager.RINGER_MODE_SILENT;
+                    default -> AudioManager.RINGER_MODE_NORMAL;
+                };
+                am.setRingerMode(m);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void openEmergencyDialer() {
+        try {
+            Intent emergency = new Intent("com.android.phone.EmergencyDialer.DIAL");
+            emergency.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(emergency);
+        } catch (Exception e) {
+            dialNumber("112");
+        }
+    }
+
+    private void shareScreenshot(String path) {
+        if (path == null || path.isEmpty()) {
+            return;
+        }
+        try {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("image/png");
+            share.putExtra(Intent.EXTRA_STREAM, Uri.parse("file://" + path));
+            share.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(share, "Share screenshot");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(chooser);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void editScreenshot(String path) {
+        if (path == null || path.isEmpty()) {
+            return;
+        }
+        try {
+            Intent edit = new Intent(Intent.ACTION_EDIT);
+            edit.setDataAndType(Uri.parse("file://" + path), "image/png");
+            edit.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            context.startActivity(edit);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void deleteScreenshot(String path) {
+        if (collector.lastScreenshot != null
+                && (path == null || path.isEmpty() || path.equals(collector.lastScreenshot.path))) {
+            collector.lastScreenshot = null;
+        }
+        if (path != null && !path.isEmpty()) {
+            try {
+                java.io.File f = new java.io.File(path);
+                if (f.exists()) {
+                    f.delete();
+                }
+            } catch (Exception ignored) {
+            }
         }
     }
 

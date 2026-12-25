@@ -124,4 +124,48 @@ public final class DIOSPlatformController extends DIOSPlatformHooks {
         }
         return false;
     }
+
+    @Override
+    public boolean shutdownDevice(Context ctx) {
+        try {
+            android.os.PowerManager pm = ctx.getSystemService(android.os.PowerManager.class);
+            if (pm != null) {
+                Method shutdown = pm.getClass().getMethod("shutdown", boolean.class, String.class, boolean.class);
+                shutdown.invoke(pm, false, "userrequested", false);
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "shutdownDevice failed", t);
+        }
+        return false;
+    }
+
+    @Override
+    public boolean rebootDevice(Context ctx, String reason) {
+        try {
+            android.os.PowerManager pm = ctx.getSystemService(android.os.PowerManager.class);
+            if (pm != null) {
+                pm.reboot(reason != null ? reason : "userrequested");
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "rebootDevice failed", t);
+        }
+        return false;
+    }
+
+    @Override
+    public boolean requestSystemScreenshot(Context ctx) {
+        try {
+            Class<?> helperCls = Class.forName("com.android.internal.util.ScreenshotHelper");
+            Object helper = helperCls.getConstructor(Context.class).newInstance(ctx);
+            android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+            Method take = helperCls.getMethod("takeScreenshot", int.class, android.os.Handler.class, java.util.function.Consumer.class);
+            take.invoke(helper, 0, handler, null);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "requestSystemScreenshot failed", t);
+        }
+        return false;
+    }
 }

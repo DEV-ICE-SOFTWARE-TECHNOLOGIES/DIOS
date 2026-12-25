@@ -87,6 +87,17 @@ pub enum CarbonIcon {
     Screenshot,
     TextSelect,
     LocationOff,
+    // Pixel 17 / Material 3 Expressive P4 overlay icons
+    BellVibrate,
+    BellOff,
+    MusicNote,
+    Sliders,
+    EmergencyStar,
+    Restart,
+    Share,
+    EditPen,
+    CaptureMore,
+    Captions,
 }
 
 /// Emit an IBM Carbon vector icon mapped from the canonical 32x32 IBM grid into `(x, y, size)`.
@@ -763,6 +774,131 @@ pub fn draw_icon(canvas: &mut Canvas, icon: CarbonIcon, x: f32, y: f32, size: f3
             canvas.stroke_circle(tx(16.0), ty(12.5), 6.2 * s, sw, color);
             poly(canvas, &[(10.4, 16.0), (16.0, 27.0), (21.6, 16.0)], false);
             line(canvas, 6.0, 5.5, 26.0, 26.5);
+        }
+        CarbonIcon::BellVibrate => {
+            // Bell body + clapper + side vibration arcs (matches Pixel 17 08_volume_hud.png)
+            poly(
+                canvas,
+                &[
+                    (9.0, 21.0),
+                    (10.5, 13.5),
+                    (13.0, 8.5),
+                    (19.0, 8.5),
+                    (21.5, 13.5),
+                    (23.0, 21.0),
+                ],
+                true,
+            );
+            line(canvas, 7.5, 21.0, 24.5, 21.0);
+            line(canvas, 14.0, 24.5, 18.0, 24.5);
+            line(canvas, 16.0, 5.5, 16.0, 8.5);
+            poly(canvas, &[(6.0, 11.5), (4.0, 15.0), (6.0, 18.5)], false);
+            poly(canvas, &[(26.0, 11.5), (28.0, 15.0), (26.0, 18.5)], false);
+        }
+        CarbonIcon::BellOff => {
+            poly(
+                canvas,
+                &[
+                    (9.0, 21.0),
+                    (10.5, 13.5),
+                    (13.0, 8.5),
+                    (19.0, 8.5),
+                    (21.5, 13.5),
+                    (23.0, 21.0),
+                ],
+                true,
+            );
+            line(canvas, 7.5, 21.0, 24.5, 21.0);
+            line(canvas, 14.0, 24.5, 18.0, 24.5);
+            line(canvas, 5.5, 5.5, 26.5, 26.5);
+        }
+        CarbonIcon::MusicNote => {
+            // Clean eighth-note glyph (matches 08_volume_hud.png filled bar)
+            canvas.fill_circle(tx(12.2), ty(22.2), 3.6 * s, color);
+            line(canvas, 15.2, 22.0, 15.2, 7.5);
+            line(canvas, 15.2, 7.5, 22.2, 9.8);
+            line(canvas, 15.2, 11.2, 22.2, 13.5);
+        }
+        CarbonIcon::Sliders => {
+            // Three horizontal mixer tracks with vertical thumbs (matches 08_volume_hud.png bottom button)
+            line(canvas, 5.0, 8.5, 12.0, 8.5);
+            line(canvas, 16.5, 8.5, 27.0, 8.5);
+            line(canvas, 14.2, 5.5, 14.2, 11.5);
+            line(canvas, 5.0, 16.0, 19.0, 16.0);
+            line(canvas, 23.5, 16.0, 27.0, 16.0);
+            line(canvas, 21.2, 13.0, 21.2, 19.0);
+            line(canvas, 5.0, 23.5, 9.5, 23.5);
+            line(canvas, 14.0, 23.5, 27.0, 23.5);
+            line(canvas, 11.8, 20.5, 11.8, 26.5);
+        }
+        CarbonIcon::EmergencyStar => {
+            // Bold 6-point medical/emergency asterisk (matches 09_power_menu.png)
+            let sw_bold = (2.8 * s).max(1.8);
+            canvas.stroke_line(tx(16.0), ty(6.0), tx(16.0), ty(26.0), sw_bold, color);
+            canvas.stroke_line(tx(7.3), ty(11.0), tx(24.7), ty(21.0), sw_bold, color);
+            canvas.stroke_line(tx(24.7), ty(11.0), tx(7.3), ty(21.0), sw_bold, color);
+        }
+        CarbonIcon::Restart => {
+            // Circular restart arrow (matches 09_power_menu.png)
+            poly(
+                canvas,
+                &[
+                    (16.0, 6.5),
+                    (22.6, 9.2),
+                    (25.5, 16.0),
+                    (22.6, 22.8),
+                    (16.0, 25.5),
+                    (9.4, 22.8),
+                    (6.5, 16.0),
+                    (9.4, 10.2),
+                ],
+                false,
+            );
+            poly(canvas, &[(16.0, 3.0), (16.0, 10.0), (11.5, 6.5)], true);
+        }
+        CarbonIcon::Share => {
+            canvas.stroke_circle(tx(22.5), ty(8.0), 3.0 * s, sw, color);
+            canvas.stroke_circle(tx(9.5), ty(16.0), 3.0 * s, sw, color);
+            canvas.stroke_circle(tx(22.5), ty(24.0), 3.0 * s, sw, color);
+            line(canvas, 12.2, 14.3, 19.8, 9.7);
+            line(canvas, 12.2, 17.7, 19.8, 22.3);
+        }
+        CarbonIcon::EditPen => {
+            poly(
+                canvas,
+                &[
+                    (6.5, 25.5),
+                    (8.5, 19.5),
+                    (21.0, 7.0),
+                    (25.0, 11.0),
+                    (12.5, 23.5),
+                ],
+                true,
+            );
+            line(canvas, 18.2, 9.8, 22.2, 13.8);
+        }
+        CarbonIcon::CaptureMore => {
+            rect(canvas, 7.5, 5.5, 17.0, 15.0);
+            line(canvas, 16.0, 20.5, 16.0, 27.0);
+            poly(canvas, &[(12.0, 23.5), (16.0, 27.5), (20.0, 23.5)], false);
+        }
+        CarbonIcon::Captions => {
+            canvas.stroke_rounded_rect(
+                Rect::new(tx(4.0), ty(7.5), 24.0 * s, 17.0 * s),
+                [3.5 * s; 4],
+                sw,
+                color,
+            );
+            poly(
+                canvas,
+                &[(14.2, 13.0), (10.2, 13.0), (10.2, 19.0), (14.2, 19.0)],
+                false,
+            );
+            poly(
+                canvas,
+                &[(22.0, 13.0), (18.0, 13.0), (18.0, 19.0), (22.0, 19.0)],
+                false,
+            );
         }
     }
 }

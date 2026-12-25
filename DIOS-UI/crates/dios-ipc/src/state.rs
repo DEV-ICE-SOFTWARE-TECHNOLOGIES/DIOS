@@ -49,11 +49,69 @@ pub struct NetworkState {
     pub bt_devices: Vec<BtDeviceEntry>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RingerMode {
+    #[default]
+    Normal,
+    Vibrate,
+    Silent,
+}
+
+impl RingerMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            RingerMode::Normal => "Ring",
+            RingerMode::Vibrate => "Vibrate",
+            RingerMode::Silent => "Silent",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            RingerMode::Normal => RingerMode::Vibrate,
+            RingerMode::Vibrate => RingerMode::Silent,
+            RingerMode::Silent => RingerMode::Normal,
+        }
+    }
+}
+
+fn default_ring_volume() -> f32 {
+    0.70
+}
+
+fn default_notification_volume() -> f32 {
+    0.65
+}
+
+fn default_alarm_volume() -> f32 {
+    0.80
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioState {
     pub media_volume: f32,
     pub call_volume: f32,
     pub muted: bool,
+    #[serde(default = "default_ring_volume")]
+    pub ring_volume: f32,
+    #[serde(default = "default_notification_volume")]
+    pub notification_volume: f32,
+    #[serde(default = "default_alarm_volume")]
+    pub alarm_volume: f32,
+    #[serde(default)]
+    pub ringer_mode: RingerMode,
+    #[serde(default)]
+    pub live_caption_enabled: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScreenshotRecord {
+    pub id: u64,
+    pub path: String,
+    pub timestamp: String,
+    pub width: u32,
+    pub height: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -704,6 +762,8 @@ pub struct SystemState {
     pub media: MediaSessionState,
     #[serde(default)]
     pub launcher: LauncherSnapshot,
+    #[serde(default)]
+    pub last_screenshot: Option<ScreenshotRecord>,
 }
 
 impl SystemState {
@@ -750,6 +810,11 @@ impl SystemState {
                 media_volume: 0.5,
                 call_volume: 0.5,
                 muted: false,
+                ring_volume: default_ring_volume(),
+                notification_volume: default_notification_volume(),
+                alarm_volume: default_alarm_volume(),
+                ringer_mode: RingerMode::Normal,
+                live_caption_enabled: false,
             },
             notifications: Vec::new(),
             call: CallState {
@@ -795,6 +860,7 @@ impl SystemState {
             build_label: "17 (CP4A.261205.010)".to_string(),
             media: MediaSessionState::default(),
             launcher: LauncherSnapshot::default(),
+            last_screenshot: None,
         }
     }
 }
@@ -818,6 +884,18 @@ pub enum BridgeCommand {
     SetDnd(bool),
     SetBrightness(f32),
     SetMediaVolume(f32),
+    SetRingVolume(f32),
+    SetNotificationVolume(f32),
+    SetAlarmVolume(f32),
+    SetCallVolume(f32),
+    SetRingerMode(RingerMode),
+    SetLiveCaption(bool),
+    PowerOff,
+    Reboot,
+    OpenEmergencyDialer,
+    ShareScreenshot(String),
+    EditScreenshot(String),
+    DeleteScreenshot(String),
     SetRefreshRate(u32),
     SetDisplayScale(f32),
     SetNfc(bool),

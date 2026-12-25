@@ -202,6 +202,7 @@ public final class DIOSStatusBarBridge extends IStatusBar.Stub {
 
     @Override
     public void onEmergencyActionLaunchGestureDetected() {
+        hub.onStatusBarCommand("emergencyLaunch");
     }
 
     @Override
@@ -260,6 +261,7 @@ public final class DIOSStatusBarBridge extends IStatusBar.Stub {
 
     @Override
     public void showShutdownUi(boolean isReboot, String reason) {
+        hub.onStatusBarCommand((isReboot ? "rebootUi:" : "shutdownUi:") + reason);
     }
 
     @Override

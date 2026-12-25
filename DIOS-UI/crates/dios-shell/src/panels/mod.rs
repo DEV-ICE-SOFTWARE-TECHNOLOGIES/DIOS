@@ -6,7 +6,13 @@
 //! segmented M3E notification cards (`28dp` outer / `4dp` inner / `2dp` gap).
 
 pub mod notifications;
+pub mod overlays;
 pub mod qs;
+
+pub use overlays::{
+    PowerMenuState, ScreenshotHudState, VolumeOverlayState, render_power_menu,
+    render_screenshot_hud, render_volume_overlay,
+};
 
 use std::collections::{HashMap, HashSet};
 

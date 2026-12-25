@@ -94,6 +94,9 @@ public final class DIOSStateCollector {
     public volatile boolean vpnActive;
     public volatile String privateDns = "AUTO";
     public volatile boolean quickShareEnabled;
+    public volatile boolean liveCaptionEnabled;
+    public volatile DIOSBridgeProtocol.ScreenshotRecord lastScreenshot;
+    private long nextScreenshotId = 1L;
 
     public DIOSStateCollector(Context context) {
         this.context = context.getApplicationContext();
@@ -198,6 +201,7 @@ public final class DIOSStateCollector {
 
         collectHwCapabilitiesAndProState(s);
         collectPixel17P1State(s);
+        s.lastScreenshot = lastScreenshot;
         return s;
     }
 
@@ -434,6 +438,17 @@ public final class DIOSStateCollector {
         s.btDevices.addAll(DIOSPlatformHooks.get().getBondedBluetoothDevices(context));
     }
 
+    public DIOSBridgeProtocol.ScreenshotRecord recordScreenshot(String path, int width, int height) {
+        DIOSBridgeProtocol.ScreenshotRecord rec = new DIOSBridgeProtocol.ScreenshotRecord();
+        rec.id = nextScreenshotId++;
+        rec.path = path != null ? path : "";
+        rec.timestamp = new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
+        rec.width = Math.max(0, width);
+        rec.height = Math.max(0, height);
+        lastScreenshot = rec;
+        return rec;
+    }
+
     private void collectAudio(DIOSBridgeProtocol.StateSnapshot s) {
         try {
             AudioManager am = context.getSystemService(AudioManager.class);
@@ -444,10 +459,25 @@ public final class DIOSStateCollector {
                 int maxCall = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL));
                 int curCall = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
                 s.callVolume = curCall / (float) maxCall;
+                int maxRing = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_RING));
+                int curRing = am.getStreamVolume(AudioManager.STREAM_RING);
+                s.ringVolume = curRing / (float) maxRing;
+                int maxNotif = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION));
+                int curNotif = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION);
+                s.notificationVolume = curNotif / (float) maxNotif;
+                int maxAlarm = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_ALARM));
+                int curAlarm = am.getStreamVolume(AudioManager.STREAM_ALARM);
+                s.alarmVolume = curAlarm / (float) maxAlarm;
+                s.ringerMode = switch (am.getRingerMode()) {
+                    case AudioManager.RINGER_MODE_VIBRATE -> "Vibrate";
+                    case AudioManager.RINGER_MODE_SILENT -> "Silent";
+                    default -> "Normal";
+                };
                 s.audioMuted = curMusic == 0 || am.isStreamMute(AudioManager.STREAM_MUSIC);
             }
         } catch (Exception ignored) {
         }
+        s.liveCaptionEnabled = liveCaptionEnabled;
     }
 
     private void collectApps(DIOSBridgeProtocol.StateSnapshot s) {

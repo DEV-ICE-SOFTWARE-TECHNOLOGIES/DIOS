@@ -144,6 +144,42 @@ public final class DIOSBridgeProtocolTest {
         assertTrue("RenameFolder".equals(renameFolder.name)
                 && "google".equals(renameFolder.strArg)
                 && "Pixel Suite".equals(renameFolder.textArg), "RenameFolder");
+
+        DIOSBridgeProtocol.ParsedCommand ringVol = DIOSBridgeProtocol.parseCommand("{\"SetRingVolume\":0.72}");
+        assertTrue("SetRingVolume".equals(ringVol.name) && Math.abs(ringVol.numberArg - 0.72) < 1e-6, "SetRingVolume");
+
+        DIOSBridgeProtocol.ParsedCommand notifVol = DIOSBridgeProtocol.parseCommand("{\"SetNotificationVolume\":0.55}");
+        assertTrue("SetNotificationVolume".equals(notifVol.name) && Math.abs(notifVol.numberArg - 0.55) < 1e-6, "SetNotificationVolume");
+
+        DIOSBridgeProtocol.ParsedCommand alarmVol = DIOSBridgeProtocol.parseCommand("{\"SetAlarmVolume\":0.9}");
+        assertTrue("SetAlarmVolume".equals(alarmVol.name) && Math.abs(alarmVol.numberArg - 0.9) < 1e-6, "SetAlarmVolume");
+
+        DIOSBridgeProtocol.ParsedCommand callVol = DIOSBridgeProtocol.parseCommand("{\"SetCallVolume\":0.6}");
+        assertTrue("SetCallVolume".equals(callVol.name) && Math.abs(callVol.numberArg - 0.6) < 1e-6, "SetCallVolume");
+
+        DIOSBridgeProtocol.ParsedCommand ringer = DIOSBridgeProtocol.parseCommand("{\"SetRingerMode\":\"Vibrate\"}");
+        assertTrue("SetRingerMode".equals(ringer.name) && "Vibrate".equals(ringer.strArg), "SetRingerMode");
+
+        DIOSBridgeProtocol.ParsedCommand liveCap = DIOSBridgeProtocol.parseCommand("{\"SetLiveCaption\":true}");
+        assertTrue("SetLiveCaption".equals(liveCap.name) && liveCap.boolArg, "SetLiveCaption");
+
+        DIOSBridgeProtocol.ParsedCommand powerOff = DIOSBridgeProtocol.parseCommand("\"PowerOff\"");
+        assertTrue("PowerOff".equals(powerOff.name), "PowerOff");
+
+        DIOSBridgeProtocol.ParsedCommand reboot = DIOSBridgeProtocol.parseCommand("\"Reboot\"");
+        assertTrue("Reboot".equals(reboot.name), "Reboot");
+
+        DIOSBridgeProtocol.ParsedCommand emerg = DIOSBridgeProtocol.parseCommand("\"OpenEmergencyDialer\"");
+        assertTrue("OpenEmergencyDialer".equals(emerg.name), "OpenEmergencyDialer");
+
+        DIOSBridgeProtocol.ParsedCommand shareShot = DIOSBridgeProtocol.parseCommand("{\"ShareScreenshot\":\"/tmp/s.png\"}");
+        assertTrue("ShareScreenshot".equals(shareShot.name) && "/tmp/s.png".equals(shareShot.strArg), "ShareScreenshot");
+
+        DIOSBridgeProtocol.ParsedCommand editShot = DIOSBridgeProtocol.parseCommand("{\"EditScreenshot\":\"/tmp/s.png\"}");
+        assertTrue("EditScreenshot".equals(editShot.name) && "/tmp/s.png".equals(editShot.strArg), "EditScreenshot");
+
+        DIOSBridgeProtocol.ParsedCommand delShot = DIOSBridgeProtocol.parseCommand("{\"DeleteScreenshot\":\"/tmp/s.png\"}");
+        assertTrue("DeleteScreenshot".equals(delShot.name) && "/tmp/s.png".equals(delShot.strArg), "DeleteScreenshot");
     }
 
     private static void testEncodeBridgeEvents() throws IOException {
@@ -171,6 +207,10 @@ public final class DIOSBridgeProtocolTest {
         assertTrue(stateJson.contains("\"badge_count\":1"), "app badge_count field");
         assertTrue(stateJson.contains("\"launcher\":{"), "launcher field");
         assertTrue(stateJson.contains("\"recent_tasks\":[{\"task_id\":101"), "launcher recent_tasks field");
+        assertTrue(stateJson.contains("\"ringer_mode\":\"Vibrate\""), "audio ringer_mode field");
+        assertTrue(stateJson.contains("\"ring_volume\":0.700"), "audio ring_volume field");
+        assertTrue(stateJson.contains("\"live_caption_enabled\":true"), "audio live_caption_enabled field");
+        assertTrue(stateJson.contains("\"last_screenshot\":{\"id\":9"), "last_screenshot field");
 
         String imeJson = DIOSBridgeProtocol.encodeImeVisibilityEvent(true);
         assertTrue("{\"ImeVisibilityChanged\":true}".equals(imeJson), "ImeVisibilityChanged");
@@ -244,6 +284,17 @@ public final class DIOSBridgeProtocolTest {
         notif.silo = "Direct";
         notif.ongoing = false;
         s.notifications.add(notif);
+        s.ringVolume = 0.70f;
+        s.notificationVolume = 0.60f;
+        s.alarmVolume = 0.85f;
+        s.ringerMode = "Vibrate";
+        s.liveCaptionEnabled = true;
+        s.lastScreenshot = new DIOSBridgeProtocol.ScreenshotRecord();
+        s.lastScreenshot.id = 9L;
+        s.lastScreenshot.path = "/sdcard/Pictures/Screenshots/DIOS_0009.png";
+        s.lastScreenshot.timestamp = "22:30";
+        s.lastScreenshot.width = 1080;
+        s.lastScreenshot.height = 2340;
         return s;
     }
 

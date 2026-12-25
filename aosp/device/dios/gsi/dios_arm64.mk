@@ -24,7 +24,7 @@ PRODUCT_PACKAGES += \
     DIOSFonts \
     fonts_customization.xml
 
-# Static Runtime Resource Overlay for framework fallback popups (IBM Carbon Gray 100)
+# Static Runtime Resource Overlay for framework fallback popups (Stock Pixel 17 M3 parity)
 PRODUCT_RRO_PACKAGES += \
     DIOSFallbackThemeOverlay
 

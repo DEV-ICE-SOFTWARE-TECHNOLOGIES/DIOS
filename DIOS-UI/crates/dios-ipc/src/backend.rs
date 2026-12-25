@@ -5,8 +5,8 @@ use crate::state::{
     BtDeviceEntry, CallLogEntry, CallPhase, CallState, ContactEntry, CredentialType, DeviceMode,
     DisplayProState, FolderEntry, HomescreenItem, HomescreenItemKind, HwCapabilities,
     KeyguardState, LauncherSnapshot, MediaSessionState, NetworkState, NotificationItem,
-    NotificationSilo, PowerHardwareState, RecentTaskInfo, SensorHardwareState, SystemState,
-    TelemetrySnapshot, WifiNetworkEntry,
+    NotificationSilo, PowerHardwareState, RecentTaskInfo, RingerMode, ScreenshotRecord,
+    SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
 };
 
 pub trait SystemBackend {
@@ -118,6 +118,11 @@ impl MockBackend {
                     media_volume: 0.65,
                     call_volume: 0.80,
                     muted: false,
+                    ring_volume: 0.70,
+                    notification_volume: 0.65,
+                    alarm_volume: 0.80,
+                    ringer_mode: RingerMode::Normal,
+                    live_caption_enabled: false,
                 },
                 notifications: vec![
                     NotificationItem {
@@ -485,6 +490,7 @@ impl MockBackend {
                     ],
                     wallpaper_seed_rgb: Some(0xA67542),
                 },
+                last_screenshot: None,
             },
         }
     }
@@ -520,6 +526,26 @@ impl MockBackend {
         backend.state.telemetry.cam_active = false;
         backend.state.telemetry.mic_active = false;
         backend.state.telemetry.gps_active = false;
+        backend
+    }
+
+    /// Reference snapshot tuned for 1:1 visual comparison against
+    /// `refs/pixel17-dump/screenshots/{08_volume_hud,09_power_menu}.png`.
+    pub fn pixel17_overlays_reference(is_dark: bool) -> Self {
+        let mut backend = Self::pixel17_launcher_reference(is_dark);
+        backend.state.time_label = "11:38".to_string();
+        backend.state.battery.percent = 100;
+        backend.state.battery.charging = true;
+        backend.state.audio = AudioState {
+            media_volume: 0.78,
+            call_volume: 0.80,
+            muted: false,
+            ring_volume: 0.70,
+            notification_volume: 0.60,
+            alarm_volume: 0.85,
+            ringer_mode: RingerMode::Vibrate,
+            live_caption_enabled: false,
+        };
         backend
     }
 
@@ -1217,7 +1243,53 @@ impl SystemBackend for MockBackend {
                 self.state.recent_apps.clear();
                 self.state.launcher.recent_tasks.clear();
             }
-            BridgeCommand::TakeScreenshot => {}
+            BridgeCommand::TakeScreenshot => {
+                let next_id = self
+                    .state
+                    .last_screenshot
+                    .as_ref()
+                    .map(|s| s.id + 1)
+                    .unwrap_or(1);
+                self.state.last_screenshot = Some(ScreenshotRecord {
+                    id: next_id,
+                    path: format!("/sdcard/Pictures/Screenshots/DIOS_{next_id:04}.png"),
+                    timestamp: self.state.time_label.clone(),
+                    width: 1080,
+                    height: 2340,
+                });
+            }
+            BridgeCommand::SetRingVolume(v) => {
+                self.state.audio.ring_volume = v.clamp(0.0, 1.0);
+            }
+            BridgeCommand::SetNotificationVolume(v) => {
+                self.state.audio.notification_volume = v.clamp(0.0, 1.0);
+            }
+            BridgeCommand::SetAlarmVolume(v) => {
+                self.state.audio.alarm_volume = v.clamp(0.0, 1.0);
+            }
+            BridgeCommand::SetCallVolume(v) => {
+                self.state.audio.call_volume = v.clamp(0.0, 1.0);
+            }
+            BridgeCommand::SetRingerMode(mode) => {
+                self.state.audio.ringer_mode = mode;
+            }
+            BridgeCommand::SetLiveCaption(enabled) => {
+                self.state.audio.live_caption_enabled = enabled;
+            }
+            BridgeCommand::PowerOff
+            | BridgeCommand::Reboot
+            | BridgeCommand::OpenEmergencyDialer => {}
+            BridgeCommand::ShareScreenshot(_) | BridgeCommand::EditScreenshot(_) => {}
+            BridgeCommand::DeleteScreenshot(path) => {
+                if self
+                    .state
+                    .last_screenshot
+                    .as_ref()
+                    .is_some_and(|s| s.path == path || path.is_empty())
+                {
+                    self.state.last_screenshot = None;
+                }
+            }
             BridgeCommand::RenameFolder { folder_id, title } => {
                 let trimmed = title.trim();
                 if !trimmed.is_empty()
@@ -1703,5 +1775,76 @@ mod tests {
         backend.send(BridgeCommand::ClearAllRecents);
         assert!(backend.state().launcher.recent_tasks.is_empty());
         assert!(backend.state().recent_apps.is_empty());
+    }
+
+    #[test]
+    fn p4_legacy_audio_serde_and_overlay_commands() {
+        let mut backend = MockBackend::pixel17_overlays_reference(true);
+        let mut val: serde_json::Value =
+            serde_json::to_value(backend.state()).expect("state to value");
+        if let Some(obj) = val.as_object_mut() {
+            obj.remove("last_screenshot");
+            if let Some(audio) = obj.get_mut("audio").and_then(|v| v.as_object_mut()) {
+                for k in [
+                    "ring_volume",
+                    "notification_volume",
+                    "alarm_volume",
+                    "ringer_mode",
+                    "live_caption_enabled",
+                ] {
+                    audio.remove(k);
+                }
+            }
+        }
+        let legacy: SystemState = serde_json::from_value(val).expect("legacy audio deserializes");
+        assert!((legacy.audio.ring_volume - 0.70).abs() < 1e-5);
+        assert!((legacy.audio.notification_volume - 0.65).abs() < 1e-5);
+        assert!((legacy.audio.alarm_volume - 0.80).abs() < 1e-5);
+        assert_eq!(legacy.audio.ringer_mode, RingerMode::Normal);
+        assert!(!legacy.audio.live_caption_enabled);
+        assert!(legacy.last_screenshot.is_none());
+
+        for cmd in [
+            BridgeCommand::SetRingVolume(0.45),
+            BridgeCommand::SetNotificationVolume(0.35),
+            BridgeCommand::SetAlarmVolume(0.95),
+            BridgeCommand::SetCallVolume(0.55),
+            BridgeCommand::SetRingerMode(RingerMode::Silent),
+            BridgeCommand::SetLiveCaption(true),
+            BridgeCommand::PowerOff,
+            BridgeCommand::Reboot,
+            BridgeCommand::OpenEmergencyDialer,
+            BridgeCommand::ShareScreenshot("/tmp/a.png".to_string()),
+            BridgeCommand::EditScreenshot("/tmp/a.png".to_string()),
+            BridgeCommand::DeleteScreenshot("/tmp/a.png".to_string()),
+        ] {
+            let enc = serde_json::to_string(&cmd).expect("encode");
+            let dec: BridgeCommand = serde_json::from_str(&enc).expect("decode");
+            assert_eq!(dec, cmd);
+        }
+
+        backend.send(BridgeCommand::SetRingVolume(1.5));
+        assert_eq!(backend.state().audio.ring_volume, 1.0);
+        backend.send(BridgeCommand::SetNotificationVolume(0.3));
+        assert!((backend.state().audio.notification_volume - 0.3).abs() < 1e-5);
+        backend.send(BridgeCommand::SetAlarmVolume(0.9));
+        assert!((backend.state().audio.alarm_volume - 0.9).abs() < 1e-5);
+        backend.send(BridgeCommand::SetCallVolume(0.4));
+        assert!((backend.state().audio.call_volume - 0.4).abs() < 1e-5);
+        backend.send(BridgeCommand::SetRingerMode(RingerMode::Silent));
+        assert_eq!(backend.state().audio.ringer_mode, RingerMode::Silent);
+        backend.send(BridgeCommand::SetLiveCaption(true));
+        assert!(backend.state().audio.live_caption_enabled);
+
+        backend.send(BridgeCommand::TakeScreenshot);
+        let shot_path = backend
+            .state()
+            .last_screenshot
+            .as_ref()
+            .expect("screenshot populated")
+            .path
+            .clone();
+        backend.send(BridgeCommand::DeleteScreenshot(shot_path));
+        assert!(backend.state().last_screenshot.is_none());
     }
 }

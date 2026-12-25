@@ -17,5 +17,7 @@
         <permission name="android.permission.MODIFY_PHONE_STATE" />
         <permission name="android.permission.MANAGE_NETWORK_POLICY" />
         <permission name="android.permission.DEVICE_POWER" />
+        <permission name="android.permission.REBOOT" />
+        <permission name="android.permission.SHUTDOWN" />
     </privapp-permissions>
 </permissions>

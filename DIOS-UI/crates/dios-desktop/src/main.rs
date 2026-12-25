@@ -570,6 +570,92 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         render_to_png("p3_recents.png", &mut renderer, &mut shell, &mut backend);
     }
 
+    // P4 Golden-Master Reference Renders (Volume HUD, Mixer, Power Menu Dark/Light, Screenshot HUD)
+    {
+        let mut backend = MockBackend::pixel17_overlays_reference(true);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        shell.volume_overlay.show(MotionMode::Reduced, true);
+        render_to_png(
+            "p4_volume_hud_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        let mut backend = MockBackend::pixel17_overlays_reference(true);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        shell.volume_overlay.open_mixer(MotionMode::Reduced, true);
+        render_to_png(
+            "p4_volume_mixer_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        let mut backend = MockBackend::pixel17_overlays_reference(true);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        shell
+            .panels
+            .set_shade_fraction(2.0, true, MotionMode::Reduced);
+        shell.power_menu.show(MotionMode::Reduced, true);
+        render_to_png(
+            "p4_power_menu_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        let light_wp = generate_warm_amber_light_wallpaper(540, 1170);
+        renderer.set_wallpaper_rgba(&device, &queue, 540, 1170, &light_wp);
+        let mut backend = MockBackend::pixel17_overlays_reference(false);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::White;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        shell
+            .panels
+            .set_shade_fraction(2.0, true, MotionMode::Reduced);
+        shell.power_menu.show(MotionMode::Reduced, true);
+        render_to_png(
+            "p4_power_menu_light.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+        renderer.set_wallpaper_rgba(&device, &queue, 540, 1170, &wp_rgba);
+    }
+    {
+        let mut backend = MockBackend::pixel17_overlays_reference(true);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        shell.screenshot_hud.show(
+            "/sdcard/Pictures/Screenshots/DIOS_0001.png".to_string(),
+            "11:38".to_string(),
+            MotionMode::Reduced,
+            true,
+        );
+        render_to_png(
+            "p4_screenshot_hud_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+
     for (filename, is_dark) in [
         ("p0_showcase_dark.png", true),
         ("p0_showcase_light.png", false),
@@ -743,6 +829,24 @@ fn run_smoke_test() {
         shell
             .launcher
             .set_drawer_fraction(0.0, true, MotionMode::Reduced);
+
+        // Exercise P4 overlays in smoke test
+        shell.volume_overlay.show(MotionMode::Reduced, true);
+        shell.render(&mut canvas, &backend);
+        shell.volume_overlay.open_mixer(MotionMode::Reduced, true);
+        shell.render(&mut canvas, &backend);
+        shell.volume_overlay.close(MotionMode::Reduced);
+        shell.power_menu.show(MotionMode::Reduced, true);
+        shell.render(&mut canvas, &backend);
+        shell.power_menu.close(MotionMode::Reduced);
+        shell.screenshot_hud.show(
+            "/tmp/smoke.png".to_string(),
+            "11:38".to_string(),
+            MotionMode::Reduced,
+            true,
+        );
+        shell.render(&mut canvas, &backend);
+        shell.screenshot_hud.close(MotionMode::Reduced);
 
         shell.navigate_to(ShellScreen::Settings);
         for dom in SettingsDomain::ALL {
@@ -1045,7 +1149,15 @@ impl ApplicationHandler for DesktopApp {
                             "1" => self.set_viewport(ViewportPreset::PhonePortrait),
                             "2" => self.set_viewport(ViewportPreset::PhoneLandscape),
                             "3" => self.set_viewport(ViewportPreset::Tablet),
-                            "k" | "K" => self.shell.ime.toggle(),
+                            "k" | "K" => {
+                                if self.shell.screenshot_hud.is_visible() {
+                                    self.shell
+                                        .screenshot_hud
+                                        .close(self.shell.config.motion_mode);
+                                } else {
+                                    self.shell.trigger_screenshot(&mut self.backend);
+                                }
+                            }
                             "d" | "D" => self.shell.navigate_to(ShellScreen::Dialer),
                             "p" | "P" => self.shell.navigate_to(ShellScreen::Settings),
                             "l" | "L" => self.shell.lock(&mut self.backend),
@@ -1072,12 +1184,20 @@ impl ApplicationHandler for DesktopApp {
                                 self.shell.aura_bg.next_chapter();
                             }
                             "o" | "O" => {
-                                self.shell.config.screensaver_active = false;
-                                self.shell.navigate_to(ShellScreen::Aod);
+                                if self.shell.power_menu.is_visible() {
+                                    self.shell.power_menu.close(self.shell.config.motion_mode);
+                                } else {
+                                    self.shell.open_power_menu();
+                                }
                             }
                             "v" | "V" => {
-                                self.shell.config.screensaver_active = true;
-                                self.shell.navigate_to(ShellScreen::Aod);
+                                if self.shell.volume_overlay.is_visible() {
+                                    self.shell
+                                        .volume_overlay
+                                        .close(self.shell.config.motion_mode);
+                                } else {
+                                    self.shell.open_volume_hud();
+                                }
                             }
                             "x" | "X" => {
                                 self.shell.carbon_pie.open = !self.shell.carbon_pie.open;

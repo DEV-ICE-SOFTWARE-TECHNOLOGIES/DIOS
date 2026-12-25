@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Strict 0dp IBM Carbon corner geometry -->
-    <dimen name="config_dialogCornerRadius">0dp</dimen>
-    <dimen name="config_buttonCornerRadius">0dp</dimen>
-    <dimen name="config_progressBarCornerRadius">0dp</dimen>
-    <dimen name="config_bottomDialogCornerRadius">0dp</dimen>
+    <!-- Stock Pixel Android 17 (Material 3 Expressive) dialog & control radii -->
+    <dimen name="config_dialogCornerRadius">28dp</dimen>
+    <dimen name="config_bottomDialogCornerRadius">28dp</dimen>
+    <dimen name="config_buttonCornerRadius">20dp</dimen>
+    <dimen name="config_progressBarCornerRadius">8dp</dimen>
 </resources>

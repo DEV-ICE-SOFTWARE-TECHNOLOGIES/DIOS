@@ -201,6 +201,14 @@ public final class DIOSBridgeProtocol {
         public boolean minimized;
     }
 
+    public static final class ScreenshotRecord {
+        public long id;
+        public String path = "";
+        public String timestamp = "";
+        public int width;
+        public int height;
+    }
+
     public static final class StateSnapshot {
         public String timeLabel = "--:--";
         public String dateLabel = "DIOS";
@@ -235,6 +243,11 @@ public final class DIOSBridgeProtocol {
         public float mediaVolume = 0.5f;
         public float callVolume = 0.5f;
         public boolean audioMuted;
+        public float ringVolume = 0.70f;
+        public float notificationVolume = 0.65f;
+        public float alarmVolume = 0.80f;
+        public String ringerMode = "Normal";
+        public boolean liveCaptionEnabled;
 
         public final List<NotificationRecord> notifications = new ArrayList<>();
         public final CallSnapshot call = new CallSnapshot();
@@ -258,6 +271,7 @@ public final class DIOSBridgeProtocol {
         public final MediaRecord media = new MediaRecord();
         public final KeyguardRecord keyguard = new KeyguardRecord();
         public final LauncherRecord launcher = new LauncherRecord();
+        public ScreenshotRecord lastScreenshot;
     }
 
     public static final class ParsedCommand {
@@ -398,6 +412,7 @@ public final class DIOSBridgeProtocol {
             case "SetQuickShare":
             case "SetDarkTheme":
             case "NotifyKeyguardShown":
+            case "SetLiveCaption":
                 if (!(val instanceof Boolean b)) {
                     throw new IOException("Expected boolean for " + variant);
                 }
@@ -405,6 +420,10 @@ public final class DIOSBridgeProtocol {
                 break;
             case "SetBrightness":
             case "SetMediaVolume":
+            case "SetRingVolume":
+            case "SetNotificationVolume":
+            case "SetAlarmVolume":
+            case "SetCallVolume":
             case "SetDisplayScale":
             case "SetTorchLevel":
             case "SetHdrHeadroom":
@@ -444,6 +463,10 @@ public final class DIOSBridgeProtocol {
             case "SetBackTap2x":
             case "SetBackTap3x":
             case "SetDeviceMode":
+            case "SetRingerMode":
+            case "ShareScreenshot":
+            case "EditScreenshot":
+            case "DeleteScreenshot":
                 if (!(val instanceof String str)) {
                     throw new IOException("Expected string for " + variant);
                 }
@@ -607,6 +630,12 @@ public final class DIOSBridgeProtocol {
                 .append("\"media_volume\":").append(fmtFloat(s.mediaVolume))
                 .append(",\"call_volume\":").append(fmtFloat(s.callVolume))
                 .append(",\"muted\":").append(s.audioMuted)
+                .append(",\"ring_volume\":").append(fmtFloat(s.ringVolume))
+                .append(",\"notification_volume\":").append(fmtFloat(s.notificationVolume))
+                .append(",\"alarm_volume\":").append(fmtFloat(s.alarmVolume))
+                .append(",\"ringer_mode\":");
+        appendJsonString(sb, s.ringerMode != null ? s.ringerMode : "Normal");
+        sb.append(",\"live_caption_enabled\":").append(s.liveCaptionEnabled)
                 .append('}');
 
         sb.append(",\"notifications\":[");
@@ -851,6 +880,19 @@ public final class DIOSBridgeProtocol {
         sb.append("],\"wallpaper_seed_rgb\":")
                 .append(s.launcher.wallpaperSeedRgb == null ? "null" : s.launcher.wallpaperSeedRgb)
                 .append('}');
+        sb.append(",\"last_screenshot\":");
+        if (s.lastScreenshot == null) {
+            sb.append("null");
+        } else {
+            sb.append("{\"id\":").append(Math.max(0L, s.lastScreenshot.id))
+                    .append(",\"path\":");
+            appendJsonString(sb, s.lastScreenshot.path);
+            sb.append(",\"timestamp\":");
+            appendJsonString(sb, s.lastScreenshot.timestamp);
+            sb.append(",\"width\":").append(Math.max(0, s.lastScreenshot.width))
+                    .append(",\"height\":").append(Math.max(0, s.lastScreenshot.height))
+                    .append('}');
+        }
         sb.append('}');
     }
 

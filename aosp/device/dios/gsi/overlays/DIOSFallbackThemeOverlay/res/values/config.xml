@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="config_bodyFontFamily" translatable="false">ibm-plex-sans</string>
-    <string name="config_headlineFontFamily" translatable="false">ibm-plex-sans</string>
-    <string name="config_headlineFontFamilyMedium" translatable="false">ibm-plex-sans</string>
+    <!-- Stock Pixel Android 17 default typography (Stufe 1 parity) -->
+    <string name="config_bodyFontFamily" translatable="false">sans-serif</string>
+    <string name="config_headlineFontFamily" translatable="false">sans-serif</string>
+    <string name="config_headlineFontFamilyMedium" translatable="false">sans-serif-medium</string>
 
     <!-- Null-SystemUI & Keyguard binding to DIOSBridge / DIOSShell -->
     <string name="config_systemUi" translatable="false">org.dios.bridge</string>

@@ -17,6 +17,6 @@ pub use state::{
     ContactEntry, CredentialType, DeviceMode, DisplayColorProfile, DisplayProState, FolderEntry,
     GammaCurve, HomescreenItem, HomescreenItemKind, HwCapabilities, KeyguardState,
     LauncherSnapshot, MediaSessionState, NetworkState, NotificationItem, NotificationSilo,
-    PerfProfile, PowerHardwareState, RecentTaskInfo, SensorHardwareState, SystemState,
-    TelemetrySnapshot, WifiNetworkEntry,
+    PerfProfile, PowerHardwareState, RecentTaskInfo, RingerMode, ScreenshotRecord,
+    SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
 };
