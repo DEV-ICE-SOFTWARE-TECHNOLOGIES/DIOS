@@ -3,15 +3,20 @@ package org.dios.bridge;
 import android.app.KeyguardManager;
 import android.app.NotificationManager;
 import android.app.UiModeManager;
+import android.app.WallpaperColors;
+import android.app.WallpaperManager;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.LauncherActivityInfo;
+import android.content.pm.LauncherApps;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.graphics.Color;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
 import android.hardware.camera2.CameraCharacteristics;
@@ -36,6 +41,7 @@ import android.nfc.NfcAdapter;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.PowerManager;
+import android.os.Process;
 import android.os.UserManager;
 import android.provider.CallLog;
 import android.provider.ContactsContract;
@@ -172,6 +178,7 @@ public final class DIOSStateCollector {
             s.notifications.addAll(notifications);
         }
         s.recentApps.addAll(recentApps);
+        collectLauncherMetadata(s, recentApps);
 
         s.call.phase = callSnapshot.phase;
         s.call.peerLabel = callSnapshot.peerLabel;
@@ -445,35 +452,108 @@ public final class DIOSStateCollector {
 
     private void collectApps(DIOSBridgeProtocol.StateSnapshot s) {
         try {
-            PackageManager pm = context.getPackageManager();
-            Intent intent = new Intent(Intent.ACTION_MAIN, null);
-            intent.addCategory(Intent.CATEGORY_LAUNCHER);
-            List<ResolveInfo> resolved = pm.queryIntentActivities(intent, 0);
             Set<String> seen = new HashSet<>();
             List<DIOSBridgeProtocol.AppRecord> list = new ArrayList<>();
-            for (ResolveInfo ri : resolved) {
-                if (ri.activityInfo == null) {
-                    continue;
+            LauncherApps launcherApps = context.getSystemService(LauncherApps.class);
+            if (launcherApps != null) {
+                List<LauncherActivityInfo> infos =
+                        launcherApps.getActivityList(null, Process.myUserHandle());
+                for (LauncherActivityInfo info : infos) {
+                    if (info.getComponentName() == null) {
+                        continue;
+                    }
+                    String pkg = info.getComponentName().getPackageName();
+                    if (pkg == null || pkg.equals(context.getPackageName()) || !seen.add(pkg)) {
+                        continue;
+                    }
+                    CharSequence labelCs = info.getLabel();
+                    String label = labelCs != null ? labelCs.toString() : pkg;
+                    list.add(buildAppRecord(pkg, label));
                 }
-                String pkg = ri.activityInfo.packageName;
-                if (pkg == null || pkg.equals(context.getPackageName()) || !seen.add(pkg)) {
-                    continue;
+            }
+            if (list.isEmpty()) {
+                PackageManager pm = context.getPackageManager();
+                Intent intent = new Intent(Intent.ACTION_MAIN, null);
+                intent.addCategory(Intent.CATEGORY_LAUNCHER);
+                List<ResolveInfo> resolved = pm.queryIntentActivities(intent, 0);
+                for (ResolveInfo ri : resolved) {
+                    if (ri.activityInfo == null) {
+                        continue;
+                    }
+                    String pkg = ri.activityInfo.packageName;
+                    if (pkg == null || pkg.equals(context.getPackageName()) || !seen.add(pkg)) {
+                        continue;
+                    }
+                    CharSequence labelCs = ri.loadLabel(pm);
+                    String label = labelCs != null ? labelCs.toString() : pkg;
+                    list.add(buildAppRecord(pkg, label));
                 }
-                CharSequence labelCs = ri.loadLabel(pm);
-                String label = labelCs != null ? labelCs.toString() : pkg;
-                DIOSBridgeProtocol.AppRecord app = new DIOSBridgeProtocol.AppRecord();
-                app.pkg = pkg;
-                app.label = label;
-                String lower = label.toLowerCase(Locale.US);
-                app.pinned = lower.contains("phone")
-                        || lower.contains("dialer")
-                        || lower.contains("settings")
-                        || lower.contains("camera")
-                        || lower.contains("browser");
-                list.add(app);
             }
             list.sort((a, b) -> a.label.compareToIgnoreCase(b.label));
             s.apps.addAll(list);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static DIOSBridgeProtocol.AppRecord buildAppRecord(String pkg, String label) {
+        DIOSBridgeProtocol.AppRecord app = new DIOSBridgeProtocol.AppRecord();
+        app.pkg = pkg;
+        app.label = label;
+        app.iconKey = pkg;
+        app.iconColor = deterministicAppColor(pkg);
+        String lower = label.toLowerCase(Locale.US);
+        app.pinned = lower.contains("phone")
+                || lower.contains("dialer")
+                || lower.contains("settings")
+                || lower.contains("camera")
+                || lower.contains("chrome")
+                || lower.contains("browser")
+                || lower.contains("messages");
+        return app;
+    }
+
+    private static int deterministicAppColor(String pkg) {
+        int[] palette = {0x4285F4, 0x34A853, 0xEA4335, 0xFBBC04, 0x5E7CE2, 0x1A73E8, 0x3C4043};
+        int h = Math.abs(pkg.hashCode());
+        return palette[h % palette.length];
+    }
+
+    private void collectLauncherMetadata(
+            DIOSBridgeProtocol.StateSnapshot s,
+            List<String> recentApps
+    ) {
+        for (DIOSBridgeProtocol.AppRecord app : s.apps) {
+            if (app.pinned && s.launcher.hotseatApps.size() < 4) {
+                s.launcher.hotseatApps.add(app.pkg);
+            } else if (s.launcher.predictedApps.size() < 4) {
+                s.launcher.predictedApps.add(app.pkg);
+            }
+        }
+        int tid = 1;
+        for (String pkg : recentApps) {
+            DIOSBridgeProtocol.RecentTaskRecord rt = new DIOSBridgeProtocol.RecentTaskRecord();
+            rt.taskId = tid++;
+            rt.pkg = pkg;
+            rt.label = pkg;
+            rt.snapshotKey = pkg;
+            for (DIOSBridgeProtocol.AppRecord app : s.apps) {
+                if (app.pkg.equals(pkg)) {
+                    rt.label = app.label;
+                    rt.accentColor = app.iconColor;
+                    break;
+                }
+            }
+            s.launcher.recentTasks.add(rt);
+        }
+        try {
+            WallpaperManager wm = WallpaperManager.getInstance(context);
+            if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                WallpaperColors colors = wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
+                if (colors != null) {
+                    Color primary = colors.getPrimaryColor();
+                    s.launcher.wallpaperSeedRgb = primary.toArgb() & 0x00FF_FFFF;
+                }
+            }
         } catch (Exception ignored) {
         }
     }

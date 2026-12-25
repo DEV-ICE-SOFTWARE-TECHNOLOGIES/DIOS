@@ -76,6 +76,26 @@ public final class DIOSBridgeProtocol {
         public String pkg = "";
         public String label = "";
         public boolean pinned;
+        public String iconKey;
+        public Integer iconColor;
+        public int badgeCount;
+    }
+
+    public static final class RecentTaskRecord {
+        public int taskId;
+        public String pkg = "";
+        public String label = "";
+        public String snapshotKey;
+        public Integer accentColor;
+    }
+
+    public static final class LauncherRecord {
+        public String atAGlanceSubtitle;
+        public String weatherLabel;
+        public final List<String> hotseatApps = new ArrayList<>();
+        public final List<String> predictedApps = new ArrayList<>();
+        public final List<RecentTaskRecord> recentTasks = new ArrayList<>();
+        public Integer wallpaperSeedRgb;
     }
 
     public static final class TelemetryRecord {
@@ -237,6 +257,7 @@ public final class DIOSBridgeProtocol {
         public String buildLabel = "";
         public final MediaRecord media = new MediaRecord();
         public final KeyguardRecord keyguard = new KeyguardRecord();
+        public final LauncherRecord launcher = new LauncherRecord();
     }
 
     public static final class ParsedCommand {
@@ -401,6 +422,8 @@ public final class DIOSBridgeProtocol {
             case "SetScreenTimeout":
             case "SetChargeLimit":
             case "SetNotifLedStrength":
+            case "SwitchTask":
+            case "CloseTask":
                 if (!(val instanceof Number num)) {
                     throw new IOException("Expected integer for " + variant);
                 }
@@ -473,6 +496,18 @@ public final class DIOSBridgeProtocol {
                 }
                 cmd.strArg = credTypeStr;
                 cmd.textArg = secretObj instanceof String sec ? sec : "";
+                break;
+            case "RenameFolder":
+                if (!(val instanceof Map<?, ?> obj)) {
+                    throw new IOException("Expected object for RenameFolder");
+                }
+                Object folderIdObj = obj.get("folder_id");
+                Object titleObj = obj.get("title");
+                if (!(folderIdObj instanceof String fidStr)) {
+                    throw new IOException("Invalid RenameFolder folder_id");
+                }
+                cmd.strArg = fidStr;
+                cmd.textArg = titleObj instanceof String t ? t : "";
                 break;
             case "TriggerSonic":
                 if (!(val instanceof Map<?, ?> obj)) {
@@ -603,7 +638,16 @@ public final class DIOSBridgeProtocol {
             appendJsonString(sb, app.pkg);
             sb.append(",\"label\":");
             appendJsonString(sb, app.label);
-            sb.append(",\"pinned\":").append(app.pinned).append('}');
+            sb.append(",\"pinned\":").append(app.pinned);
+            sb.append(",\"icon_key\":");
+            if (app.iconKey == null) {
+                sb.append("null");
+            } else {
+                appendJsonString(sb, app.iconKey);
+            }
+            sb.append(",\"icon_color\":");
+            sb.append(app.iconColor == null ? "null" : app.iconColor);
+            sb.append(",\"badge_count\":").append(Math.max(0, app.badgeCount)).append('}');
         }
         sb.append(']');
 
@@ -761,6 +805,51 @@ public final class DIOSBridgeProtocol {
                 .append(",\"emergency_only\":").append(s.keyguard.emergencyOnly)
                 .append(",\"media_on_lockscreen\":").append(s.keyguard.mediaOnLockscreen)
                 .append(",\"dozing\":").append(s.keyguard.dozing)
+                .append('}');
+        sb.append(",\"launcher\":{");
+        sb.append("\"at_a_glance_subtitle\":");
+        if (s.launcher.atAGlanceSubtitle == null) {
+            sb.append("null");
+        } else {
+            appendJsonString(sb, s.launcher.atAGlanceSubtitle);
+        }
+        sb.append(",\"weather_label\":");
+        if (s.launcher.weatherLabel == null) {
+            sb.append("null");
+        } else {
+            appendJsonString(sb, s.launcher.weatherLabel);
+        }
+        sb.append(",\"hotseat_apps\":[");
+        for (int i = 0; i < s.launcher.hotseatApps.size(); i++) {
+            if (i > 0) sb.append(',');
+            appendJsonString(sb, s.launcher.hotseatApps.get(i));
+        }
+        sb.append("],\"predicted_apps\":[");
+        for (int i = 0; i < s.launcher.predictedApps.size(); i++) {
+            if (i > 0) sb.append(',');
+            appendJsonString(sb, s.launcher.predictedApps.get(i));
+        }
+        sb.append("],\"workspace_items\":[],\"folders\":[],\"recent_tasks\":[");
+        for (int i = 0; i < s.launcher.recentTasks.size(); i++) {
+            if (i > 0) sb.append(',');
+            RecentTaskRecord rt = s.launcher.recentTasks.get(i);
+            sb.append("{\"task_id\":").append(rt.taskId)
+                    .append(",\"package\":");
+            appendJsonString(sb, rt.pkg);
+            sb.append(",\"label\":");
+            appendJsonString(sb, rt.label);
+            sb.append(",\"snapshot_key\":");
+            if (rt.snapshotKey == null) {
+                sb.append("null");
+            } else {
+                appendJsonString(sb, rt.snapshotKey);
+            }
+            sb.append(",\"accent_color\":")
+                    .append(rt.accentColor == null ? "null" : rt.accentColor)
+                    .append('}');
+        }
+        sb.append("],\"wallpaper_seed_rgb\":")
+                .append(s.launcher.wallpaperSeedRgb == null ? "null" : s.launcher.wallpaperSeedRgb)
                 .append('}');
         sb.append('}');
     }

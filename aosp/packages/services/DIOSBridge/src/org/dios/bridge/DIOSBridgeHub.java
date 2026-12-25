@@ -151,6 +151,25 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
         }
     }
 
+    public void clearRecentApps() {
+        recentApps.clear();
+    }
+
+    public String getRecentPackageByTaskIndex(int taskId) {
+        int idx = taskId - 1;
+        if (idx >= 0 && idx < recentApps.size()) {
+            return recentApps.get(idx);
+        }
+        return null;
+    }
+
+    public void removeRecentTaskById(int taskId) {
+        String pkg = getRecentPackageByTaskIndex(taskId);
+        if (pkg != null) {
+            recentApps.remove(pkg);
+        }
+    }
+
     public void setKeyguardController(KeyguardController controller) {
         this.keyguardController = controller;
     }

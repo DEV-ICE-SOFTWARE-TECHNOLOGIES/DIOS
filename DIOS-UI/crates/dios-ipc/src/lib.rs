@@ -14,8 +14,9 @@ pub use protocol::{IPC_PROTOCOL_VERSION, IpcError, MAX_FRAME_BYTES, decode_frame
 pub use state::{
     AppEntry, AppVolumeEntry, AudioProState, AudioState, BackTapAction, BatteryState,
     BridgeCommand, BridgeEvent, BtAudioCodec, BtDeviceEntry, CallLogEntry, CallPhase, CallState,
-    ContactEntry, CredentialType, DeviceMode, DisplayColorProfile, DisplayProState, GammaCurve,
-    HwCapabilities, KeyguardState, MediaSessionState, NetworkState, NotificationItem,
-    NotificationSilo, PerfProfile, PowerHardwareState, SensorHardwareState, SystemState,
+    ContactEntry, CredentialType, DeviceMode, DisplayColorProfile, DisplayProState, FolderEntry,
+    GammaCurve, HomescreenItem, HomescreenItemKind, HwCapabilities, KeyguardState,
+    LauncherSnapshot, MediaSessionState, NetworkState, NotificationItem, NotificationSilo,
+    PerfProfile, PowerHardwareState, RecentTaskInfo, SensorHardwareState, SystemState,
     TelemetrySnapshot, WifiNetworkEntry,
 };

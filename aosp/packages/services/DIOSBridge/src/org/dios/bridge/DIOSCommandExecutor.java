@@ -270,6 +270,16 @@ public final class DIOSCommandExecutor {
             case "OpenPowerMenu" -> hub.onStatusBarCommand("showPowerMenu");
             case "LaunchApp" -> launchApp(cmd.strArg, hub);
             case "CloseRecentApp" -> hub.removeRecentApp(cmd.strArg);
+            case "SwitchTask" -> {
+                String pkg = hub.getRecentPackageByTaskIndex((int) cmd.longArg);
+                if (pkg != null) {
+                    launchApp(pkg, hub);
+                }
+            }
+            case "CloseTask" -> hub.removeRecentTaskById((int) cmd.longArg);
+            case "ClearAllRecents" -> hub.clearRecentApps();
+            case "TakeScreenshot" -> hub.onStatusBarCommand("takeScreenshot");
+            case "RenameFolder" -> Log.i(TAG, "RenameFolder: " + cmd.strArg + " -> " + cmd.textArg);
             case "LaunchCameraSecure" -> launchCameraSecure();
             case "DismissNotification" -> DIOSNotificationService.dismissById(cmd.longArg);
             case "ReplyNotification" -> DIOSNotificationService.sendInlineReply(cmd.longArg, cmd.textArg);

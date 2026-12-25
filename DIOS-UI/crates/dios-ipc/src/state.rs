@@ -143,11 +143,62 @@ pub struct CallState {
     pub minimized: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct AppEntry {
     pub package: String,
     pub label: String,
     pub pinned: bool,
+    #[serde(default)]
+    pub icon_key: Option<String>,
+    #[serde(default)]
+    pub icon_color: Option<u32>,
+    #[serde(default)]
+    pub badge_count: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FolderEntry {
+    pub id: String,
+    pub title: String,
+    pub apps: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HomescreenItemKind {
+    App(String),
+    Folder(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HomescreenItem {
+    pub page: u8,
+    pub col: u8,
+    pub row: u8,
+    pub kind: HomescreenItemKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecentTaskInfo {
+    pub task_id: i32,
+    pub package: String,
+    pub label: String,
+    pub snapshot_key: Option<String>,
+    pub accent_color: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LauncherSnapshot {
+    pub at_a_glance_subtitle: Option<String>,
+    pub weather_label: Option<String>,
+    pub hotseat_apps: Vec<String>,
+    pub predicted_apps: Vec<String>,
+    pub workspace_items: Vec<HomescreenItem>,
+    pub folders: Vec<FolderEntry>,
+    pub recent_tasks: Vec<RecentTaskInfo>,
+    pub wallpaper_seed_rgb: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -651,6 +702,8 @@ pub struct SystemState {
     pub build_label: String,
     #[serde(default)]
     pub media: MediaSessionState,
+    #[serde(default)]
+    pub launcher: LauncherSnapshot,
 }
 
 impl SystemState {
@@ -741,6 +794,7 @@ impl SystemState {
             dark_theme: true,
             build_label: "17 (CP4A.261205.010)".to_string(),
             media: MediaSessionState::default(),
+            launcher: LauncherSnapshot::default(),
         }
     }
 }
@@ -816,6 +870,14 @@ pub enum BridgeCommand {
     ToggleGpsKillSwitch,
     LaunchApp(String),
     CloseRecentApp(String),
+    SwitchTask(i32),
+    CloseTask(i32),
+    ClearAllRecents,
+    TakeScreenshot,
+    RenameFolder {
+        folder_id: String,
+        title: String,
+    },
     LaunchCameraSecure,
     DismissNotification(u64),
     RestoreNotification(NotificationItem),

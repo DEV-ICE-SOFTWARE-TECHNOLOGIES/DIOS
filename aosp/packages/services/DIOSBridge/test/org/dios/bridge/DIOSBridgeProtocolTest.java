@@ -126,6 +126,24 @@ public final class DIOSBridgeProtocolTest {
 
         DIOSBridgeProtocol.ParsedCommand dismiss = DIOSBridgeProtocol.parseCommand("\"DismissKeyguard\"");
         assertTrue("DismissKeyguard".equals(dismiss.name), "DismissKeyguard");
+
+        DIOSBridgeProtocol.ParsedCommand switchTask = DIOSBridgeProtocol.parseCommand("{\"SwitchTask\":102}");
+        assertTrue("SwitchTask".equals(switchTask.name) && switchTask.longArg == 102, "SwitchTask");
+
+        DIOSBridgeProtocol.ParsedCommand closeTask = DIOSBridgeProtocol.parseCommand("{\"CloseTask\":104}");
+        assertTrue("CloseTask".equals(closeTask.name) && closeTask.longArg == 104, "CloseTask");
+
+        DIOSBridgeProtocol.ParsedCommand clearRecents = DIOSBridgeProtocol.parseCommand("\"ClearAllRecents\"");
+        assertTrue("ClearAllRecents".equals(clearRecents.name), "ClearAllRecents");
+
+        DIOSBridgeProtocol.ParsedCommand takeShot = DIOSBridgeProtocol.parseCommand("\"TakeScreenshot\"");
+        assertTrue("TakeScreenshot".equals(takeShot.name), "TakeScreenshot");
+
+        DIOSBridgeProtocol.ParsedCommand renameFolder = DIOSBridgeProtocol.parseCommand(
+                "{\"RenameFolder\":{\"folder_id\":\"google\",\"title\":\"Pixel Suite\"}}");
+        assertTrue("RenameFolder".equals(renameFolder.name)
+                && "google".equals(renameFolder.strArg)
+                && "Pixel Suite".equals(renameFolder.textArg), "RenameFolder");
     }
 
     private static void testEncodeBridgeEvents() throws IOException {
@@ -149,6 +167,10 @@ public final class DIOSBridgeProtocolTest {
         assertTrue(stateJson.contains("\"lockout_until_ms\":28000"), "keyguard lockout_until_ms field");
         assertTrue(stateJson.contains("\"silo\":\"Direct\""), "notif silo field");
         assertTrue(stateJson.contains("\"ongoing\":false"), "notif ongoing field");
+        assertTrue(stateJson.contains("\"icon_key\":\"org.dios.dialer\""), "app icon_key field");
+        assertTrue(stateJson.contains("\"badge_count\":1"), "app badge_count field");
+        assertTrue(stateJson.contains("\"launcher\":{"), "launcher field");
+        assertTrue(stateJson.contains("\"recent_tasks\":[{\"task_id\":101"), "launcher recent_tasks field");
 
         String imeJson = DIOSBridgeProtocol.encodeImeVisibilityEvent(true);
         assertTrue("{\"ImeVisibilityChanged\":true}".equals(imeJson), "ImeVisibilityChanged");
@@ -196,7 +218,21 @@ public final class DIOSBridgeProtocolTest {
         app.pkg = "org.dios.dialer";
         app.label = "Dialer";
         app.pinned = true;
+        app.iconKey = "org.dios.dialer";
+        app.iconColor = 0x1A73E8;
+        app.badgeCount = 1;
         s.apps.add(app);
+
+        s.launcher.hotseatApps.add("org.dios.dialer");
+        s.launcher.predictedApps.add("org.dios.dialer");
+        s.launcher.wallpaperSeedRgb = 0xA67542;
+        DIOSBridgeProtocol.RecentTaskRecord rt = new DIOSBridgeProtocol.RecentTaskRecord();
+        rt.taskId = 101;
+        rt.pkg = "org.dios.dialer";
+        rt.label = "Dialer";
+        rt.snapshotKey = "org.dios.dialer";
+        rt.accentColor = 0x1A73E8;
+        s.launcher.recentTasks.add(rt);
 
         DIOSBridgeProtocol.NotificationRecord notif = new DIOSBridgeProtocol.NotificationRecord();
         notif.id = 7;

@@ -3,8 +3,9 @@
 use crate::state::{
     AppEntry, AppVolumeEntry, AudioProState, AudioState, BatteryState, BridgeCommand, BtAudioCodec,
     BtDeviceEntry, CallLogEntry, CallPhase, CallState, ContactEntry, CredentialType, DeviceMode,
-    DisplayProState, HwCapabilities, KeyguardState, MediaSessionState, NetworkState,
-    NotificationItem, NotificationSilo, PowerHardwareState, SensorHardwareState, SystemState,
+    DisplayProState, FolderEntry, HomescreenItem, HomescreenItemKind, HwCapabilities,
+    KeyguardState, LauncherSnapshot, MediaSessionState, NetworkState, NotificationItem,
+    NotificationSilo, PowerHardwareState, RecentTaskInfo, SensorHardwareState, SystemState,
     TelemetrySnapshot, WifiNetworkEntry,
 };
 
@@ -213,41 +214,65 @@ impl MockBackend {
                         package: "org.dios.dialer".to_string(),
                         label: "Dialer".to_string(),
                         pinned: true,
+                        icon_key: None,
+                        icon_color: Some(0x1A73E8),
+                        badge_count: 0,
                     },
                     AppEntry {
                         package: "org.dios.settings".to_string(),
                         label: "Settings".to_string(),
                         pinned: true,
+                        icon_key: None,
+                        icon_color: Some(0x5F6368),
+                        badge_count: 0,
                     },
                     AppEntry {
                         package: "org.dios.camera".to_string(),
                         label: "Camera".to_string(),
                         pinned: true,
+                        icon_key: None,
+                        icon_color: Some(0x3C4043),
+                        badge_count: 0,
                     },
                     AppEntry {
                         package: "org.dios.terminal".to_string(),
                         label: "Terminal".to_string(),
                         pinned: true,
+                        icon_key: None,
+                        icon_color: Some(0x202124),
+                        badge_count: 0,
                     },
                     AppEntry {
                         package: "org.dios.browser".to_string(),
                         label: "Browser".to_string(),
                         pinned: false,
+                        icon_key: None,
+                        icon_color: Some(0x34A853),
+                        badge_count: 0,
                     },
                     AppEntry {
                         package: "org.dios.files".to_string(),
                         label: "Files".to_string(),
                         pinned: false,
+                        icon_key: None,
+                        icon_color: Some(0x4285F4),
+                        badge_count: 0,
                     },
                     AppEntry {
                         package: "org.dios.messages".to_string(),
                         label: "Messages".to_string(),
                         pinned: false,
+                        icon_key: None,
+                        icon_color: Some(0x1A73E8),
+                        badge_count: 0,
                     },
                     AppEntry {
                         package: "org.dios.notes".to_string(),
                         label: "Notes".to_string(),
                         pinned: false,
+                        icon_key: None,
+                        icon_color: Some(0xFBBC04),
+                        badge_count: 0,
                     },
                 ],
                 recent_apps: vec![
@@ -377,6 +402,88 @@ impl MockBackend {
                     output_device: "SONY WH-1000XM5".to_string(),
                     playing: true,
                     progress: 0.42,
+                },
+                launcher: LauncherSnapshot {
+                    at_a_glance_subtitle: None,
+                    weather_label: None,
+                    hotseat_apps: vec![
+                        "org.dios.dialer".to_string(),
+                        "org.dios.messages".to_string(),
+                        "org.dios.browser".to_string(),
+                        "org.dios.camera".to_string(),
+                    ],
+                    predicted_apps: vec![
+                        "org.dios.messages".to_string(),
+                        "org.dios.browser".to_string(),
+                        "org.dios.settings".to_string(),
+                        "org.dios.files".to_string(),
+                    ],
+                    workspace_items: vec![
+                        HomescreenItem {
+                            page: 0,
+                            col: 0,
+                            row: 4,
+                            kind: HomescreenItemKind::App("org.dios.terminal".to_string()),
+                        },
+                        HomescreenItem {
+                            page: 0,
+                            col: 1,
+                            row: 4,
+                            kind: HomescreenItemKind::App("org.dios.files".to_string()),
+                        },
+                        HomescreenItem {
+                            page: 0,
+                            col: 2,
+                            row: 4,
+                            kind: HomescreenItemKind::App("org.dios.notes".to_string()),
+                        },
+                        HomescreenItem {
+                            page: 0,
+                            col: 3,
+                            row: 4,
+                            kind: HomescreenItemKind::Folder("tools".to_string()),
+                        },
+                        HomescreenItem {
+                            page: 1,
+                            col: 0,
+                            row: 0,
+                            kind: HomescreenItemKind::App("org.dios.settings".to_string()),
+                        },
+                    ],
+                    folders: vec![FolderEntry {
+                        id: "tools".to_string(),
+                        title: "Tools".to_string(),
+                        apps: vec![
+                            "org.dios.terminal".to_string(),
+                            "org.dios.files".to_string(),
+                            "org.dios.notes".to_string(),
+                            "org.dios.settings".to_string(),
+                        ],
+                    }],
+                    recent_tasks: vec![
+                        RecentTaskInfo {
+                            task_id: 1,
+                            package: "org.dios.settings".to_string(),
+                            label: "Settings".to_string(),
+                            snapshot_key: None,
+                            accent_color: Some(0x5F6368),
+                        },
+                        RecentTaskInfo {
+                            task_id: 2,
+                            package: "org.dios.terminal".to_string(),
+                            label: "Terminal".to_string(),
+                            snapshot_key: None,
+                            accent_color: Some(0x202124),
+                        },
+                        RecentTaskInfo {
+                            task_id: 3,
+                            package: "org.dios.dialer".to_string(),
+                            label: "Dialer".to_string(),
+                            snapshot_key: None,
+                            accent_color: Some(0x1A73E8),
+                        },
+                    ],
+                    wallpaper_seed_rgb: Some(0xA67542),
                 },
             },
         }
@@ -517,6 +624,291 @@ impl MockBackend {
                 },
             ]
         };
+        backend
+    }
+
+    /// Reference snapshot tuned for 1:1 visual comparison against
+    /// `refs/pixel17-dump/screenshots/{02,03,04,07}_*.png`.
+    pub fn pixel17_launcher_reference(is_dark: bool) -> Self {
+        let mut backend = Self::pixel17_reference(is_dark, false);
+        backend.state.time_label = "2:01".to_string();
+        backend.state.date_label = "Fri, Dec 25".to_string();
+        backend.state.dark_theme = is_dark;
+        backend.state.battery = BatteryState {
+            percent: 36,
+            charging: true,
+            temp_c: 30.8,
+            wattage_w: 14.0,
+        };
+        backend.state.network.wifi_enabled = false;
+        backend.state.network.wifi_ssid = None;
+        backend.state.network.bluetooth_enabled = false;
+        backend.state.network.mobile_data_enabled = false;
+        backend.state.network.signal_bars = 0;
+        backend.state.network.sim_carrier = "No service".to_string();
+        backend.state.network.cellular_type = String::new();
+        backend.state.media.active = false;
+
+        let mk_app = |pkg: &str, label: &str, pinned: bool, color: u32, badge: u32| AppEntry {
+            package: pkg.to_string(),
+            label: label.to_string(),
+            pinned,
+            icon_key: Some(pkg.to_string()),
+            icon_color: Some(color),
+            badge_count: badge,
+        };
+
+        backend.state.apps = vec![
+            mk_app(
+                "com.google.android.calculator",
+                "Calculator",
+                false,
+                0x4285F4,
+                0,
+            ),
+            mk_app(
+                "com.google.android.calendar",
+                "Calendar",
+                false,
+                0x1A73E8,
+                0,
+            ),
+            mk_app(
+                "com.google.android.GoogleCamera",
+                "Camera",
+                true,
+                0x3C4043,
+                0,
+            ),
+            mk_app("com.android.chrome", "Chrome", true, 0x34A853, 0),
+            mk_app("com.google.android.deskclock", "Clock", false, 0x4E6EF2, 0),
+            mk_app(
+                "com.google.android.contacts",
+                "Contacts",
+                false,
+                0x1A73E8,
+                0,
+            ),
+            mk_app("com.google.android.apps.docs", "Drive", false, 0x34A853, 0),
+            mk_app(
+                "com.google.android.apps.nbu.files",
+                "Files",
+                false,
+                0x4285F4,
+                0,
+            ),
+            mk_app("com.google.android.gm", "Gmail", false, 0xEA4335, 0),
+            mk_app(
+                "com.google.android.googlequicksearchbox",
+                "Google",
+                false,
+                0x4285F4,
+                0,
+            ),
+            mk_app("com.google.android.videos", "Google TV", false, 0x4285F4, 0),
+            mk_app("com.google.android.apps.maps", "Maps", false, 0x34A853, 0),
+            mk_app(
+                "com.google.android.apps.messaging",
+                "Messages",
+                true,
+                0x1A73E8,
+                0,
+            ),
+            mk_app(
+                "com.google.android.apps.tips",
+                "My Pixel",
+                false,
+                0x3F51B5,
+                0,
+            ),
+            mk_app(
+                "com.google.android.apps.sense",
+                "Now Playing",
+                false,
+                0x4285F4,
+                0,
+            ),
+            mk_app("com.google.android.dialer", "Phone", true, 0x1A73E8, 0),
+            mk_app(
+                "com.google.android.apps.photos",
+                "Photos",
+                false,
+                0xFBBC04,
+                0,
+            ),
+            mk_app("com.android.vending", "Play Store", false, 0x34A853, 1),
+            mk_app(
+                "com.google.android.apps.recorder",
+                "Recorder",
+                false,
+                0xD93025,
+                0,
+            ),
+            mk_app(
+                "com.google.android.apps.safetyhub",
+                "Safety",
+                false,
+                0xEA4335,
+                0,
+            ),
+            mk_app("com.android.settings", "Settings", false, 0x5E7CE2, 0),
+            mk_app(
+                "com.google.android.apps.weather",
+                "Weather",
+                false,
+                0x4285F4,
+                0,
+            ),
+            mk_app("com.google.android.youtube", "YouTube", false, 0xFF0000, 0),
+            mk_app(
+                "com.google.android.apps.youtube.music",
+                "YT Music",
+                false,
+                0xFF0000,
+                0,
+            ),
+        ];
+
+        backend.state.launcher = LauncherSnapshot {
+            at_a_glance_subtitle: None,
+            weather_label: None,
+            hotseat_apps: vec![
+                "com.google.android.dialer".to_string(),
+                "com.google.android.apps.messaging".to_string(),
+                "com.android.chrome".to_string(),
+                "com.google.android.GoogleCamera".to_string(),
+            ],
+            predicted_apps: vec![
+                "com.google.android.gm".to_string(),
+                "com.google.android.youtube".to_string(),
+                "com.android.settings".to_string(),
+                "com.android.vending".to_string(),
+            ],
+            workspace_items: vec![
+                HomescreenItem {
+                    page: 0,
+                    col: 0,
+                    row: 4,
+                    kind: HomescreenItemKind::App("com.android.vending".to_string()),
+                },
+                HomescreenItem {
+                    page: 0,
+                    col: 1,
+                    row: 4,
+                    kind: HomescreenItemKind::App("com.google.android.gm".to_string()),
+                },
+                HomescreenItem {
+                    page: 0,
+                    col: 2,
+                    row: 4,
+                    kind: HomescreenItemKind::App("com.google.android.apps.photos".to_string()),
+                },
+                HomescreenItem {
+                    page: 0,
+                    col: 3,
+                    row: 4,
+                    kind: HomescreenItemKind::Folder("google".to_string()),
+                },
+                HomescreenItem {
+                    page: 1,
+                    col: 0,
+                    row: 0,
+                    kind: HomescreenItemKind::App("com.google.android.calendar".to_string()),
+                },
+                HomescreenItem {
+                    page: 1,
+                    col: 1,
+                    row: 0,
+                    kind: HomescreenItemKind::App("com.google.android.deskclock".to_string()),
+                },
+                HomescreenItem {
+                    page: 1,
+                    col: 2,
+                    row: 0,
+                    kind: HomescreenItemKind::App("com.google.android.apps.nbu.files".to_string()),
+                },
+                HomescreenItem {
+                    page: 1,
+                    col: 3,
+                    row: 0,
+                    kind: HomescreenItemKind::App("com.google.android.apps.maps".to_string()),
+                },
+                HomescreenItem {
+                    page: 1,
+                    col: 0,
+                    row: 1,
+                    kind: HomescreenItemKind::App("com.google.android.apps.recorder".to_string()),
+                },
+                HomescreenItem {
+                    page: 1,
+                    col: 1,
+                    row: 1,
+                    kind: HomescreenItemKind::App("com.android.settings".to_string()),
+                },
+                HomescreenItem {
+                    page: 1,
+                    col: 2,
+                    row: 1,
+                    kind: HomescreenItemKind::App("com.google.android.apps.weather".to_string()),
+                },
+                HomescreenItem {
+                    page: 1,
+                    col: 3,
+                    row: 1,
+                    kind: HomescreenItemKind::App(
+                        "com.google.android.apps.youtube.music".to_string(),
+                    ),
+                },
+            ],
+            folders: vec![FolderEntry {
+                id: "google".to_string(),
+                title: "Google".to_string(),
+                apps: vec![
+                    "com.google.android.apps.photos".to_string(),
+                    "com.google.android.youtube".to_string(),
+                    "com.google.android.apps.docs".to_string(),
+                    "com.google.android.apps.maps".to_string(),
+                ],
+            }],
+            recent_tasks: vec![
+                RecentTaskInfo {
+                    task_id: 101,
+                    package: "com.google.android.apps.messaging".to_string(),
+                    label: "Messages".to_string(),
+                    snapshot_key: Some("com.google.android.apps.messaging".to_string()),
+                    accent_color: Some(0x1A73E8),
+                },
+                RecentTaskInfo {
+                    task_id: 102,
+                    package: "com.google.android.dialer".to_string(),
+                    label: "Phone".to_string(),
+                    snapshot_key: Some("com.google.android.dialer".to_string()),
+                    accent_color: Some(0x1A73E8),
+                },
+                RecentTaskInfo {
+                    task_id: 103,
+                    package: "com.android.settings".to_string(),
+                    label: "Settings".to_string(),
+                    snapshot_key: Some("com.android.settings".to_string()),
+                    accent_color: Some(0x5F6368),
+                },
+                RecentTaskInfo {
+                    task_id: 104,
+                    package: "com.android.chrome".to_string(),
+                    label: "Chrome".to_string(),
+                    snapshot_key: Some("com.android.chrome".to_string()),
+                    accent_color: Some(0x34A853),
+                },
+            ],
+            wallpaper_seed_rgb: Some(0xA67542),
+        };
+        backend.state.recent_apps = backend
+            .state
+            .launcher
+            .recent_tasks
+            .iter()
+            .map(|t| t.package.clone())
+            .collect();
         backend
     }
 
@@ -750,10 +1142,94 @@ impl SystemBackend for MockBackend {
             }
             BridgeCommand::LaunchApp(pkg) => {
                 self.state.recent_apps.retain(|p| p != &pkg);
-                self.state.recent_apps.insert(0, pkg);
+                self.state.recent_apps.insert(0, pkg.clone());
+                if let Some(pos) = self
+                    .state
+                    .launcher
+                    .recent_tasks
+                    .iter()
+                    .position(|t| t.package == pkg)
+                {
+                    let task = self.state.launcher.recent_tasks.remove(pos);
+                    self.state.launcher.recent_tasks.insert(0, task);
+                } else {
+                    let app_meta = self.state.apps.iter().find(|a| a.package == pkg);
+                    let label = app_meta
+                        .map(|a| a.label.clone())
+                        .unwrap_or_else(|| pkg.clone());
+                    let accent_color = app_meta.and_then(|a| a.icon_color);
+                    let next_id = self
+                        .state
+                        .launcher
+                        .recent_tasks
+                        .iter()
+                        .map(|t| t.task_id)
+                        .max()
+                        .unwrap_or(100)
+                        + 1;
+                    self.state.launcher.recent_tasks.insert(
+                        0,
+                        RecentTaskInfo {
+                            task_id: next_id,
+                            package: pkg.clone(),
+                            label,
+                            snapshot_key: Some(pkg),
+                            accent_color,
+                        },
+                    );
+                }
             }
             BridgeCommand::CloseRecentApp(pkg) => {
                 self.state.recent_apps.retain(|p| p != &pkg);
+                self.state
+                    .launcher
+                    .recent_tasks
+                    .retain(|t| t.package != pkg);
+            }
+            BridgeCommand::SwitchTask(task_id) => {
+                if let Some(pos) = self
+                    .state
+                    .launcher
+                    .recent_tasks
+                    .iter()
+                    .position(|t| t.task_id == task_id)
+                {
+                    let task = self.state.launcher.recent_tasks.remove(pos);
+                    let pkg = task.package.clone();
+                    self.state.launcher.recent_tasks.insert(0, task);
+                    self.state.recent_apps.retain(|p| p != &pkg);
+                    self.state.recent_apps.insert(0, pkg);
+                }
+            }
+            BridgeCommand::CloseTask(task_id) => {
+                if let Some(pos) = self
+                    .state
+                    .launcher
+                    .recent_tasks
+                    .iter()
+                    .position(|t| t.task_id == task_id)
+                {
+                    let removed = self.state.launcher.recent_tasks.remove(pos);
+                    self.state.recent_apps.retain(|p| p != &removed.package);
+                }
+            }
+            BridgeCommand::ClearAllRecents => {
+                self.state.recent_apps.clear();
+                self.state.launcher.recent_tasks.clear();
+            }
+            BridgeCommand::TakeScreenshot => {}
+            BridgeCommand::RenameFolder { folder_id, title } => {
+                let trimmed = title.trim();
+                if !trimmed.is_empty()
+                    && let Some(folder) = self
+                        .state
+                        .launcher
+                        .folders
+                        .iter_mut()
+                        .find(|f| f.id == folder_id)
+                {
+                    folder.title = trimmed.to_string();
+                }
             }
             BridgeCommand::LaunchCameraSecure => {
                 let pkg = "org.dios.camera".to_string();
@@ -1156,5 +1632,76 @@ mod tests {
         );
         non_sec.send(BridgeCommand::DismissKeyguard);
         assert!(!non_sec.state().is_locked());
+    }
+
+    #[test]
+    fn p3_legacy_launcher_serde_roundtrip_and_commands() {
+        let mut backend = MockBackend::pixel17_launcher_reference(true);
+        assert_eq!(backend.state().apps.len(), 24);
+        assert_eq!(backend.state().launcher.hotseat_apps.len(), 4);
+        assert_eq!(backend.state().launcher.predicted_apps.len(), 4);
+        assert_eq!(backend.state().launcher.recent_tasks.len(), 4);
+
+        // Legacy JSON without `launcher` or extended AppEntry fields deserializes cleanly.
+        let mut val: serde_json::Value =
+            serde_json::to_value(backend.state()).expect("state to value");
+        if let Some(obj) = val.as_object_mut() {
+            obj.remove("launcher");
+            if let Some(apps) = obj.get_mut("apps").and_then(|v| v.as_array_mut()) {
+                for app in apps {
+                    if let Some(a) = app.as_object_mut() {
+                        a.remove("icon_key");
+                        a.remove("icon_color");
+                        a.remove("badge_count");
+                    }
+                }
+            }
+        }
+        let legacy: SystemState = serde_json::from_value(val).expect("legacy json deserializes");
+        assert!(legacy.launcher.hotseat_apps.is_empty());
+        assert_eq!(legacy.apps.len(), 24);
+        assert_eq!(legacy.apps[0].badge_count, 0);
+        assert!(legacy.apps[0].icon_key.is_none());
+
+        // Round-trip new commands.
+        for cmd in [
+            BridgeCommand::SwitchTask(102),
+            BridgeCommand::CloseTask(104),
+            BridgeCommand::ClearAllRecents,
+            BridgeCommand::TakeScreenshot,
+            BridgeCommand::RenameFolder {
+                folder_id: "google".to_string(),
+                title: "Media".to_string(),
+            },
+        ] {
+            let enc = serde_json::to_string(&cmd).expect("encode");
+            let dec: BridgeCommand = serde_json::from_str(&enc).expect("decode");
+            assert_eq!(dec, cmd);
+        }
+
+        // Verify mock mutations.
+        backend.send(BridgeCommand::SwitchTask(102));
+        assert_eq!(backend.state().launcher.recent_tasks[0].task_id, 102);
+        assert_eq!(backend.state().recent_apps[0], "com.google.android.dialer");
+
+        backend.send(BridgeCommand::CloseTask(104));
+        assert!(
+            backend
+                .state()
+                .launcher
+                .recent_tasks
+                .iter()
+                .all(|t| t.task_id != 104)
+        );
+
+        backend.send(BridgeCommand::RenameFolder {
+            folder_id: "google".to_string(),
+            title: "Pixel Apps".to_string(),
+        });
+        assert_eq!(backend.state().launcher.folders[0].title, "Pixel Apps");
+
+        backend.send(BridgeCommand::ClearAllRecents);
+        assert!(backend.state().launcher.recent_tasks.is_empty());
+        assert!(backend.state().recent_apps.is_empty());
     }
 }
