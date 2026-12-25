@@ -12,6 +12,7 @@ fi
 
 DRY_RUN=false
 NO_REEXEC=false
+CONTAINER_EXPLICIT=false
 SKIP_RUST=false
 TEST_JAVA=false
 DO_INSTALL=false
@@ -57,12 +58,16 @@ needs_container() {
   if [[ -f /run/.containerenv || -f /.dockerenv ]]; then
     return 1
   fi
+  if [[ "$CONTAINER_EXPLICIT" == true || "${DIOS_USE_DISTROBOX:-false}" == "true" ]]; then
+    return 0
+  fi
   if [[ -r /etc/os-release ]]; then
-    local os_id=""
+    local os_id="" os_like=""
     # shellcheck source=/dev/null
     source /etc/os-release
     os_id="${ID:-}"
-    if [[ "$os_id" == "ubuntu" ]]; then
+    os_like="${ID_LIKE:-}"
+    if [[ "$os_id" == "ubuntu" || "$os_id" == "arch" || "$os_id" == "steamos" || "$os_like" == *"arch"* ]]; then
       return 1
     fi
   fi
@@ -71,9 +76,10 @@ needs_container() {
 
 container_exists() {
   local target="$1"
-  distrobox list --no-color 2>/dev/null \
-    | awk -F'|' 'NR>1 {gsub(/^[ \t]+|[ \t]+$/, "", $2); if ($2 != "") print $2}' \
-    | grep -Fxq "$target"
+  grep -Fxq "$target" < <(
+    distrobox list --no-color 2>/dev/null \
+      | awk -F'|' 'NR>1 {gsub(/^[ \t]+|[ \t]+$/, "", $2); if ($2 != "") print $2}'
+  )
 }
 
 maybe_delegate_container() {
@@ -338,6 +344,7 @@ while [[ $# -gt 0 ]]; do
     --container)
       [[ $# -ge 2 ]] || die "--container requires an argument"
       CONTAINER_NAME="$2"
+      CONTAINER_EXPLICIT=true
       shift 2
       ;;
     --skip-rust)

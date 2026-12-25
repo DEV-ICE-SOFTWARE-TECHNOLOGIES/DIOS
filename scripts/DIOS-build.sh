@@ -12,6 +12,7 @@ fi
 
 DRY_RUN=false
 NO_REEXEC=false
+CONTAINER_EXPLICIT=false
 JOBS_OVERRIDDEN=false
 ORIG_ARGS=("$@")
 
@@ -21,9 +22,9 @@ Usage: DIOS-build.sh [GLOBAL OPTIONS] <COMMAND> [COMMAND OPTIONS]
 
 Global Options:
   --dry-run                 Print commands without executing them
-  --container <name>        Override Distrobox container name (default from DIOS.cfg)
+  --container <name>        Force Distrobox delegation into <name> (optional fallback)
   --lunch <target>          Override AOSP lunch target (default from DIOS.cfg)
-  -j, --jobs <count>        Override parallel build jobs (default: 16 for systemimage, 32 for components)
+  -j, --jobs <count>        Override parallel build jobs (default: 20 for systemimage, 32 for components)
   -h, --help                Show this help message
 
 Commands:
@@ -31,7 +32,7 @@ Commands:
   sync                      Sync AOSP source tree and refresh DIOS module symlinks
   clean [--installclean|--rust]
                             Clean AOSP build artifacts (or Rust targets with --rust)
-  build [--dev] [target...] Run Soong build (default: systemimage with -j16, -Xmx3g);
+  build [--dev] [target...] Run Soong build (default: systemimage with USE_CCACHE=0, -j20, GOMEMLIMIT=18GiB, -Xmx4g);
                             --dev sets WITH_DEXPREOPT=false for fast dev GSIs
                             (component fast-build: DIOSBridge DIOSShell diosd DIOSFallbackThemeOverlay with -j32, -Xmx4g)
   package [--input <img >] [--output-dir <dir>]
@@ -65,16 +66,24 @@ run_cmd() {
   fi
 }
 
+ccache_enabled() {
+  [[ "${DIOS_ENABLE_CCACHE:-false}" == "true" || "${USE_CCACHE:-0}" == "1" ]]
+}
+
 needs_container() {
   if [[ -f /run/.containerenv || -f /.dockerenv ]]; then
     return 1
   fi
+  if [[ "$CONTAINER_EXPLICIT" == true || "${DIOS_USE_DISTROBOX:-false}" == "true" ]]; then
+    return 0
+  fi
   if [[ -r /etc/os-release ]]; then
-    local os_id=""
+    local os_id="" os_like=""
     # shellcheck source=/dev/null
     source /etc/os-release
     os_id="${ID:-}"
-    if [[ "$os_id" == "ubuntu" ]]; then
+    os_like="${ID_LIKE:-}"
+    if [[ "$os_id" == "ubuntu" || "$os_id" == "arch" || "$os_id" == "steamos" || "$os_like" == *"arch"* ]]; then
       return 1
     fi
   fi
@@ -83,9 +92,10 @@ needs_container() {
 
 container_exists() {
   local target="$1"
-  distrobox list --no-color 2>/dev/null \
-    | awk -F'|' 'NR>1 {gsub(/^[ \t]+|[ \t]+$/, "", $2); if ($2 != "") print $2}' \
-    | grep -Fxq "$target"
+  grep -Fxq "$target" < <(
+    distrobox list --no-color 2>/dev/null \
+      | awk -F'|' 'NR>1 {gsub(/^[ \t]+|[ \t]+$/, "", $2); if ($2 != "") print $2}'
+  )
 }
 
 maybe_delegate_container() {
@@ -295,44 +305,58 @@ cmd_build() {
   done
 
   local java_opts="$DIOS_COMPONENT_JAVA_OPTS"
+  local gomemlimit="${DIOS_COMPONENT_GOMEMLIMIT:-$DIOS_GOMEMLIMIT}"
+  local gogc="${DIOS_COMPONENT_GOGC:-$DIOS_GOGC}"
   local jobs="$DIOS_COMPONENT_JOBS"
+  if [[ "$is_full_image" == true ]]; then
+    jobs="$DIOS_BUILD_JOBS"
+    gomemlimit="$DIOS_GOMEMLIMIT"
+    gogc="$DIOS_GOGC"
+    java_opts="$DIOS_JAVA_OPTS"
+  fi
   if [[ "$JOBS_OVERRIDDEN" == true ]]; then
     jobs="$DIOS_BUILD_JOBS"
-  elif [[ "$is_full_image" == true ]]; then
-    jobs="$DIOS_BUILD_JOBS"
-  fi
-  if [[ "$is_full_image" == true ]]; then
-    java_opts="$DIOS_JAVA_OPTS"
   fi
   local make_args=("-j$jobs")
 
   local aosp_dir="$DIOS_ROOT/aosp-src"
-  local ccache_exec
-  ccache_exec="$(command -v ccache || echo /usr/bin/ccache)"
-  local ccache_dir="$DIOS_ROOT/.ccache"
-  local ccache_slop="time_macros,include_file_mtime,include_file_ctime,file_stat_matches"
   local dexpreopt_note=""
   if [[ "$dev_mode" == true ]]; then
     dexpreopt_note=" WITH_DEXPREOPT=false"
   fi
 
+  local use_ccache_val="0"
+  local ccache_exec=""
+  local ccache_dir="$DIOS_ROOT/.ccache"
+  local ccache_slop="time_macros,include_file_mtime,include_file_ctime,file_stat_matches"
+  if ccache_enabled; then
+    use_ccache_val="1"
+    ccache_exec="$(command -v ccache || echo /usr/bin/ccache)"
+  fi
+
   if [[ "$DRY_RUN" == true ]]; then
-    log "[dry-run] export USE_CCACHE=1 CCACHE_EXEC=$ccache_exec CCACHE_DIR=$ccache_dir CCACHE_SLOPPINESS=$ccache_slop CCACHE_COMPRESS=1 CCACHE_COMPRESSLEVEL=3"
-    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && lunch $DIOS_LUNCH_TARGET && GOMEMLIMIT=$DIOS_GOMEMLIMIT GOGC=$DIOS_GOGC _JAVA_OPTIONS=\"$java_opts\"$dexpreopt_note m ${make_args[*]} ${targets[*]})"
+    if [[ "$use_ccache_val" == "1" ]]; then
+      log "[dry-run] export USE_CCACHE=1 CCACHE_EXEC=$ccache_exec CCACHE_DIR=$ccache_dir CCACHE_SLOPPINESS=$ccache_slop CCACHE_COMPRESS=1 CCACHE_COMPRESSLEVEL=3"
+    else
+      log "[dry-run] export USE_CCACHE=0 (ccache disabled; using incremental out/)"
+    fi
+    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && lunch $DIOS_LUNCH_TARGET && USE_CCACHE=$use_ccache_val GOMEMLIMIT=$gomemlimit GOGC=$gogc _JAVA_OPTIONS=\"$java_opts\"$dexpreopt_note m ${make_args[*]} ${targets[*]})"
     return 0
   fi
 
   [[ -f "$aosp_dir/build/envsetup.sh" ]] || die "AOSP source tree missing in $aosp_dir. Run init/sync first."
   link_dios_modules
 
-  export USE_CCACHE=1
-  export CCACHE_EXEC="$ccache_exec"
-  export CCACHE_DIR="$ccache_dir"
-  export CCACHE_SLOPPINESS="$ccache_slop"
-  export CCACHE_COMPRESS=1
-  export CCACHE_COMPRESSLEVEL=3
+  export USE_CCACHE="$use_ccache_val"
+  if [[ "$use_ccache_val" == "1" ]]; then
+    export CCACHE_EXEC="$ccache_exec"
+    export CCACHE_DIR="$ccache_dir"
+    export CCACHE_SLOPPINESS="$ccache_slop"
+    export CCACHE_COMPRESS=1
+    export CCACHE_COMPRESSLEVEL=3
+  fi
 
-  log "Building '${targets[*]}' for '$DIOS_LUNCH_TARGET' (args=${make_args[*]}, GOMEMLIMIT=$DIOS_GOMEMLIMIT, java=$java_opts, dev=$dev_mode)..."
+  log "Building '${targets[*]}' for '$DIOS_LUNCH_TARGET' (args=${make_args[*]}, USE_CCACHE=$use_ccache_val, GOMEMLIMIT=$gomemlimit, GOGC=$gogc, java=$java_opts, dev=$dev_mode)..."
   (
     cd "$aosp_dir"
     set +u
@@ -341,14 +365,16 @@ cmd_build() {
     lunch "$DIOS_LUNCH_TARGET"
     set -u
     if [[ "$dev_mode" == true ]]; then
-      GOMEMLIMIT="$DIOS_GOMEMLIMIT" \
-      GOGC="$DIOS_GOGC" \
+      USE_CCACHE="$use_ccache_val" \
+      GOMEMLIMIT="$gomemlimit" \
+      GOGC="$gogc" \
       _JAVA_OPTIONS="$java_opts" \
       WITH_DEXPREOPT=false \
         m "${make_args[@]}" "${targets[@]}"
     else
-      GOMEMLIMIT="$DIOS_GOMEMLIMIT" \
-      GOGC="$DIOS_GOGC" \
+      USE_CCACHE="$use_ccache_val" \
+      GOMEMLIMIT="$gomemlimit" \
+      GOGC="$gogc" \
       _JAVA_OPTIONS="$java_opts" \
         m "${make_args[@]}" "${targets[@]}"
     fi
@@ -452,7 +478,14 @@ cmd_dsu() {
   product="$(lunch_product_name "$DIOS_LUNCH_TARGET")"
   local input_img
   input_img="$(resolve_system_img "$product")"
-  local adb_bin="${ADB_BIN:-$HOME/.android-sdk/platform-tools/adb}"
+  local adb_bin="${ADB_BIN:-}"
+  if [[ -z "$adb_bin" ]]; then
+    if command -v adb >/dev/null 2>&1; then
+      adb_bin="$(command -v adb)"
+    else
+      adb_bin="$HOME/.android-sdk/platform-tools/adb"
+    fi
+  fi
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -626,6 +659,7 @@ while [[ $# -gt 0 ]]; do
     --container)
       [[ $# -ge 2 ]] || die "--container requires an argument"
       DIOS_DISTROBOX_NAME="$2"
+      CONTAINER_EXPLICIT=true
       shift 2
       ;;
     --lunch)
