@@ -1,0 +1,554 @@
+package org.dios.bridge;
+
+import android.app.NotificationManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.content.Context;
+import android.content.Intent;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioTrack;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.telecom.TelecomManager;
+import android.util.Log;
+
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Executes inbound {@code BridgeCommand}s against real Android system APIs
+ * (Wi-Fi, Bluetooth, Audio, Brightness, Torch, App Launcher, Notifications,
+ * Telecom, IME, and IBM Sonic audio-haptic synthesis).
+ */
+public final class DIOSCommandExecutor {
+    private static final String TAG = "DIOSCommandExecutor";
+    private final Context context;
+    private final DIOSStateCollector collector;
+    private final ExecutorService sonicExecutor = Executors.newSingleThreadExecutor();
+
+    public DIOSCommandExecutor(Context context, DIOSStateCollector collector) {
+        this.context = context.getApplicationContext();
+        this.collector = collector;
+    }
+
+    public void execute(DIOSBridgeProtocol.ParsedCommand cmd, DIOSBridgeHub hub) {
+        if (!"TriggerSonic".equals(cmd.name)) {
+            Log.i(TAG, "Executing command: " + cmd.name);
+        }
+        switch (cmd.name) {
+            case "RequestStateSync" -> hub.pushStateSync();
+            case "SetWifi" -> setWifi(cmd.boolArg);
+            case "ScanWifi" -> DIOSPlatformHooks.get().scanWifi(context);
+            case "ConnectWifi" -> DIOSPlatformHooks.get().connectWifi(context, cmd.strArg, cmd.textArg);
+            case "SetBluetooth" -> setBluetooth(cmd.boolArg);
+            case "SetAirplaneMode" -> {
+                if (!DIOSPlatformHooks.get().setAirplaneMode(context, cmd.boolArg)) {
+                    openSettingsPanel(Settings.ACTION_AIRPLANE_MODE_SETTINGS);
+                }
+            }
+            case "SetHotspot" -> {
+                if (!DIOSPlatformHooks.get().setHotspotEnabled(context, cmd.boolArg)) {
+                    openSettingsPanel(Settings.ACTION_WIRELESS_SETTINGS);
+                }
+            }
+            case "SetMobileData" -> {
+                if (!DIOSPlatformHooks.get().setMobileDataEnabled(context, cmd.boolArg)) {
+                    openSettingsPanel(Settings.ACTION_DATA_ROAMING_SETTINGS);
+                }
+            }
+            case "SetFlashlight" -> setFlashlight(cmd.boolArg);
+            case "SetTorchLevel" -> setTorchLevel((float) cmd.numberArg);
+            case "SetAutoRotate" -> setAutoRotate(cmd.boolArg);
+            case "SetDnd" -> setDnd(cmd.boolArg);
+            case "SetBrightness" -> setBrightness((float) cmd.numberArg);
+            case "SetMediaVolume" -> setMediaVolume((float) cmd.numberArg);
+            case "SetNfc" -> {
+                if (!DIOSPlatformHooks.get().setNfcEnabled(context, cmd.boolArg)) {
+                    openSettingsPanel(Settings.ACTION_NFC_SETTINGS);
+                }
+            }
+            case "SetVpn" -> collector.vpnActive = cmd.boolArg;
+            case "SetPrivateDns" -> collector.privateDns = cmd.strArg;
+            case "SetDisplayColorProfile" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.colorProfile = cmd.strArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetDisplayProfile\",\"profile\":\"" + cmd.strArg + "\"}");
+            }
+            case "SetHdrHeadroom" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.hdrHeadroom = (float) cmd.numberArg;
+                }
+            }
+            case "SetDisplayKelvin" -> {
+                int k = (int) cmd.longArg;
+                synchronized (collector.displayProState) {
+                    collector.displayProState.kelvin = k;
+                }
+                forwardToDiosd("{\"cmd\":\"SetColorCalibration\",\"kelvin\":" + k + "}");
+            }
+            case "SetDisplayGamma" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.gamma = cmd.strArg;
+                }
+            }
+            case "SetDisplayContrast" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.contrast = (float) cmd.numberArg;
+                }
+            }
+            case "SetDisplaySaturation" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.saturation = (float) cmd.numberArg;
+                }
+            }
+            case "SetTrueTone" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.trueTone = cmd.boolArg;
+                }
+            }
+            case "SetExtraDim" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.extraDim = cmd.boolArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetColorCalibration\",\"extra_dim\":" + cmd.boolArg + "}");
+            }
+            case "SetDcDimming" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.dcDimming = cmd.boolArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetDcDimming\",\"enabled\":" + cmd.boolArg + "}");
+            }
+            case "SetDynamicHzPacer" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.dynamicHzPacer = cmd.boolArg;
+                }
+            }
+            case "SetAodEnabled" -> {
+                synchronized (collector.displayProState) {
+                    collector.displayProState.aodEnabled = cmd.boolArg;
+                }
+            }
+            case "SetScreenTimeout" -> setScreenTimeout((int) cmd.longArg);
+            case "SetRefreshRate" -> {
+                DIOSPlatformHooks.get().setRefreshRate(context, (int) cmd.longArg);
+                forwardToDiosd("{\"cmd\":\"SetRefreshHz\",\"hz\":" + cmd.longArg + "}");
+            }
+            case "SetSpatialAudio" -> {
+                synchronized (collector.audioProState) {
+                    collector.audioProState.spatialAudio = cmd.boolArg;
+                }
+            }
+            case "SetHeadTracking" -> {
+                synchronized (collector.audioProState) {
+                    collector.audioProState.headTracking = cmd.boolArg;
+                }
+            }
+            case "SetBtCodec" -> {
+                synchronized (collector.audioProState) {
+                    collector.audioProState.btCodec = cmd.strArg;
+                }
+            }
+            case "SetUsbDacBitPerfect" -> {
+                synchronized (collector.audioProState) {
+                    collector.audioProState.usbDacBitPerfect = cmd.boolArg;
+                }
+            }
+            case "SetMultiAudioRouting" -> {
+                synchronized (collector.audioProState) {
+                    collector.audioProState.multiAudioRouting = cmd.boolArg;
+                }
+            }
+            case "SetAppVolume" -> {
+                synchronized (collector.audioProState) {
+                    for (DIOSBridgeProtocol.AppVolumeRecord av : collector.audioProState.appVolumes) {
+                        if (av.pkg.equals(cmd.strArg)) {
+                            av.volume = (float) cmd.numberArg;
+                        }
+                    }
+                }
+            }
+            case "SetChargeLimit" -> {
+                int pct = (int) cmd.longArg;
+                synchronized (collector.powerHwState) {
+                    collector.powerHwState.chargeLimitPct = pct;
+                }
+                forwardToDiosd("{\"cmd\":\"SetChargeLimit\",\"percent\":" + pct + "}");
+            }
+            case "SetSlowCharge" -> {
+                synchronized (collector.powerHwState) {
+                    collector.powerHwState.slowCharge = cmd.boolArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetSlowCharge\",\"enabled\":" + cmd.boolArg + "}");
+            }
+            case "SetBypassCharging" -> {
+                synchronized (collector.powerHwState) {
+                    collector.powerHwState.bypassCharging = cmd.boolArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetBypassCharging\",\"enabled\":" + cmd.boolArg + "}");
+            }
+            case "SetPerfProfile" -> {
+                synchronized (collector.powerHwState) {
+                    collector.powerHwState.perfProfile = cmd.strArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetPerfProfile\",\"profile\":\"" + cmd.strArg + "\"}");
+            }
+            case "SetNotifLedPulse" -> {
+                int strength;
+                synchronized (collector.sensorsHwState) {
+                    collector.sensorsHwState.notifLedPulse = cmd.boolArg;
+                    strength = collector.sensorsHwState.notifLedStrengthPct;
+                }
+                forwardToDiosd("{\"cmd\":\"SetNotifLedPulse\",\"enabled\":" + cmd.boolArg
+                        + ",\"strength\":" + strength + "}");
+            }
+            case "SetNotifLedStrength" -> {
+                int pct = Math.max(1, Math.min(5, (int) cmd.longArg));
+                boolean enabled;
+                synchronized (collector.sensorsHwState) {
+                    collector.sensorsHwState.notifLedStrengthPct = pct;
+                    enabled = collector.sensorsHwState.notifLedPulse;
+                }
+                forwardToDiosd("{\"cmd\":\"SetNotifLedPulse\",\"enabled\":" + enabled
+                        + ",\"strength\":" + pct + "}");
+            }
+            case "SetBackTap2x" -> {
+                synchronized (collector.sensorsHwState) {
+                    collector.sensorsHwState.backTap2x = cmd.strArg;
+                }
+            }
+            case "SetBackTap3x" -> {
+                synchronized (collector.sensorsHwState) {
+                    collector.sensorsHwState.backTap3x = cmd.strArg;
+                }
+            }
+            case "SetFlipToShhh" -> {
+                synchronized (collector.sensorsHwState) {
+                    collector.sensorsHwState.flipToShhh = cmd.boolArg;
+                }
+            }
+            case "SetPocketGuard" -> {
+                synchronized (collector.sensorsHwState) {
+                    collector.sensorsHwState.pocketGuard = cmd.boolArg;
+                }
+            }
+            case "SetHapticStrength" -> {
+                synchronized (collector.sensorsHwState) {
+                    collector.sensorsHwState.hapticStrength = (float) cmd.numberArg;
+                }
+            }
+            case "SetDeviceMode" -> {
+                collector.deviceMode = cmd.strArg;
+                boolean dnd = "Dnd".equals(cmd.strArg) || "Bedtime".equals(cmd.strArg);
+                setDnd(dnd);
+                forwardToDiosd("{\"cmd\":\"SetDeviceMode\",\"mode\":\"" + cmd.strArg + "\"}");
+            }
+            case "LaunchApp" -> launchApp(cmd.strArg, hub);
+            case "CloseRecentApp" -> hub.removeRecentApp(cmd.strArg);
+            case "LaunchCameraSecure" -> launchCameraSecure();
+            case "DismissNotification" -> DIOSNotificationService.dismissById(cmd.longArg);
+            case "ReplyNotification" -> DIOSNotificationService.sendInlineReply(cmd.longArg, cmd.textArg);
+            case "ClearAllNotifications" -> DIOSNotificationService.clearAll();
+            case "DialNumber" -> dialNumber(cmd.strArg);
+            case "AcceptCall" -> DIOSInCallService.acceptActiveCall();
+            case "EndCall" -> DIOSInCallService.endActiveCall();
+            case "ToggleCallMute" -> DIOSInCallService.toggleMute(context);
+            case "ToggleCallSpeaker" -> DIOSInCallService.toggleSpeaker();
+            case "ToggleCallBluetooth" -> DIOSInCallService.toggleBluetooth();
+            case "SendDtmf" -> {
+                if (!cmd.strArg.isEmpty()) {
+                    DIOSInCallService.sendDtmf(cmd.strArg.charAt(0));
+                }
+            }
+            case "ImeCommitText" -> DIOSInputMethodService.commitText(cmd.strArg);
+            case "ImeBackspace" -> DIOSInputMethodService.sendBackspace();
+            case "ImeEnter" -> DIOSInputMethodService.sendEnter();
+            case "ImeHide" -> DIOSInputMethodService.hideIme();
+            case "UnlockWithPin" -> hub.requestPinUnlock(cmd.strArg);
+            case "UnlockWithBiometric" -> hub.requestBiometricUnlock();
+            case "LockDevice" -> hub.requestLock();
+            case "TriggerSonic" -> triggerSonic(cmd.harmonicHz, cmd.durationMs, cmd.gain, cmd.hapticKind);
+            default -> Log.d(TAG, "Unhandled or no-op command: " + cmd.name);
+        }
+        hub.pushStateSync();
+    }
+
+    private void setWifi(boolean enabled) {
+        if (DIOSPlatformHooks.get().setWifiEnabled(context, enabled)) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            openSettingsPanel(Settings.Panel.ACTION_WIFI);
+        } else {
+            openSettingsPanel(Settings.ACTION_WIFI_SETTINGS);
+        }
+    }
+
+    private void setBluetooth(boolean enabled) {
+        if (DIOSPlatformHooks.get().setBluetoothEnabled(context, enabled)) {
+            return;
+        }
+        openSettingsPanel(Settings.ACTION_BLUETOOTH_SETTINGS);
+    }
+
+    private void setFlashlight(boolean enabled) {
+        try {
+            String camId = collector.getTorchCameraId();
+            CameraManager cm = context.getSystemService(CameraManager.class);
+            if (cm != null && camId != null) {
+                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    CameraCharacteristics chars = cm.getCameraCharacteristics(camId);
+                    Integer maxLvl = chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
+                    if (maxLvl != null && maxLvl > 1) {
+                        int lvl = Math.max(1, Math.min(maxLvl, Math.round(collector.getTorchLevel() * maxLvl)));
+                        cm.turnOnTorchWithStrengthLevel(camId, lvl);
+                        return;
+                    }
+                }
+                cm.setTorchMode(camId, enabled);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Failed to toggle torch", e);
+        }
+    }
+
+    private void setTorchLevel(float level) {
+        collector.setTorchLevel(level);
+        if (collector.isTorchEnabled()) {
+            setFlashlight(true);
+        }
+    }
+
+    private void setScreenTimeout(int sec) {
+        int clamped = Math.max(15, Math.min(600, sec));
+        synchronized (collector.displayProState) {
+            collector.displayProState.screenTimeoutSec = clamped;
+        }
+        DIOSPlatformHooks.get().setScreenTimeout(context, clamped);
+    }
+
+    private void forwardToDiosd(String jsonPayload) {
+        sonicExecutor.execute(() -> {
+            try (LocalSocket sock = new LocalSocket()) {
+                sock.connect(new LocalSocketAddress(
+                        "/dev/socket/diosd", LocalSocketAddress.Namespace.FILESYSTEM));
+                byte[] body = jsonPayload.getBytes(StandardCharsets.UTF_8);
+                byte[] frame = new byte[4 + body.length];
+                int len = body.length;
+                frame[0] = (byte) ((len >>> 24) & 0xFF);
+                frame[1] = (byte) ((len >>> 16) & 0xFF);
+                frame[2] = (byte) ((len >>> 8) & 0xFF);
+                frame[3] = (byte) (len & 0xFF);
+                System.arraycopy(body, 0, frame, 4, body.length);
+                OutputStream os = sock.getOutputStream();
+                os.write(frame);
+                os.flush();
+            } catch (Exception e) {
+                Log.d(TAG, "diosd socket forward skipped: " + e.getMessage());
+            }
+        });
+    }
+
+    private void setAutoRotate(boolean enabled) {
+        DIOSPlatformHooks.get().setAutoRotate(context, enabled);
+    }
+
+    private void setDnd(boolean enabled) {
+        try {
+            NotificationManager nm = context.getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.setInterruptionFilter(enabled
+                        ? NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                        : NotificationManager.INTERRUPTION_FILTER_ALL);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void setBrightness(float value) {
+        DIOSPlatformHooks.get().setBrightness(context, value);
+    }
+
+    private void setMediaVolume(float value) {
+        try {
+            AudioManager am = context.getSystemService(AudioManager.class);
+            if (am != null) {
+                int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                int target = Math.max(0, Math.min(max, Math.round(value * max)));
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void launchApp(String pkg, DIOSBridgeHub hub) {
+        if (pkg == null || pkg.isEmpty()) {
+            return;
+        }
+        try {
+            Intent launch = context.getPackageManager().getLaunchIntentForPackage(pkg);
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(launch);
+                hub.recordRecentApp(pkg);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to launch package " + pkg, e);
+        }
+    }
+
+    private void launchCameraSecure() {
+        try {
+            Intent intent = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA_SECURE);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception e) {
+            try {
+                Intent fallback = new Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA);
+                fallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(fallback);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void dialNumber(String number) {
+        if (number == null || number.trim().isEmpty()) {
+            return;
+        }
+        try {
+            TelecomManager tm = context.getSystemService(TelecomManager.class);
+            Uri uri = Uri.fromParts("tel", number.trim(), null);
+            if (tm != null && context.checkSelfPermission(android.Manifest.permission.CALL_PHONE)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                tm.placeCall(uri, null);
+                return;
+            }
+            Intent intent = new Intent(Intent.ACTION_DIAL, uri);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception e) {
+            Log.w(TAG, "Unable to dial number", e);
+        }
+    }
+
+    private void openSettingsPanel(String action) {
+        try {
+            Intent intent = new Intent(action);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void triggerSonic(float[] harmonicHz, int durationMs, float gain, int hapticKind) {
+        triggerHaptic(hapticKind);
+        if (gain <= 0.01f || durationMs <= 0) {
+            return;
+        }
+        final float[] freqs = harmonicHz.clone();
+        sonicExecutor.execute(() -> playHarmonicTone(freqs, Math.min(durationMs, 450), gain));
+    }
+
+    @SuppressWarnings("deprecation")
+    private void triggerHaptic(int hapticKind) {
+        if (hapticKind == 0) {
+            return;
+        }
+        try {
+            Vibrator vib;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vm = context.getSystemService(VibratorManager.class);
+                vib = vm != null ? vm.getDefaultVibrator() : null;
+            } else {
+                vib = context.getSystemService(Vibrator.class);
+            }
+            if (vib == null || !vib.hasVibrator()) {
+                return;
+            }
+            long ms = switch (hapticKind) {
+                case 1 -> 10L;
+                case 2 -> 18L;
+                case 3 -> 32L;
+                default -> 40L;
+            };
+            int amp = switch (hapticKind) {
+                case 1 -> 80;
+                case 2 -> 150;
+                case 3 -> 220;
+                default -> 200;
+            };
+            vib.vibrate(VibrationEffect.createOneShot(ms, amp));
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static void playHarmonicTone(float[] freqs, int durationMs, float gain) {
+        final int sampleRate = 24000;
+        final int samples = Math.max(120, (sampleRate * durationMs) / 1000);
+        short[] pcm = new short[samples];
+        int activeHarmonics = 0;
+        for (float f : freqs) {
+            if (f > 20.0f) {
+                activeHarmonics++;
+            }
+        }
+        if (activeHarmonics == 0) {
+            return;
+        }
+        float norm = (Math.min(1.0f, gain) * 0.35f) / activeHarmonics;
+        for (int i = 0; i < samples; i++) {
+            float t = i / (float) sampleRate;
+            float env = (float) Math.sin(Math.PI * (i / (double) samples));
+            double sum = 0.0;
+            for (float f : freqs) {
+                if (f > 20.0f) {
+                    sum += Math.sin(2.0 * Math.PI * f * t);
+                }
+            }
+            pcm[i] = (short) Math.max(-32767, Math.min(32767, sum * norm * env * 32767.0));
+        }
+
+        AudioTrack track = null;
+        try {
+            track = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build())
+                    .setAudioFormat(new AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build())
+                    .setBufferSizeInBytes(pcm.length * 2)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build();
+            track.write(pcm, 0, pcm.length);
+            track.play();
+            Thread.sleep(durationMs + 20L);
+        } catch (Exception ignored) {
+        } finally {
+            if (track != null) {
+                try {
+                    track.release();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+}

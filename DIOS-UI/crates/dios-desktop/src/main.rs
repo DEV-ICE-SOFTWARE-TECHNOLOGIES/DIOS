@@ -1,0 +1,620 @@
+//! DIOS Desktop Simulator (`winit` + `wgpu` + `fontdue`) and headless `1440x3120` PNG exporter.
+
+mod png_encode;
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
+
+use dios_ipc::MockBackend;
+use dios_render::DiosRenderer;
+use dios_shell::{DiosShell, ShellConfig, ShellScreen, settings::SettingsDomain};
+use dios_tokens::{Ibm2xGrid, MotionMode, ThemeId, ViewportPreset};
+use dios_widgets::Canvas;
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Window, WindowId};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--smoke-test") {
+        run_smoke_test();
+        return;
+    }
+
+    if let Some(pos) = args.iter().position(|a| a == "--render-dir") {
+        let out_dir = args
+            .get(pos + 1)
+            .expect("--render-dir requires an output directory path");
+        let mut width = 1440u32;
+        let mut height = 3120u32;
+        let mut theme = ThemeId::Gray100;
+        let mut i = 1usize;
+        while i < args.len() {
+            match args[i].as_str() {
+                "--render-dir" => i += 1,
+                "--width" | "-w" => {
+                    i += 1;
+                    width = args
+                        .get(i)
+                        .expect("--width requires value")
+                        .parse()
+                        .expect("valid width");
+                }
+                "--height" | "-h" => {
+                    i += 1;
+                    height = args
+                        .get(i)
+                        .expect("--height requires value")
+                        .parse()
+                        .expect("valid height");
+                }
+                "--theme" | "-t" => {
+                    i += 1;
+                    let slug = args.get(i).expect("--theme requires value");
+                    theme = ThemeId::from_slug(slug).expect("valid IBM theme (g100|g90|g10|white)");
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        run_headless_render_dir(Path::new(out_dir), width, height, theme);
+        return;
+    }
+
+    let event_loop = EventLoop::new().expect("create winit event loop");
+    event_loop.set_control_flow(ControlFlow::Poll);
+    let mut app = DesktopApp::new();
+    event_loop.run_app(&mut app).expect("run winit event loop");
+}
+
+fn create_headless_device() -> (wgpu::Device, wgpu::Queue) {
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .or_else(|| {
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: true,
+        }))
+    })
+    .expect("wgpu adapter required for headless rendering");
+
+    pollster::block_on(adapter.request_device(
+        &wgpu::DeviceDescriptor {
+            label: Some("dios_headless_device"),
+            ..Default::default()
+        },
+        None,
+    ))
+    .expect("create wgpu device")
+}
+
+fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: ThemeId) {
+    std::fs::create_dir_all(out_dir).expect("create render output directory");
+    let (device, queue) = create_headless_device();
+
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = DiosRenderer::new(&device, format);
+    let scale = Ibm2xGrid::dp_for_resolution(width, height);
+    let logical_w = width as f32 / scale;
+    let logical_h = height as f32 / scale;
+    renderer.set_scale_factor(scale);
+    renderer.set_target_size(width, height);
+
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("render_dir_target"),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let unpadded_bytes_per_row = width * 4;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let padded_bytes_per_row = unpadded_bytes_per_row.div_ceil(align) * align;
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("render_dir_staging"),
+        size: (padded_bytes_per_row as u64) * (height as u64),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut render_to_png = |filename: &str, shell: &mut DiosShell, backend: &mut MockBackend| {
+        let mut canvas = Canvas::new(logical_w, logical_h);
+        for _ in 0..45 {
+            shell.tick(1.0 / 60.0, backend);
+        }
+        shell.render(&mut canvas, backend);
+        let bg_u = shell.aura_bg.to_uniforms(
+            logical_w,
+            logical_h,
+            shell.palette(),
+            shell.config.theme.is_dark(),
+            shell.config.motion_mode,
+        );
+        renderer.render_frame(&device, &queue, &view, &bg_u, &canvas);
+
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("copy_png_encoder"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bytes_per_row),
+                    rows_per_image: Some(height),
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(std::iter::once(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        device.poll(wgpu::Maintain::Wait);
+        rx.recv().expect("map recv").expect("map buffer");
+
+        let mapped = slice.get_mapped_range();
+        let mut rgba = Vec::with_capacity((unpadded_bytes_per_row * height) as usize);
+        for row in 0..height as usize {
+            let start = row * (padded_bytes_per_row as usize);
+            let end = start + (unpadded_bytes_per_row as usize);
+            rgba.extend_from_slice(&mapped[start..end]);
+        }
+        drop(mapped);
+        staging.unmap();
+
+        let dest = out_dir.join(filename);
+        png_encode::save_rgba_png(&dest, width, height, &rgba).expect("write png");
+        println!(
+            "Rendered DIOS ({}x{}, scale={:.2}, theme={}) -> {}",
+            width,
+            height,
+            scale,
+            theme.label(),
+            dest.display()
+        );
+    };
+
+    // 1. Lockscreen
+    {
+        let mut backend = MockBackend::new_locked();
+        let mut shell = DiosShell::default();
+        shell.config.theme = theme;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Lockscreen;
+        render_to_png("lockscreen.png", &mut shell, &mut backend);
+    }
+
+    // 2. Quick Settings (over Homescreen with opaque backdrop & panel)
+    {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::default();
+        shell.config.theme = theme;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        shell.toggle_quick_settings();
+        render_to_png("quicksettings.png", &mut shell, &mut backend);
+    }
+
+    // 3. Homescreen
+    {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::default();
+        shell.config.theme = theme;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        render_to_png("homescreen.png", &mut shell, &mut backend);
+    }
+
+    // 4. Settings (5-Domain Mixer)
+    {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::default();
+        shell.config.theme = theme;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Settings;
+        render_to_png("settings.png", &mut shell, &mut backend);
+    }
+}
+
+fn run_smoke_test() {
+    let (device, queue) = create_headless_device();
+
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = DiosRenderer::new(&device, format);
+    let mut backend = MockBackend::new();
+    let mut shell = DiosShell::default();
+    let mut canvas = Canvas::new(390.0, 844.0);
+
+    for vp in ViewportPreset::ALL {
+        shell.config.viewport = vp;
+        let (w, h) = vp.dimensions();
+        renderer.set_scale_factor(1.0);
+        renderer.set_target_size(w, h);
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("smoke_target"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        for screen in [
+            ShellScreen::Aod,
+            ShellScreen::Lockscreen,
+            ShellScreen::Homescreen,
+            ShellScreen::AppDrawer,
+            ShellScreen::Recents,
+            ShellScreen::Dialer,
+            ShellScreen::Settings,
+            ShellScreen::AppViewport,
+        ] {
+            shell.navigate_to(screen);
+            for theme in ThemeId::ALL {
+                shell.config.theme = theme;
+                for _ in 0..3 {
+                    shell.tick(1.0 / 60.0, &mut backend);
+                    shell.render(&mut canvas, &backend);
+                    let bg_u = shell.aura_bg.to_uniforms(
+                        w as f32,
+                        h as f32,
+                        shell.palette(),
+                        shell.config.theme.is_dark(),
+                        shell.config.motion_mode,
+                    );
+                    renderer.render_frame(&device, &queue, &view, &bg_u, &canvas);
+                }
+            }
+        }
+        shell.config.theme = ThemeId::Gray100;
+        shell.ime.visible = true;
+        shell.xray.toggle(MotionMode::Reduced);
+        shell.carbon_pie.open = true;
+        shell.magnetic_edge.expanded = true;
+        shell.touch_pointer.on_down(120.0, 200.0);
+        shell.tick(1.0 / 60.0, &mut backend);
+        shell.render(&mut canvas, &backend);
+        shell.touch_pointer.on_up(120.0, 200.0);
+        shell.xray.close(MotionMode::Reduced);
+        shell.carbon_pie.open = false;
+        shell.magnetic_edge.expanded = false;
+        shell.ime.visible = false;
+
+        shell.toggle_notifications();
+        shell.tick(1.0 / 60.0, &mut backend);
+        shell.render(&mut canvas, &backend);
+        shell.toggle_notifications();
+
+        shell.toggle_quick_settings();
+        shell.tick(1.0 / 60.0, &mut backend);
+        shell.render(&mut canvas, &backend);
+        shell.toggle_quick_settings();
+
+        shell.navigate_to(ShellScreen::Settings);
+        for dom in SettingsDomain::ALL {
+            shell.settings.domain = dom;
+            shell.settings.extended_mode = true;
+            shell.tick(1.0 / 60.0, &mut backend);
+            shell.render(&mut canvas, &backend);
+        }
+        shell.settings.search_query = "display geht zu schnell aus".to_string();
+        shell.render(&mut canvas, &backend);
+        shell.settings.search_query.clear();
+        shell.settings.modified_only = true;
+        shell.render(&mut canvas, &backend);
+        shell.settings.modified_only = false;
+    }
+
+    println!(
+        "DIOS-DESKTOP SMOKE TEST OK (3 viewports + 4 IBM palettes + 5-domain settings + AOD/Viewport/XRay/Pie + WGSL)"
+    );
+}
+
+struct GpuState {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    renderer: DiosRenderer,
+}
+
+struct DesktopApp {
+    window: Option<Arc<Window>>,
+    gpu: Option<GpuState>,
+    shell: DiosShell,
+    backend: MockBackend,
+    canvas: Canvas,
+    last_frame: Instant,
+    pointer_pos: (f32, f32),
+}
+
+impl DesktopApp {
+    fn new() -> Self {
+        Self {
+            window: None,
+            gpu: None,
+            shell: DiosShell::new(ShellConfig::default()),
+            backend: MockBackend::new(),
+            canvas: Canvas::new(390.0, 844.0),
+            last_frame: Instant::now(),
+            pointer_pos: (0.0, 0.0),
+        }
+    }
+
+    fn set_viewport(&mut self, vp: ViewportPreset) {
+        self.shell.config.viewport = vp;
+        let (w, h) = vp.dimensions();
+        if let Some(win) = &self.window {
+            let _ = win.request_inner_size(LogicalSize::new(w, h));
+            win.set_title(&format!("DIOS Simulator — {}", vp.label()));
+        }
+    }
+}
+
+impl ApplicationHandler for DesktopApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let (w, h) = self.shell.config.viewport.dimensions();
+        let attrs = Window::default_attributes()
+            .with_title(format!(
+                "DIOS Simulator — {}",
+                self.shell.config.viewport.label()
+            ))
+            .with_inner_size(LogicalSize::new(w, h));
+        let window = Arc::new(event_loop.create_window(attrs).expect("create window"));
+
+        let instance = wgpu::Instance::default();
+        let surface = instance
+            .create_surface(Arc::clone(&window))
+            .expect("create wgpu surface");
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: Some(&surface),
+            force_fallback_adapter: false,
+        }))
+        .expect("find wgpu adapter");
+
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("dios_desktop_device"),
+                ..Default::default()
+            },
+            None,
+        ))
+        .expect("create wgpu device");
+
+        let caps = surface.get_capabilities(&adapter);
+        let format = caps
+            .formats
+            .iter()
+            .copied()
+            .find(|f| f.is_srgb())
+            .unwrap_or(caps.formats[0]);
+        let size = window.inner_size();
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.width.max(1),
+            height: size.height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            alpha_mode: caps.alpha_modes[0],
+            view_formats: vec![],
+            desired_maximum_frame_latency: 2,
+        };
+        surface.configure(&device, &config);
+
+        let mut renderer = DiosRenderer::new(&device, format);
+        renderer.set_scale_factor(window.scale_factor() as f32);
+        renderer.set_target_size(config.width, config.height);
+        self.window = Some(window);
+        self.gpu = Some(GpuState {
+            surface,
+            device,
+            queue,
+            config,
+            renderer,
+        });
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(new_size) => {
+                if let Some(gpu) = &mut self.gpu
+                    && new_size.width > 0
+                    && new_size.height > 0
+                {
+                    gpu.config.width = new_size.width;
+                    gpu.config.height = new_size.height;
+                    gpu.surface.configure(&gpu.device, &gpu.config);
+                    if let Some(win) = &self.window {
+                        gpu.renderer.set_scale_factor(win.scale_factor() as f32);
+                    }
+                    gpu.renderer
+                        .set_target_size(new_size.width, new_size.height);
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(win) = &self.window {
+                    let scale = win.scale_factor() as f32;
+                    self.pointer_pos = (position.x as f32 / scale, position.y as f32 / scale);
+                    self.shell.handle_pointer_move(
+                        self.pointer_pos.0,
+                        self.pointer_pos.1,
+                        &mut self.backend,
+                    );
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.shell
+                    .handle_pointer_down(self.pointer_pos.0, self.pointer_pos.1);
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.shell.handle_pointer_up(
+                    self.pointer_pos.0,
+                    self.pointer_pos.1,
+                    &mut self.backend,
+                );
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                match event.logical_key {
+                    Key::Named(NamedKey::Escape) => event_loop.exit(),
+                    Key::Named(NamedKey::Space) | Key::Named(NamedKey::Tab) => {
+                        self.shell.trigger_screen_switch();
+                    }
+                    Key::Named(NamedKey::Backspace) => self.shell.handle_backspace(),
+                    Key::Named(NamedKey::Enter) => self.shell.handle_enter(&mut self.backend),
+                    Key::Character(ref ch) => {
+                        let s = ch.as_str();
+                        if self.shell.screen == ShellScreen::AppDrawer
+                            || self.shell.panels.replying_notif_id.is_some()
+                            || (self.shell.screen == ShellScreen::Lockscreen
+                                && self.shell.lockscreen.pin_open
+                                && s.chars().all(|c| c.is_ascii_digit()))
+                        {
+                            for c in s.chars() {
+                                self.shell.handle_text_input(c);
+                            }
+                            return;
+                        }
+                        match s {
+                            "1" => self.set_viewport(ViewportPreset::PhonePortrait),
+                            "2" => self.set_viewport(ViewportPreset::PhoneLandscape),
+                            "3" => self.set_viewport(ViewportPreset::Tablet),
+                            "k" | "K" => self.shell.ime.toggle(),
+                            "d" | "D" => self.shell.navigate_to(ShellScreen::Dialer),
+                            "p" | "P" => self.shell.navigate_to(ShellScreen::Settings),
+                            "l" | "L" => self.shell.lock(&mut self.backend),
+                            "r" | "R" => self.shell.navigate_to(ShellScreen::Recents),
+                            "a" | "A" => self.shell.navigate_to(ShellScreen::AppDrawer),
+                            "h" | "H" => {
+                                self.shell.config.honeycomb_portrait_bottom =
+                                    !self.shell.config.honeycomb_portrait_bottom;
+                            }
+                            "n" | "N" => self.shell.toggle_notifications(),
+                            "q" | "Q" => self.shell.toggle_quick_settings(),
+                            "g" | "G" => {
+                                self.shell.config.nav_mode = self.shell.config.nav_mode.toggle();
+                            }
+                            "s" | "S" => self.shell.cycle_sound_profile(),
+                            "m" | "M" => {
+                                self.shell.config.motion_mode =
+                                    self.shell.config.motion_mode.toggle();
+                            }
+                            "t" | "T" => {
+                                self.shell.config.theme = self.shell.config.theme.next();
+                            }
+                            "c" | "C" => {
+                                self.shell.aura_bg.next_chapter();
+                            }
+                            "o" | "O" => {
+                                self.shell.config.screensaver_active = false;
+                                self.shell.navigate_to(ShellScreen::Aod);
+                            }
+                            "v" | "V" => {
+                                self.shell.config.screensaver_active = true;
+                                self.shell.navigate_to(ShellScreen::Aod);
+                            }
+                            "x" | "X" => {
+                                self.shell.carbon_pie.open = !self.shell.carbon_pie.open;
+                            }
+                            "e" | "E" => {
+                                self.shell.xray.toggle(self.shell.config.motion_mode);
+                            }
+                            "b" | "B" => {
+                                self.shell.magnetic_edge.expanded =
+                                    !self.shell.magnetic_edge.expanded;
+                            }
+                            _ => {}
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                let now = Instant::now();
+                let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
+                self.last_frame = now;
+                self.shell.fps = self.shell.fps * 0.9 + (1.0 / dt) * 0.1;
+                self.shell.tick(dt, &mut self.backend);
+                self.shell.render(&mut self.canvas, &self.backend);
+
+                if let Some(gpu) = &mut self.gpu {
+                    let frame = match gpu.surface.get_current_texture() {
+                        Ok(f) => f,
+                        Err(_) => return,
+                    };
+                    let view = frame
+                        .texture
+                        .create_view(&wgpu::TextureViewDescriptor::default());
+                    let bg_u = self.shell.aura_bg.to_uniforms(
+                        self.canvas.width,
+                        self.canvas.height,
+                        self.shell.palette(),
+                        self.shell.config.theme.is_dark(),
+                        self.shell.config.motion_mode,
+                    );
+                    gpu.renderer
+                        .render_frame(&gpu.device, &gpu.queue, &view, &bg_u, &self.canvas);
+                    frame.present();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        if let Some(win) = &self.window {
+            win.request_redraw();
+        }
+    }
+}

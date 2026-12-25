@@ -1,0 +1,41 @@
+prebuilt_font {
+    name: "IBMPlexSans-Light.ttf",
+    src: "IBMPlexSans-Light.ttf",
+    product_specific: true,
+}
+
+prebuilt_font {
+    name: "IBMPlexSans-Regular.ttf",
+    src: "IBMPlexSans-Regular.ttf",
+    product_specific: true,
+}
+
+prebuilt_font {
+    name: "IBMPlexSans-Medium.ttf",
+    src: "IBMPlexSans-Medium.ttf",
+    product_specific: true,
+}
+
+prebuilt_font {
+    name: "IBMPlexMono-Regular.ttf",
+    src: "IBMPlexMono-Regular.ttf",
+    product_specific: true,
+}
+
+prebuilt_etc {
+    name: "fonts_customization.xml",
+    src: "fonts_customization.xml",
+    sub_dir: "etc",
+    product_specific: true,
+}
+
+phony {
+    name: "DIOSFonts",
+    required: [
+        "IBMPlexSans-Light.ttf",
+        "IBMPlexSans-Regular.ttf",
+        "IBMPlexSans-Medium.ttf",
+        "IBMPlexMono-Regular.ttf",
+        "fonts_customization.xml",
+    ],
+}

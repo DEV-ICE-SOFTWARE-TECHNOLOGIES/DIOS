@@ -1,0 +1,18 @@
+# DIOS System Daemon (diosd) - two-stage Android init configuration
+
+on post-fs-data
+    start diosd-early
+
+service diosd-early /system/bin/diosd --stage=early
+    class core
+    user root
+    group root system
+    oneshot
+    seclabel u:r:diosd:s0
+
+service diosd /system/bin/diosd --stage=daemon
+    class late_start
+    user system
+    group system input
+    socket diosd stream 0660 system system
+    seclabel u:r:diosd:s0

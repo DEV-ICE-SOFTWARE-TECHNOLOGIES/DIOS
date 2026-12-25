@@ -1,0 +1,733 @@
+//! Pure layout-agnostic DIOS system state, commands, and bridge events.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BatteryState {
+    pub percent: u8,
+    pub charging: bool,
+    pub temp_c: f32,
+    #[serde(default)]
+    pub wattage_w: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct WifiNetworkEntry {
+    pub ssid: String,
+    pub rssi: i32,
+    pub secured: bool,
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct BtDeviceEntry {
+    pub name: String,
+    pub address: String,
+    pub connected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct NetworkState {
+    pub wifi_enabled: bool,
+    pub wifi_ssid: Option<String>,
+    pub bluetooth_enabled: bool,
+    pub cellular_type: String,
+    pub signal_bars: u8,
+    pub airplane_mode: bool,
+    pub hotspot_enabled: bool,
+    pub mobile_data_enabled: bool,
+    pub sim_carrier: String,
+    #[serde(default)]
+    pub nfc_enabled: bool,
+    #[serde(default)]
+    pub vpn_active: bool,
+    #[serde(default)]
+    pub private_dns: String,
+    #[serde(default)]
+    pub wifi_networks: Vec<WifiNetworkEntry>,
+    #[serde(default)]
+    pub bt_devices: Vec<BtDeviceEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioState {
+    pub media_volume: f32,
+    pub call_volume: f32,
+    pub muted: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum NotificationSilo {
+    Direct,
+    Live,
+    #[default]
+    Silent,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationItem {
+    pub id: u64,
+    pub app_name: String,
+    pub title: String,
+    pub body: String,
+    pub timestamp: String,
+    pub actions: Vec<String>,
+    pub inline_reply: Option<String>,
+    #[serde(default)]
+    pub silo: NotificationSilo,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContactEntry {
+    pub name: String,
+    pub number: String,
+    pub favorite: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallLogEntry {
+    pub name: String,
+    pub number: String,
+    pub timestamp: String,
+    pub missed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CallPhase {
+    Idle,
+    Ringing,
+    Active,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallState {
+    pub phase: CallPhase,
+    pub peer_label: String,
+    pub duration_sec: u32,
+    pub muted: bool,
+    pub speaker: bool,
+    pub bluetooth_audio: bool,
+    pub dtmf_digits: String,
+    pub minimized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppEntry {
+    pub package: String,
+    pub label: String,
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TelemetrySnapshot {
+    pub cpu_percent: f32,
+    pub ram_used_mb: u32,
+    pub ram_total_mb: u32,
+    pub refresh_hz: u32,
+    pub zram_enabled: bool,
+    #[serde(default)]
+    pub bt_codec: String,
+    #[serde(default)]
+    pub display_gamut: String,
+    #[serde(default)]
+    pub cam_active: bool,
+    #[serde(default)]
+    pub mic_active: bool,
+    #[serde(default)]
+    pub gps_active: bool,
+    #[serde(default)]
+    pub cam_kill_switch: bool,
+    #[serde(default)]
+    pub mic_kill_switch: bool,
+    #[serde(default)]
+    pub gps_kill_switch: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DisplayColorProfile {
+    SrgbReference,
+    #[default]
+    DisplayP3,
+    ScRgb,
+    Bt2020,
+    Hdr10,
+    Hdr10Plus,
+    Hlg,
+}
+
+impl DisplayColorProfile {
+    pub fn label(self) -> &'static str {
+        match self {
+            DisplayColorProfile::SrgbReference => "SRGB REF",
+            DisplayColorProfile::DisplayP3 => "DISPLAY P3",
+            DisplayColorProfile::ScRgb => "SCRGB",
+            DisplayColorProfile::Bt2020 => "BT.2020",
+            DisplayColorProfile::Hdr10 => "HDR10",
+            DisplayColorProfile::Hdr10Plus => "HDR10+",
+            DisplayColorProfile::Hlg => "HLG",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            DisplayColorProfile::SrgbReference => DisplayColorProfile::DisplayP3,
+            DisplayColorProfile::DisplayP3 => DisplayColorProfile::ScRgb,
+            DisplayColorProfile::ScRgb => DisplayColorProfile::Bt2020,
+            DisplayColorProfile::Bt2020 => DisplayColorProfile::Hdr10,
+            DisplayColorProfile::Hdr10 => DisplayColorProfile::Hdr10Plus,
+            DisplayColorProfile::Hdr10Plus => DisplayColorProfile::Hlg,
+            DisplayColorProfile::Hlg => DisplayColorProfile::SrgbReference,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum GammaCurve {
+    Gamma20,
+    #[default]
+    Gamma22,
+    Gamma24,
+    Pq,
+}
+
+impl GammaCurve {
+    pub fn label(self) -> &'static str {
+        match self {
+            GammaCurve::Gamma20 => "2.0",
+            GammaCurve::Gamma22 => "2.2",
+            GammaCurve::Gamma24 => "2.4",
+            GammaCurve::Pq => "PQ",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            GammaCurve::Gamma20 => GammaCurve::Gamma22,
+            GammaCurve::Gamma22 => GammaCurve::Gamma24,
+            GammaCurve::Gamma24 => GammaCurve::Pq,
+            GammaCurve::Pq => GammaCurve::Gamma20,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum BtAudioCodec {
+    #[default]
+    Auto,
+    Ldac,
+    AptxAdaptive,
+    AptxLossless,
+    Lhdc,
+    Lc3,
+}
+
+impl BtAudioCodec {
+    pub fn label(self) -> &'static str {
+        match self {
+            BtAudioCodec::Auto => "AUTO",
+            BtAudioCodec::Ldac => "LDAC",
+            BtAudioCodec::AptxAdaptive => "APTX ADAPTIVE",
+            BtAudioCodec::AptxLossless => "APTX LOSSLESS",
+            BtAudioCodec::Lhdc => "LHDC",
+            BtAudioCodec::Lc3 => "LC3 (LE)",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            BtAudioCodec::Auto => BtAudioCodec::Ldac,
+            BtAudioCodec::Ldac => BtAudioCodec::AptxAdaptive,
+            BtAudioCodec::AptxAdaptive => BtAudioCodec::AptxLossless,
+            BtAudioCodec::AptxLossless => BtAudioCodec::Lhdc,
+            BtAudioCodec::Lhdc => BtAudioCodec::Lc3,
+            BtAudioCodec::Lc3 => BtAudioCodec::Auto,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DeviceMode {
+    #[default]
+    Normal,
+    Dnd,
+    Bedtime,
+    Focus,
+    Gaming,
+    Cinema,
+}
+
+impl DeviceMode {
+    pub const ALL: [DeviceMode; 6] = [
+        DeviceMode::Normal,
+        DeviceMode::Dnd,
+        DeviceMode::Bedtime,
+        DeviceMode::Focus,
+        DeviceMode::Gaming,
+        DeviceMode::Cinema,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DeviceMode::Normal => "NORMAL",
+            DeviceMode::Dnd => "DND",
+            DeviceMode::Bedtime => "BEDTIME",
+            DeviceMode::Focus => "FOCUS",
+            DeviceMode::Gaming => "GAMING",
+            DeviceMode::Cinema => "CINEMA",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            DeviceMode::Normal => DeviceMode::Dnd,
+            DeviceMode::Dnd => DeviceMode::Bedtime,
+            DeviceMode::Bedtime => DeviceMode::Focus,
+            DeviceMode::Focus => DeviceMode::Gaming,
+            DeviceMode::Gaming => DeviceMode::Cinema,
+            DeviceMode::Cinema => DeviceMode::Normal,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PerfProfile {
+    Efficiency,
+    #[default]
+    Balanced,
+    Performance,
+}
+
+impl PerfProfile {
+    pub fn label(self) -> &'static str {
+        match self {
+            PerfProfile::Efficiency => "EFFICIENCY",
+            PerfProfile::Balanced => "BALANCED",
+            PerfProfile::Performance => "PERFORMANCE",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            PerfProfile::Efficiency => PerfProfile::Balanced,
+            PerfProfile::Balanced => PerfProfile::Performance,
+            PerfProfile::Performance => PerfProfile::Efficiency,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum BackTapAction {
+    None,
+    #[default]
+    Screenshot,
+    Torch,
+    CarbonPie,
+    Camera,
+}
+
+impl BackTapAction {
+    pub fn label(self) -> &'static str {
+        match self {
+            BackTapAction::None => "OFF",
+            BackTapAction::Screenshot => "SCREENSHOT",
+            BackTapAction::Torch => "TORCH",
+            BackTapAction::CarbonPie => "CARBON PIE",
+            BackTapAction::Camera => "CAMERA",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            BackTapAction::None => BackTapAction::Screenshot,
+            BackTapAction::Screenshot => BackTapAction::Torch,
+            BackTapAction::Torch => BackTapAction::CarbonPie,
+            BackTapAction::CarbonPie => BackTapAction::Camera,
+            BackTapAction::Camera => BackTapAction::None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HwCapabilities {
+    pub wide_gamut_p3: bool,
+    pub hdr10: bool,
+    pub hbm_peak_brightness: bool,
+    pub dc_dimming: bool,
+    pub ltpo_dynamic_hz: bool,
+    pub min_refresh_hz: u32,
+    pub max_refresh_hz: u32,
+    pub true_tone_sensor: bool,
+    pub spatial_audio: bool,
+    pub head_tracking: bool,
+    pub usb_dac_connected: bool,
+    pub bt_connected_device: Option<String>,
+    pub dimmed_led_pulse: bool,
+    pub stepless_torch: bool,
+    pub charge_limit: bool,
+    pub slow_charge: bool,
+    pub bypass_charging: bool,
+    pub back_tap: bool,
+    pub flip_to_shhh: bool,
+    pub pocket_guard: bool,
+    pub haptics: bool,
+}
+
+impl Default for HwCapabilities {
+    fn default() -> Self {
+        Self {
+            wide_gamut_p3: true,
+            hdr10: false,
+            hbm_peak_brightness: false,
+            dc_dimming: false,
+            ltpo_dynamic_hz: false,
+            min_refresh_hz: 60,
+            max_refresh_hz: 60,
+            true_tone_sensor: false,
+            spatial_audio: false,
+            head_tracking: false,
+            usb_dac_connected: false,
+            bt_connected_device: None,
+            dimmed_led_pulse: false,
+            stepless_torch: false,
+            charge_limit: false,
+            slow_charge: false,
+            bypass_charging: false,
+            back_tap: false,
+            flip_to_shhh: false,
+            pocket_guard: false,
+            haptics: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayProState {
+    pub color_profile: DisplayColorProfile,
+    pub hdr_headroom: f32,
+    pub kelvin: u32,
+    pub gamma: GammaCurve,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub true_tone: bool,
+    pub extra_dim: bool,
+    pub dc_dimming: bool,
+    pub dynamic_hz_pacer: bool,
+    pub aod_enabled: bool,
+    pub screen_timeout_sec: u32,
+}
+
+impl Default for DisplayProState {
+    fn default() -> Self {
+        Self {
+            color_profile: DisplayColorProfile::DisplayP3,
+            hdr_headroom: 1.0,
+            kelvin: 6500,
+            gamma: GammaCurve::Gamma22,
+            contrast: 1.0,
+            saturation: 1.0,
+            true_tone: false,
+            extra_dim: false,
+            dc_dimming: false,
+            dynamic_hz_pacer: true,
+            aod_enabled: true,
+            screen_timeout_sec: 60,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppVolumeEntry {
+    pub package: String,
+    pub label: String,
+    pub volume: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioProState {
+    pub spatial_audio: bool,
+    pub head_tracking: bool,
+    pub bt_codec: BtAudioCodec,
+    pub usb_dac_bit_perfect: bool,
+    pub multi_audio_routing: bool,
+    pub app_volumes: Vec<AppVolumeEntry>,
+}
+
+impl Default for AudioProState {
+    fn default() -> Self {
+        Self {
+            spatial_audio: false,
+            head_tracking: false,
+            bt_codec: BtAudioCodec::Auto,
+            usb_dac_bit_perfect: false,
+            multi_audio_routing: false,
+            app_volumes: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PowerHardwareState {
+    pub charge_limit_pct: u8,
+    pub slow_charge: bool,
+    pub bypass_charging: bool,
+    pub perf_profile: PerfProfile,
+}
+
+impl Default for PowerHardwareState {
+    fn default() -> Self {
+        Self {
+            charge_limit_pct: 100,
+            slow_charge: false,
+            bypass_charging: false,
+            perf_profile: PerfProfile::Balanced,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SensorHardwareState {
+    pub notif_led_pulse: bool,
+    pub notif_led_strength_pct: u8,
+    pub back_tap_2x: BackTapAction,
+    pub back_tap_3x: BackTapAction,
+    pub flip_to_shhh: bool,
+    pub pocket_guard: bool,
+    pub haptic_strength: f32,
+}
+
+impl Default for SensorHardwareState {
+    fn default() -> Self {
+        Self {
+            notif_led_pulse: false,
+            notif_led_strength_pct: 3,
+            back_tap_2x: BackTapAction::Screenshot,
+            back_tap_3x: BackTapAction::Torch,
+            flip_to_shhh: true,
+            pocket_guard: true,
+            haptic_strength: 0.85,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SystemState {
+    pub time_label: String,
+    pub date_label: String,
+    pub locked: bool,
+    pub brightness: f32,
+    pub flashlight: bool,
+    #[serde(default)]
+    pub torch_level: f32,
+    pub auto_rotate: bool,
+    pub dnd_enabled: bool,
+    pub display_scale: f32,
+    pub battery: BatteryState,
+    pub network: NetworkState,
+    pub audio: AudioState,
+    pub notifications: Vec<NotificationItem>,
+    pub call: CallState,
+    pub apps: Vec<AppEntry>,
+    pub recent_apps: Vec<String>,
+    pub contacts: Vec<ContactEntry>,
+    pub call_log: Vec<CallLogEntry>,
+    pub telemetry: TelemetrySnapshot,
+    #[serde(default)]
+    pub hw_caps: HwCapabilities,
+    #[serde(default)]
+    pub display_pro: DisplayProState,
+    #[serde(default)]
+    pub audio_pro: AudioProState,
+    #[serde(default)]
+    pub power_hw: PowerHardwareState,
+    #[serde(default)]
+    pub sensors_hw: SensorHardwareState,
+    #[serde(default)]
+    pub device_mode: DeviceMode,
+}
+
+impl SystemState {
+    /// Clean initial state while `dios-shell` is connecting to `DIOSBridge`.
+    pub fn offline_default() -> Self {
+        Self {
+            time_label: "--:--".to_string(),
+            date_label: "DIOS".to_string(),
+            locked: false,
+            brightness: 0.75,
+            flashlight: false,
+            torch_level: 0.65,
+            auto_rotate: true,
+            dnd_enabled: false,
+            display_scale: 1.0,
+            battery: BatteryState {
+                percent: 100,
+                charging: false,
+                temp_c: 25.0,
+                wattage_w: 0.0,
+            },
+            network: NetworkState {
+                wifi_enabled: false,
+                wifi_ssid: None,
+                bluetooth_enabled: false,
+                cellular_type: String::new(),
+                signal_bars: 0,
+                airplane_mode: false,
+                hotspot_enabled: false,
+                mobile_data_enabled: false,
+                sim_carrier: String::new(),
+                nfc_enabled: false,
+                vpn_active: false,
+                private_dns: String::from("AUTO"),
+                wifi_networks: Vec::new(),
+                bt_devices: Vec::new(),
+            },
+            audio: AudioState {
+                media_volume: 0.5,
+                call_volume: 0.5,
+                muted: false,
+            },
+            notifications: Vec::new(),
+            call: CallState {
+                phase: CallPhase::Idle,
+                peer_label: String::new(),
+                duration_sec: 0,
+                muted: false,
+                speaker: false,
+                bluetooth_audio: false,
+                dtmf_digits: String::new(),
+                minimized: false,
+            },
+            apps: Vec::new(),
+            recent_apps: Vec::new(),
+            contacts: Vec::new(),
+            call_log: Vec::new(),
+            telemetry: TelemetrySnapshot {
+                cpu_percent: 0.0,
+                ram_used_mb: 0,
+                ram_total_mb: 0,
+                refresh_hz: 60,
+                zram_enabled: false,
+                bt_codec: String::new(),
+                display_gamut: "DISPLAY P3".to_string(),
+                cam_active: false,
+                mic_active: false,
+                gps_active: false,
+                cam_kill_switch: false,
+                mic_kill_switch: false,
+                gps_kill_switch: false,
+            },
+            hw_caps: HwCapabilities::default(),
+            display_pro: DisplayProState::default(),
+            audio_pro: AudioProState::default(),
+            power_hw: PowerHardwareState::default(),
+            sensors_hw: SensorHardwareState::default(),
+            device_mode: DeviceMode::Normal,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum BridgeCommand {
+    RequestStateSync,
+    SetWifi(bool),
+    ScanWifi,
+    ConnectWifi {
+        ssid: String,
+        password: String,
+    },
+    SetBluetooth(bool),
+    SetAirplaneMode(bool),
+    SetHotspot(bool),
+    SetMobileData(bool),
+    SetFlashlight(bool),
+    SetTorchLevel(f32),
+    SetAutoRotate(bool),
+    SetDnd(bool),
+    SetBrightness(f32),
+    SetMediaVolume(f32),
+    SetRefreshRate(u32),
+    SetDisplayScale(f32),
+    SetNfc(bool),
+    SetVpn(bool),
+    SetPrivateDns(String),
+    SetDisplayColorProfile(DisplayColorProfile),
+    SetHdrHeadroom(f32),
+    SetDisplayKelvin(u32),
+    SetDisplayGamma(GammaCurve),
+    SetDisplayContrast(f32),
+    SetDisplaySaturation(f32),
+    SetTrueTone(bool),
+    SetExtraDim(bool),
+    SetDcDimming(bool),
+    SetDynamicHzPacer(bool),
+    SetAodEnabled(bool),
+    SetScreenTimeout(u32),
+    SetSpatialAudio(bool),
+    SetHeadTracking(bool),
+    SetBtCodec(BtAudioCodec),
+    SetUsbDacBitPerfect(bool),
+    SetMultiAudioRouting(bool),
+    SetAppVolume {
+        package: String,
+        volume: f32,
+    },
+    SetChargeLimit(u8),
+    SetSlowCharge(bool),
+    SetBypassCharging(bool),
+    SetPerfProfile(PerfProfile),
+    SetNotifLedPulse(bool),
+    SetNotifLedStrength(u8),
+    SetBackTap2x(BackTapAction),
+    SetBackTap3x(BackTapAction),
+    SetFlipToShhh(bool),
+    SetPocketGuard(bool),
+    SetHapticStrength(f32),
+    SetDeviceMode(DeviceMode),
+    ToggleCamKillSwitch,
+    ToggleMicKillSwitch,
+    ToggleGpsKillSwitch,
+    LaunchApp(String),
+    CloseRecentApp(String),
+    LaunchCameraSecure,
+    DismissNotification(u64),
+    RestoreNotification(NotificationItem),
+    ReplyNotification {
+        id: u64,
+        text: String,
+    },
+    ClearAllNotifications,
+    Lock,
+    Unlock,
+    VerifyPin(String),
+    TriggerBiometric,
+    DialNumber(String),
+    AcceptCall,
+    EndCall,
+    SimulateIncomingCall(String),
+    ToggleCallMute,
+    ToggleCallSpeaker,
+    ToggleCallBluetooth,
+    SendDtmf(char),
+    ImeCommitText(String),
+    ImeBackspace,
+    ImeEnter,
+    ImeHide,
+    TriggerSonic {
+        harmonic_hz: [f32; 3],
+        duration_ms: u16,
+        gain: f32,
+        haptic_kind: u8,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum BridgeEvent {
+    StateSync(Box<SystemState>),
+    TelemetryUpdate(TelemetrySnapshot),
+    NotificationPosted(NotificationItem),
+    ImeVisibilityChanged(bool),
+}

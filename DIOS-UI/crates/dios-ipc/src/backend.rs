@@ -1,0 +1,680 @@
+//! `SystemBackend` trait and realistic `MockBackend` for desktop-first DIOS development.
+
+use crate::state::{
+    AppEntry, AppVolumeEntry, AudioProState, AudioState, BatteryState, BridgeCommand, BtAudioCodec,
+    BtDeviceEntry, CallLogEntry, CallPhase, CallState, ContactEntry, DeviceMode, DisplayProState,
+    HwCapabilities, NetworkState, NotificationItem, NotificationSilo, PowerHardwareState,
+    SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
+};
+
+pub trait SystemBackend {
+    fn state(&self) -> &SystemState;
+    fn send(&mut self, cmd: BridgeCommand);
+    fn tick(&mut self, dt_sec: f32);
+}
+
+#[derive(Debug, Clone)]
+pub struct MockBackend {
+    state: SystemState,
+    sim_clock: f32,
+    call_accum: f32,
+    mock_pin: String,
+}
+
+impl Default for MockBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MockBackend {
+    pub fn new() -> Self {
+        Self {
+            sim_clock: 0.0,
+            call_accum: 0.0,
+            mock_pin: "1234".to_string(),
+            state: SystemState {
+                time_label: "21:55".to_string(),
+                date_label: "SUN 13 DEC".to_string(),
+                locked: false,
+                brightness: 0.72,
+                flashlight: false,
+                torch_level: 0.65,
+                auto_rotate: true,
+                dnd_enabled: false,
+                display_scale: 1.0,
+                battery: BatteryState {
+                    percent: 84,
+                    charging: true,
+                    temp_c: 31.4,
+                    wattage_w: 27.8,
+                },
+                network: NetworkState {
+                    wifi_enabled: true,
+                    wifi_ssid: Some("DIOS-LAB-6E".to_string()),
+                    bluetooth_enabled: true,
+                    cellular_type: "5G".to_string(),
+                    signal_bars: 4,
+                    airplane_mode: false,
+                    hotspot_enabled: false,
+                    mobile_data_enabled: true,
+                    sim_carrier: "DEV-ICE 5G".to_string(),
+                    nfc_enabled: true,
+                    vpn_active: false,
+                    private_dns: "dns.quad9.net".to_string(),
+                    wifi_networks: vec![
+                        WifiNetworkEntry {
+                            ssid: "DIOS-LAB-6E".to_string(),
+                            rssi: -46,
+                            secured: true,
+                            connected: true,
+                        },
+                        WifiNetworkEntry {
+                            ssid: "DEV-ICE-STUDIO".to_string(),
+                            rssi: -62,
+                            secured: true,
+                            connected: false,
+                        },
+                        WifiNetworkEntry {
+                            ssid: "GUEST-OPEN".to_string(),
+                            rssi: -74,
+                            secured: false,
+                            connected: false,
+                        },
+                    ],
+                    bt_devices: vec![
+                        BtDeviceEntry {
+                            name: "SONY WH-1000XM5".to_string(),
+                            address: "AA:BB:CC:11:22:33".to_string(),
+                            connected: true,
+                        },
+                        BtDeviceEntry {
+                            name: "Keychron K3 Pro".to_string(),
+                            address: "DD:EE:FF:44:55:66".to_string(),
+                            connected: false,
+                        },
+                    ],
+                },
+                audio: AudioState {
+                    media_volume: 0.65,
+                    call_volume: 0.80,
+                    muted: false,
+                },
+                notifications: vec![
+                    NotificationItem {
+                        id: 1,
+                        app_name: "DIOSDaemon".to_string(),
+                        title: "ZRAM + Schedutil Active".to_string(),
+                        body: "120 Hz adaptive display profile loaded.".to_string(),
+                        timestamp: "21:52".to_string(),
+                        actions: vec!["OPTIMIZE".to_string()],
+                        inline_reply: None,
+                        silo: NotificationSilo::Live,
+                    },
+                    NotificationItem {
+                        id: 2,
+                        app_name: "Messages".to_string(),
+                        title: "DEV-ICE Team".to_string(),
+                        body: "AURA WGSL motion kernel ready for testing.".to_string(),
+                        timestamp: "21:48".to_string(),
+                        actions: vec!["REPLY".to_string(), "MARK READ".to_string()],
+                        inline_reply: None,
+                        silo: NotificationSilo::Direct,
+                    },
+                    NotificationItem {
+                        id: 3,
+                        app_name: "System".to_string(),
+                        title: "FBE Keystore Verified".to_string(),
+                        body: "SELinux enforcing & hardware keystore active.".to_string(),
+                        timestamp: "21:30".to_string(),
+                        actions: vec!["DETAILS".to_string()],
+                        inline_reply: None,
+                        silo: NotificationSilo::Silent,
+                    },
+                ],
+                call: CallState {
+                    phase: CallPhase::Idle,
+                    peer_label: String::new(),
+                    duration_sec: 0,
+                    muted: false,
+                    speaker: false,
+                    bluetooth_audio: false,
+                    dtmf_digits: String::new(),
+                    minimized: false,
+                },
+                apps: vec![
+                    AppEntry {
+                        package: "org.dios.dialer".to_string(),
+                        label: "Dialer".to_string(),
+                        pinned: true,
+                    },
+                    AppEntry {
+                        package: "org.dios.settings".to_string(),
+                        label: "Settings".to_string(),
+                        pinned: true,
+                    },
+                    AppEntry {
+                        package: "org.dios.camera".to_string(),
+                        label: "Camera".to_string(),
+                        pinned: true,
+                    },
+                    AppEntry {
+                        package: "org.dios.terminal".to_string(),
+                        label: "Terminal".to_string(),
+                        pinned: true,
+                    },
+                    AppEntry {
+                        package: "org.dios.browser".to_string(),
+                        label: "Browser".to_string(),
+                        pinned: false,
+                    },
+                    AppEntry {
+                        package: "org.dios.files".to_string(),
+                        label: "Files".to_string(),
+                        pinned: false,
+                    },
+                    AppEntry {
+                        package: "org.dios.messages".to_string(),
+                        label: "Messages".to_string(),
+                        pinned: false,
+                    },
+                    AppEntry {
+                        package: "org.dios.notes".to_string(),
+                        label: "Notes".to_string(),
+                        pinned: false,
+                    },
+                ],
+                recent_apps: vec![
+                    "org.dios.settings".to_string(),
+                    "org.dios.terminal".to_string(),
+                    "org.dios.dialer".to_string(),
+                ],
+                contacts: vec![
+                    ContactEntry {
+                        name: "Ada Lovelace".to_string(),
+                        number: "+49 30 5550101".to_string(),
+                        favorite: true,
+                    },
+                    ContactEntry {
+                        name: "DEV-ICE Lab".to_string(),
+                        number: "+49 30 5550199".to_string(),
+                        favorite: true,
+                    },
+                    ContactEntry {
+                        name: "Grace Hopper".to_string(),
+                        number: "+1 415 5550142".to_string(),
+                        favorite: false,
+                    },
+                    ContactEntry {
+                        name: "Paul Rand".to_string(),
+                        number: "+1 212 5550177".to_string(),
+                        favorite: false,
+                    },
+                ],
+                call_log: vec![
+                    CallLogEntry {
+                        name: "DEV-ICE Lab".to_string(),
+                        number: "+49 30 5550199".to_string(),
+                        timestamp: "21:40".to_string(),
+                        missed: false,
+                    },
+                    CallLogEntry {
+                        name: "Ada Lovelace".to_string(),
+                        number: "+49 30 5550101".to_string(),
+                        timestamp: "19:12".to_string(),
+                        missed: true,
+                    },
+                    CallLogEntry {
+                        name: "Grace Hopper".to_string(),
+                        number: "+1 415 5550142".to_string(),
+                        timestamp: "16:05".to_string(),
+                        missed: false,
+                    },
+                ],
+                telemetry: TelemetrySnapshot {
+                    cpu_percent: 14.2,
+                    ram_used_mb: 2180,
+                    ram_total_mb: 8192,
+                    refresh_hz: 120,
+                    zram_enabled: true,
+                    bt_codec: "LDAC 990k".to_string(),
+                    display_gamut: "DISPLAY P3".to_string(),
+                    cam_active: false,
+                    mic_active: false,
+                    gps_active: true,
+                    cam_kill_switch: false,
+                    mic_kill_switch: false,
+                    gps_kill_switch: false,
+                },
+                hw_caps: HwCapabilities {
+                    wide_gamut_p3: true,
+                    hdr10: true,
+                    hbm_peak_brightness: true,
+                    dc_dimming: true,
+                    ltpo_dynamic_hz: true,
+                    min_refresh_hz: 10,
+                    max_refresh_hz: 120,
+                    true_tone_sensor: true,
+                    spatial_audio: true,
+                    head_tracking: true,
+                    usb_dac_connected: false,
+                    bt_connected_device: Some("SONY WH-1000XM5".to_string()),
+                    dimmed_led_pulse: true,
+                    stepless_torch: true,
+                    charge_limit: true,
+                    slow_charge: true,
+                    bypass_charging: true,
+                    back_tap: true,
+                    flip_to_shhh: true,
+                    pocket_guard: true,
+                    haptics: true,
+                },
+                display_pro: DisplayProState::default(),
+                audio_pro: AudioProState {
+                    spatial_audio: true,
+                    head_tracking: false,
+                    bt_codec: BtAudioCodec::Ldac,
+                    usb_dac_bit_perfect: false,
+                    multi_audio_routing: false,
+                    app_volumes: vec![
+                        AppVolumeEntry {
+                            package: "org.dios.music".to_string(),
+                            label: "Music".to_string(),
+                            volume: 0.78,
+                        },
+                        AppVolumeEntry {
+                            package: "org.dios.browser".to_string(),
+                            label: "Browser".to_string(),
+                            volume: 0.52,
+                        },
+                        AppVolumeEntry {
+                            package: "org.dios.dialer".to_string(),
+                            label: "Calls".to_string(),
+                            volume: 0.85,
+                        },
+                    ],
+                },
+                power_hw: PowerHardwareState::default(),
+                sensors_hw: SensorHardwareState::default(),
+                device_mode: DeviceMode::Normal,
+            },
+        }
+    }
+
+    pub fn new_locked() -> Self {
+        let mut backend = Self::new();
+        backend.state.locked = true;
+        backend
+    }
+}
+
+impl SystemBackend for MockBackend {
+    fn state(&self) -> &SystemState {
+        &self.state
+    }
+
+    fn send(&mut self, cmd: BridgeCommand) {
+        match cmd {
+            BridgeCommand::RequestStateSync => {}
+            BridgeCommand::SetWifi(on) => {
+                self.state.network.wifi_enabled = on;
+                self.state.network.wifi_ssid = if on {
+                    Some("DIOS-LAB-6E".to_string())
+                } else {
+                    None
+                };
+            }
+            BridgeCommand::ScanWifi => {
+                self.state.network.wifi_enabled = true;
+            }
+            BridgeCommand::ConnectWifi { ssid, .. } => {
+                self.state.network.wifi_enabled = true;
+                self.state.network.wifi_ssid = Some(ssid.clone());
+                for net in &mut self.state.network.wifi_networks {
+                    net.connected = net.ssid == ssid;
+                }
+            }
+            BridgeCommand::SetBluetooth(on) => {
+                self.state.network.bluetooth_enabled = on;
+            }
+            BridgeCommand::SetAirplaneMode(on) => {
+                self.state.network.airplane_mode = on;
+                if on {
+                    self.state.network.wifi_enabled = false;
+                    self.state.network.wifi_ssid = None;
+                    self.state.network.bluetooth_enabled = false;
+                    self.state.network.hotspot_enabled = false;
+                }
+            }
+            BridgeCommand::SetHotspot(on) => {
+                self.state.network.hotspot_enabled = on;
+            }
+            BridgeCommand::SetMobileData(on) => {
+                self.state.network.mobile_data_enabled = on;
+            }
+            BridgeCommand::SetFlashlight(on) => {
+                self.state.flashlight = on;
+            }
+            BridgeCommand::SetTorchLevel(lv) => {
+                self.state.torch_level = lv.clamp(0.01, 1.0);
+                self.state.flashlight = self.state.torch_level > 0.01;
+            }
+            BridgeCommand::SetAutoRotate(on) => {
+                self.state.auto_rotate = on;
+            }
+            BridgeCommand::SetDnd(on) => {
+                self.state.dnd_enabled = on;
+            }
+            BridgeCommand::SetBrightness(v) => {
+                self.state.brightness = v.clamp(0.05, 1.0);
+            }
+            BridgeCommand::SetMediaVolume(v) => {
+                self.state.audio.media_volume = v.clamp(0.0, 1.0);
+                self.state.audio.muted = self.state.audio.media_volume <= 0.001;
+            }
+            BridgeCommand::SetRefreshRate(hz) => {
+                self.state.telemetry.refresh_hz = match hz {
+                    60 | 90 | 120 => hz,
+                    _ => 120,
+                };
+            }
+            BridgeCommand::SetDisplayScale(scale) => {
+                self.state.display_scale = scale.clamp(0.85, 1.25);
+            }
+            BridgeCommand::SetNfc(on) => self.state.network.nfc_enabled = on,
+            BridgeCommand::SetVpn(on) => self.state.network.vpn_active = on,
+            BridgeCommand::SetPrivateDns(dns) => self.state.network.private_dns = dns,
+            BridgeCommand::SetDisplayColorProfile(p) => {
+                self.state.display_pro.color_profile = p;
+                self.state.telemetry.display_gamut = p.label().to_string();
+            }
+            BridgeCommand::SetHdrHeadroom(v) => {
+                self.state.display_pro.hdr_headroom = v.clamp(0.5, 2.0);
+            }
+            BridgeCommand::SetDisplayKelvin(k) => {
+                self.state.display_pro.kelvin = k.clamp(3500, 7500);
+            }
+            BridgeCommand::SetDisplayGamma(g) => self.state.display_pro.gamma = g,
+            BridgeCommand::SetDisplayContrast(c) => {
+                self.state.display_pro.contrast = c.clamp(0.75, 1.35);
+            }
+            BridgeCommand::SetDisplaySaturation(s) => {
+                self.state.display_pro.saturation = s.clamp(0.0, 1.5);
+            }
+            BridgeCommand::SetTrueTone(on) => self.state.display_pro.true_tone = on,
+            BridgeCommand::SetExtraDim(on) => self.state.display_pro.extra_dim = on,
+            BridgeCommand::SetDcDimming(on) => self.state.display_pro.dc_dimming = on,
+            BridgeCommand::SetDynamicHzPacer(on) => self.state.display_pro.dynamic_hz_pacer = on,
+            BridgeCommand::SetAodEnabled(on) => self.state.display_pro.aod_enabled = on,
+            BridgeCommand::SetScreenTimeout(sec) => {
+                self.state.display_pro.screen_timeout_sec = sec.clamp(15, 600);
+            }
+            BridgeCommand::SetSpatialAudio(on) => self.state.audio_pro.spatial_audio = on,
+            BridgeCommand::SetHeadTracking(on) => self.state.audio_pro.head_tracking = on,
+            BridgeCommand::SetBtCodec(c) => {
+                self.state.audio_pro.bt_codec = c;
+                self.state.telemetry.bt_codec = c.label().to_string();
+            }
+            BridgeCommand::SetUsbDacBitPerfect(on) => {
+                self.state.audio_pro.usb_dac_bit_perfect = on;
+            }
+            BridgeCommand::SetMultiAudioRouting(on) => {
+                self.state.audio_pro.multi_audio_routing = on;
+            }
+            BridgeCommand::SetAppVolume { package, volume } => {
+                let clamped = volume.clamp(0.0, 1.0);
+                if let Some(entry) = self
+                    .state
+                    .audio_pro
+                    .app_volumes
+                    .iter_mut()
+                    .find(|e| e.package == package)
+                {
+                    entry.volume = clamped;
+                }
+            }
+            BridgeCommand::SetChargeLimit(pct) => {
+                self.state.power_hw.charge_limit_pct = pct.clamp(50, 100);
+            }
+            BridgeCommand::SetSlowCharge(on) => self.state.power_hw.slow_charge = on,
+            BridgeCommand::SetBypassCharging(on) => self.state.power_hw.bypass_charging = on,
+            BridgeCommand::SetPerfProfile(p) => self.state.power_hw.perf_profile = p,
+            BridgeCommand::SetNotifLedPulse(on) => self.state.sensors_hw.notif_led_pulse = on,
+            BridgeCommand::SetNotifLedStrength(pct) => {
+                self.state.sensors_hw.notif_led_strength_pct = pct.clamp(1, 5);
+            }
+            BridgeCommand::SetBackTap2x(act) => self.state.sensors_hw.back_tap_2x = act,
+            BridgeCommand::SetBackTap3x(act) => self.state.sensors_hw.back_tap_3x = act,
+            BridgeCommand::SetFlipToShhh(on) => self.state.sensors_hw.flip_to_shhh = on,
+            BridgeCommand::SetPocketGuard(on) => self.state.sensors_hw.pocket_guard = on,
+            BridgeCommand::SetHapticStrength(v) => {
+                self.state.sensors_hw.haptic_strength = v.clamp(0.0, 1.0);
+            }
+            BridgeCommand::SetDeviceMode(mode) => {
+                self.state.device_mode = mode;
+                self.state.dnd_enabled = matches!(mode, DeviceMode::Dnd | DeviceMode::Bedtime);
+            }
+            BridgeCommand::ToggleCamKillSwitch => {
+                self.state.telemetry.cam_kill_switch = !self.state.telemetry.cam_kill_switch;
+                if self.state.telemetry.cam_kill_switch {
+                    self.state.telemetry.cam_active = false;
+                }
+            }
+            BridgeCommand::ToggleMicKillSwitch => {
+                self.state.telemetry.mic_kill_switch = !self.state.telemetry.mic_kill_switch;
+                if self.state.telemetry.mic_kill_switch {
+                    self.state.telemetry.mic_active = false;
+                }
+            }
+            BridgeCommand::ToggleGpsKillSwitch => {
+                self.state.telemetry.gps_kill_switch = !self.state.telemetry.gps_kill_switch;
+                if self.state.telemetry.gps_kill_switch {
+                    self.state.telemetry.gps_active = false;
+                }
+            }
+            BridgeCommand::LaunchApp(pkg) => {
+                self.state.recent_apps.retain(|p| p != &pkg);
+                self.state.recent_apps.insert(0, pkg);
+            }
+            BridgeCommand::CloseRecentApp(pkg) => {
+                self.state.recent_apps.retain(|p| p != &pkg);
+            }
+            BridgeCommand::LaunchCameraSecure => {
+                let pkg = "org.dios.camera".to_string();
+                self.state.recent_apps.retain(|p| p != &pkg);
+                self.state.recent_apps.insert(0, pkg);
+            }
+            BridgeCommand::DismissNotification(id) => {
+                self.state.notifications.retain(|n| n.id != id);
+            }
+            BridgeCommand::RestoreNotification(item) => {
+                if !self.state.notifications.iter().any(|n| n.id == item.id) {
+                    self.state.notifications.insert(0, item);
+                }
+            }
+            BridgeCommand::ReplyNotification { id, text } => {
+                if let Some(n) = self.state.notifications.iter_mut().find(|n| n.id == id) {
+                    n.inline_reply = Some(text);
+                }
+            }
+            BridgeCommand::ClearAllNotifications => {
+                self.state.notifications.clear();
+            }
+            BridgeCommand::Lock => {
+                self.state.locked = true;
+            }
+            BridgeCommand::Unlock => {
+                self.state.locked = false;
+            }
+            BridgeCommand::VerifyPin(pin) => {
+                if pin == self.mock_pin {
+                    self.state.locked = false;
+                }
+            }
+            BridgeCommand::TriggerBiometric => {
+                self.state.locked = false;
+            }
+            BridgeCommand::DialNumber(num) => {
+                let trimmed = num.trim();
+                if !trimmed.is_empty() {
+                    let label = self
+                        .state
+                        .contacts
+                        .iter()
+                        .find(|c| c.number == trimmed)
+                        .map(|c| c.name.clone())
+                        .unwrap_or_else(|| trimmed.to_string());
+                    self.state.call = CallState {
+                        phase: CallPhase::Active,
+                        peer_label: label.clone(),
+                        duration_sec: 0,
+                        muted: false,
+                        speaker: false,
+                        bluetooth_audio: false,
+                        dtmf_digits: String::new(),
+                        minimized: false,
+                    };
+                    self.call_accum = 0.0;
+                    self.state.call_log.insert(
+                        0,
+                        CallLogEntry {
+                            name: label,
+                            number: trimmed.to_string(),
+                            timestamp: self.state.time_label.clone(),
+                            missed: false,
+                        },
+                    );
+                }
+            }
+            BridgeCommand::SimulateIncomingCall(peer) => {
+                self.state.call = CallState {
+                    phase: CallPhase::Ringing,
+                    peer_label: peer,
+                    duration_sec: 0,
+                    muted: false,
+                    speaker: false,
+                    bluetooth_audio: false,
+                    dtmf_digits: String::new(),
+                    minimized: false,
+                };
+                self.call_accum = 0.0;
+            }
+            BridgeCommand::AcceptCall => {
+                if self.state.call.phase == CallPhase::Ringing {
+                    self.state.call.phase = CallPhase::Active;
+                    self.state.call.duration_sec = 0;
+                    self.call_accum = 0.0;
+                }
+            }
+            BridgeCommand::EndCall => {
+                self.state.call = CallState {
+                    phase: CallPhase::Idle,
+                    peer_label: String::new(),
+                    duration_sec: 0,
+                    muted: false,
+                    speaker: false,
+                    bluetooth_audio: false,
+                    dtmf_digits: String::new(),
+                    minimized: false,
+                };
+                self.call_accum = 0.0;
+            }
+            BridgeCommand::ToggleCallMute => {
+                self.state.call.muted = !self.state.call.muted;
+            }
+            BridgeCommand::ToggleCallSpeaker => {
+                self.state.call.speaker = !self.state.call.speaker;
+            }
+            BridgeCommand::ToggleCallBluetooth => {
+                self.state.call.bluetooth_audio = !self.state.call.bluetooth_audio;
+            }
+            BridgeCommand::SendDtmf(ch) => {
+                self.state.call.dtmf_digits.push(ch);
+            }
+            BridgeCommand::ImeCommitText(_)
+            | BridgeCommand::ImeBackspace
+            | BridgeCommand::ImeEnter
+            | BridgeCommand::ImeHide
+            | BridgeCommand::TriggerSonic { .. } => {}
+        }
+    }
+
+    fn tick(&mut self, dt_sec: f32) {
+        let dt = dt_sec.max(0.0);
+        self.sim_clock += dt;
+        self.state.telemetry.cpu_percent = 12.0 + 4.5 * (self.sim_clock * 0.7).sin().abs();
+        if self.state.call.phase == CallPhase::Active {
+            self.call_accum += dt;
+            while self.call_accum >= 1.0 {
+                self.call_accum -= 1.0;
+                self.state.call.duration_sec += 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DisplayColorProfile;
+
+    #[test]
+    fn mock_backend_handles_commands() {
+        let mut backend = MockBackend::new();
+        assert!(backend.state().network.wifi_enabled);
+        backend.send(BridgeCommand::SetWifi(false));
+        assert!(!backend.state().network.wifi_enabled);
+        assert!(backend.state().network.wifi_ssid.is_none());
+
+        backend.send(BridgeCommand::SetBrightness(0.42));
+        assert!((backend.state().brightness - 0.42).abs() < 1e-5);
+
+        backend.send(BridgeCommand::SetMediaVolume(1.5));
+        assert_eq!(backend.state().audio.media_volume, 1.0);
+    }
+
+    #[test]
+    fn mock_backend_handles_lock_pin_and_call_lifecycle() {
+        let mut backend = MockBackend::new_locked();
+        assert!(backend.state().locked);
+        backend.send(BridgeCommand::VerifyPin("0000".to_string()));
+        assert!(backend.state().locked);
+        backend.send(BridgeCommand::VerifyPin("1234".to_string()));
+        assert!(!backend.state().locked);
+
+        backend.send(BridgeCommand::SimulateIncomingCall(
+            "Ada Lovelace".to_string(),
+        ));
+        assert_eq!(backend.state().call.phase, CallPhase::Ringing);
+        backend.send(BridgeCommand::AcceptCall);
+        assert_eq!(backend.state().call.phase, CallPhase::Active);
+        backend.tick(2.2);
+        assert_eq!(backend.state().call.duration_sec, 2);
+        backend.send(BridgeCommand::ToggleCallMute);
+        assert!(backend.state().call.muted);
+        backend.send(BridgeCommand::EndCall);
+        assert_eq!(backend.state().call.phase, CallPhase::Idle);
+    }
+
+    #[test]
+    fn system_state_backward_compat_and_hw_commands() {
+        let mut backend = MockBackend::new();
+        backend.send(BridgeCommand::SetDisplayColorProfile(
+            DisplayColorProfile::Hdr10,
+        ));
+        assert_eq!(
+            backend.state().display_pro.color_profile,
+            DisplayColorProfile::Hdr10
+        );
+        backend.send(BridgeCommand::SetChargeLimit(80));
+        assert_eq!(backend.state().power_hw.charge_limit_pct, 80);
+        backend.send(BridgeCommand::SetDeviceMode(DeviceMode::Bedtime));
+        assert_eq!(backend.state().device_mode, DeviceMode::Bedtime);
+        assert!(backend.state().dnd_enabled);
+
+        let json = serde_json::to_string(backend.state()).expect("serialize state");
+        let parsed: SystemState = serde_json::from_str(&json).expect("deserialize state");
+        assert_eq!(parsed.power_hw.charge_limit_pct, 80);
+        assert_eq!(parsed.device_mode, DeviceMode::Bedtime);
+    }
+}

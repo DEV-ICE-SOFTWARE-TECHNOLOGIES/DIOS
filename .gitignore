@@ -1,0 +1,25 @@
+# DIOS Monorepo Exclusions (local workspaces, build artifacts, caches, overrides)
+aosp-src/
+out/
+target/
+.ccache/
+local.cfg
+
+# Nested Rust target directories
+DIOS-UI/target/
+aosp/packages/services/DIOSDaemon/target/
+aosp/packages/apps/DIOSShell/jni/
+
+# Release images & checksums
+*.img
+*.img.xz
+*.sha256
+
+# Editor & OS metadata
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Lokale Pixel-17 Analyse-Dumps (nicht einchecken)
+refs/

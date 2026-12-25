@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- IBM Carbon Gray 100 Tokens for framework fallback popups -->
+    <color name="background_dark">#161616</color>
+    <color name="background_material_dark">#161616</color>
+    <color name="background_floating_material_dark">#262626</color>
+    <color name="primary_material_dark">#262626</color>
+    <color name="primary_dark_material_dark">#161616</color>
+    <color name="accent_material_dark">#0F62FE</color>
+    <color name="accent_device_default_dark">#0F62FE</color>
+    <color name="accent_device_default_light">#0F62FE</color>
+    <color name="primary_device_default_dark">#161616</color>
+    <color name="primary_dark_device_default_dark">#161616</color>
+    <color name="secondary_device_default_settings">#262626</color>
+    <color name="surface_dark">#262626</color>
+    <color name="surface_header_dark">#161616</color>
+    <color name="surface_variant_dark">#393939</color>
+    <color name="foreground_material_dark">#F4F4F4</color>
+    <color name="primary_text_default_material_dark">#F4F4F4</color>
+    <color name="secondary_text_default_material_dark">#C6C6C6</color>
+    <color name="error_color_material_dark">#FA4D56</color>
+</resources>

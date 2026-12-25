@@ -1,0 +1,25 @@
+android_app {
+    name: "DIOSBridge",
+    srcs: [
+        "src/**/*.java",
+        "src-platform/**/*.java",
+    ],
+    resource_dirs: ["res"],
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    jni_libs: ["libdios_android"],
+    compile_multilib: "64",
+    overrides: ["SystemUI"],
+    optimize: {
+        enabled: false,
+    },
+    required: ["privapp-permissions-diosbridge.xml"],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-diosbridge.xml",
+    src: "privapp-permissions-diosbridge.xml",
+    sub_dir: "permissions",
+}

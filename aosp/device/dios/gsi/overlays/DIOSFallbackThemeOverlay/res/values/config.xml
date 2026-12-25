@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="config_bodyFontFamily" translatable="false">ibm-plex-sans</string>
+    <string name="config_headlineFontFamily" translatable="false">ibm-plex-sans</string>
+    <string name="config_headlineFontFamilyMedium" translatable="false">ibm-plex-sans</string>
+
+    <!-- Null-SystemUI & Keyguard binding to DIOSBridge / DIOSShell -->
+    <string name="config_systemUi" translatable="false">org.dios.bridge</string>
+    <string name="config_systemUIServiceComponent" translatable="false">org.dios.bridge/org.dios.bridge.DIOSSystemUIService</string>
+    <string name="config_keyguardComponent" translatable="false">org.dios.bridge/org.dios.bridge.DIOSKeyguardService</string>
+    <string name="config_recentsComponentName" translatable="false">org.dios.shell/org.dios.shell.DIOSShellActivity</string>
+    <string name="config_controlsPackage" translatable="false">org.dios.bridge</string>
+</resources>

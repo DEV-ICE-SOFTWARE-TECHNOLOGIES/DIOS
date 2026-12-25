@@ -1,0 +1,2 @@
+/system/bin/diosd    u:object_r:diosd_exec:s0
+/dev/socket/diosd    u:object_r:diosd_socket:s0

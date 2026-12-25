@@ -1,0 +1,14 @@
+[package]
+name = "dios-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+dios-tokens = { path = "../dios-tokens" }
+dios-motion = { path = "../dios-motion" }
+dios-widgets = { path = "../dios-widgets" }
+bytemuck.workspace = true
+fontdue.workspace = true
+wgpu.workspace = true

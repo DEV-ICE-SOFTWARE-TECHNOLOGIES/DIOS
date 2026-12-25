@@ -1,0 +1,166 @@
+package org.dios.bridge;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+
+/**
+ * Standalone JVM test suite for {@link DIOSBridgeProtocol}.
+ * Zero Android runtime stubs required.
+ */
+public final class DIOSBridgeProtocolTest {
+    public static void main(String[] args) throws Exception {
+        testFrameRoundTrip();
+        testRejectsOversizedFrame();
+        testParseBridgeCommands();
+        testEncodeBridgeEvents();
+
+        if (args.length == 2 && "--emit-state-frame".equals(args[0])) {
+            byte[] frame = DIOSBridgeProtocol.encodeFrame(
+                    DIOSBridgeProtocol.encodeStateSyncEvent(sampleState()));
+            try (FileOutputStream fos = new FileOutputStream(args[1])) {
+                fos.write(frame);
+            }
+        }
+        System.out.println("DIOSBridgeProtocolTest PASSED");
+    }
+
+    private static void testFrameRoundTrip() throws IOException {
+        String payload = "{\"SetWifi\":true}";
+        byte[] frame = DIOSBridgeProtocol.encodeFrame(payload);
+        assertTrue(frame.length == 4 + payload.length(), "frame length");
+        String decoded = DIOSBridgeProtocol.readFrame(new ByteArrayInputStream(frame));
+        assertTrue(payload.equals(decoded), "decoded payload mismatch");
+    }
+
+    private static void testRejectsOversizedFrame() {
+        byte[] badHeader = new byte[]{0x01, 0x00, 0x10, 0x00}; // MAX_FRAME_BYTES + 1
+        boolean failed = false;
+        try {
+            DIOSBridgeProtocol.readFrame(new ByteArrayInputStream(badHeader));
+        } catch (IOException expected) {
+            failed = true;
+        }
+        assertTrue(failed, "oversized frame must be rejected");
+    }
+
+    private static void testParseBridgeCommands() throws IOException {
+        DIOSBridgeProtocol.ParsedCommand sync = DIOSBridgeProtocol.parseCommand("\"RequestStateSync\"");
+        assertTrue("RequestStateSync".equals(sync.name), "unit command");
+
+        DIOSBridgeProtocol.ParsedCommand wifi = DIOSBridgeProtocol.parseCommand("{\"SetWifi\":false}");
+        assertTrue("SetWifi".equals(wifi.name) && !wifi.boolArg, "SetWifi false");
+
+        DIOSBridgeProtocol.ParsedCommand vol = DIOSBridgeProtocol.parseCommand("{\"SetMediaVolume\":0.65}");
+        assertTrue("SetMediaVolume".equals(vol.name) && Math.abs(vol.numberArg - 0.65) < 1e-6, "SetMediaVolume");
+
+        DIOSBridgeProtocol.ParsedCommand launch = DIOSBridgeProtocol.parseCommand("{\"LaunchApp\":\"org.dios.dialer\"}");
+        assertTrue("LaunchApp".equals(launch.name) && "org.dios.dialer".equals(launch.strArg), "LaunchApp");
+
+        DIOSBridgeProtocol.ParsedCommand reply = DIOSBridgeProtocol.parseCommand(
+                "{\"ReplyNotification\":{\"id\":42,\"text\":\"On my way\"}}");
+        assertTrue("ReplyNotification".equals(reply.name) && reply.longArg == 42 && "On my way".equals(reply.textArg),
+                "ReplyNotification");
+
+        DIOSBridgeProtocol.ParsedCommand sonic = DIOSBridgeProtocol.parseCommand(
+                "{\"TriggerSonic\":{\"harmonic_hz\":[440.0,659.3,0.0],\"duration_ms\":50,\"gain\":0.48,\"haptic_kind\":2}}");
+        assertTrue("TriggerSonic".equals(sonic.name) && sonic.durationMs == 50 && sonic.hapticKind == 2,
+                "TriggerSonic");
+
+        DIOSBridgeProtocol.ParsedCommand mode = DIOSBridgeProtocol.parseCommand("{\"SetDeviceMode\":\"Gaming\"}");
+        assertTrue("SetDeviceMode".equals(mode.name) && "Gaming".equals(mode.strArg), "SetDeviceMode");
+
+        DIOSBridgeProtocol.ParsedCommand prof = DIOSBridgeProtocol.parseCommand("{\"SetDisplayColorProfile\":\"Hdr10\"}");
+        assertTrue("SetDisplayColorProfile".equals(prof.name) && "Hdr10".equals(prof.strArg), "SetDisplayColorProfile");
+
+        DIOSBridgeProtocol.ParsedCommand limit = DIOSBridgeProtocol.parseCommand("{\"SetChargeLimit\":80}");
+        assertTrue("SetChargeLimit".equals(limit.name) && limit.longArg == 80, "SetChargeLimit");
+
+        DIOSBridgeProtocol.ParsedCommand spatial = DIOSBridgeProtocol.parseCommand("{\"SetSpatialAudio\":true}");
+        assertTrue("SetSpatialAudio".equals(spatial.name) && spatial.boolArg, "SetSpatialAudio");
+
+        DIOSBridgeProtocol.ParsedCommand kelvin = DIOSBridgeProtocol.parseCommand("{\"SetDisplayKelvin\":4500}");
+        assertTrue("SetDisplayKelvin".equals(kelvin.name) && kelvin.longArg == 4500, "SetDisplayKelvin");
+
+        DIOSBridgeProtocol.ParsedCommand led = DIOSBridgeProtocol.parseCommand("{\"SetNotifLedStrength\":3}");
+        assertTrue("SetNotifLedStrength".equals(led.name) && led.longArg == 3, "SetNotifLedStrength");
+
+        DIOSBridgeProtocol.ParsedCommand appVol = DIOSBridgeProtocol.parseCommand(
+                "{\"SetAppVolume\":{\"package\":\"org.dios.music\",\"volume\":0.42}}");
+        assertTrue("SetAppVolume".equals(appVol.name)
+                && "org.dios.music".equals(appVol.strArg)
+                && Math.abs(appVol.numberArg - 0.42) < 1e-6, "SetAppVolume");
+
+        DIOSBridgeProtocol.ParsedCommand scan = DIOSBridgeProtocol.parseCommand("\"ScanWifi\"");
+        assertTrue("ScanWifi".equals(scan.name), "ScanWifi");
+
+        DIOSBridgeProtocol.ParsedCommand conn = DIOSBridgeProtocol.parseCommand(
+                "{\"ConnectWifi\":{\"ssid\":\"DIOS-LAB\",\"password\":\"secret\"}}");
+        assertTrue("ConnectWifi".equals(conn.name) && "DIOS-LAB".equals(conn.strArg)
+                && "secret".equals(conn.textArg), "ConnectWifi");
+    }
+
+    private static void testEncodeBridgeEvents() throws IOException {
+        String stateJson = DIOSBridgeProtocol.encodeStateSyncEvent(sampleState());
+        assertTrue(stateJson.startsWith("{\"StateSync\":"), "StateSync prefix");
+        assertTrue(stateJson.contains("\"wifi_ssid\":\"DIOS-LAB\""), "wifi_ssid field");
+        assertTrue(stateJson.contains("\"wifi_networks\":"), "wifi_networks field");
+        assertTrue(stateJson.contains("\"bt_devices\":"), "bt_devices field");
+        assertTrue(stateJson.contains("\"zram_enabled\":true"), "zram_enabled field");
+        assertTrue(stateJson.contains("\"hw_caps\":"), "hw_caps field");
+        assertTrue(stateJson.contains("\"display_pro\":"), "display_pro field");
+        assertTrue(stateJson.contains("\"audio_pro\":"), "audio_pro field");
+        assertTrue(stateJson.contains("\"power_hw\":"), "power_hw field");
+        assertTrue(stateJson.contains("\"sensors_hw\":"), "sensors_hw field");
+        assertTrue(stateJson.contains("\"device_mode\":\"Normal\""), "device_mode field");
+
+        String imeJson = DIOSBridgeProtocol.encodeImeVisibilityEvent(true);
+        assertTrue("{\"ImeVisibilityChanged\":true}".equals(imeJson), "ImeVisibilityChanged");
+
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        baos.write(DIOSBridgeProtocol.encodeFrame(stateJson));
+        baos.write(DIOSBridgeProtocol.encodeFrame(imeJson));
+        ByteArrayInputStream bais = new ByteArrayInputStream(baos.toByteArray());
+        assertTrue(stateJson.equals(DIOSBridgeProtocol.readFrame(bais)), "stream frame 1");
+        assertTrue(imeJson.equals(DIOSBridgeProtocol.readFrame(bais)), "stream frame 2");
+        assertTrue(DIOSBridgeProtocol.readFrame(bais) == null, "stream EOF");
+    }
+
+    private static DIOSBridgeProtocol.StateSnapshot sampleState() {
+        DIOSBridgeProtocol.StateSnapshot s = new DIOSBridgeProtocol.StateSnapshot();
+        s.timeLabel = "22:30";
+        s.dateLabel = "SUN 13 DEC";
+        s.wifiEnabled = true;
+        s.wifiSsid = "DIOS-LAB";
+        s.batteryPercent = 88;
+        s.batteryCharging = true;
+        s.telemetry.cpuPercent = 12.5f;
+        s.telemetry.ramUsedMb = 2048;
+        s.telemetry.ramTotalMb = 8192;
+        s.telemetry.refreshHz = 120;
+        s.telemetry.zramEnabled = true;
+
+        DIOSBridgeProtocol.AppRecord app = new DIOSBridgeProtocol.AppRecord();
+        app.pkg = "org.dios.dialer";
+        app.label = "Dialer";
+        app.pinned = true;
+        s.apps.add(app);
+
+        DIOSBridgeProtocol.NotificationRecord notif = new DIOSBridgeProtocol.NotificationRecord();
+        notif.id = 7;
+        notif.appName = "Messages";
+        notif.title = "DEV-ICE";
+        notif.body = "Bridge online";
+        notif.timestamp = "22:29";
+        notif.actions.add("REPLY");
+        s.notifications.add(notif);
+        return s;
+    }
+
+    private static void assertTrue(boolean cond, String msg) {
+        if (!cond) {
+            throw new AssertionError("Assertion failed: " + msg);
+        }
+    }
+}

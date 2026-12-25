@@ -1,0 +1,2308 @@
+//! Modular DIOS Shell: runtime config, adaptive Honeycomb layouts, Lockscreen, Launcher, Dialer, DIOSIME & Settings.
+
+pub mod aod;
+pub mod carbon_pie;
+pub mod config_toml;
+pub mod dialer;
+pub mod edge_telemetry;
+pub mod ime;
+pub mod launcher;
+pub mod layouts;
+pub mod lockscreen;
+pub mod magnetic_edge;
+pub mod panels;
+pub mod settings;
+pub mod sonic;
+pub mod systembar;
+pub mod viewport;
+pub mod xray;
+
+use aod::render_aod;
+use carbon_pie::{CarbonPieAction, CarbonPieState, render_carbon_pie};
+use config_toml::{export_dios_config_toml, import_dios_config_toml};
+use dialer::{DialerState, DialerTab, render_dialer, render_incall_overlay};
+use dios_ipc::{BridgeCommand, CallPhase, DeviceMode, NotificationSilo, SystemBackend};
+use dios_motion::{AuraBgState, TileDeconstructor, TouchPointerState, WireframeLaunchState};
+use dios_tokens::{MotionMode, Palette, Rect, ThemeId, ViewportPreset};
+use dios_widgets::{Canvas, NoniusScale};
+use edge_telemetry::render_edge_telemetry;
+use ime::{ImeState, render_dios_ime};
+use launcher::{RecentsState, render_app_drawer, render_homescreen, render_recents};
+use layouts::{HoneycombLayout, LayoutMetrics, NavMode, ShellLayout};
+use lockscreen::{LockscreenState, ThumbSide, render_lockscreen};
+use magnetic_edge::{MagneticEdgeState, render_magnetic_edge};
+use panels::{ActivePanel, HudState, InlineExpand, PanelsState, render_active_panel, render_hud};
+use settings::{SettingKey, SettingsDomain, SettingsState, render_settings};
+use sonic::{SonicCue, SonicEngine, SoundProfile};
+use systembar::{SystemBarContext, render_system_bars, render_top_status_bar_only};
+use viewport::{AppViewportState, render_app_viewport, render_wireframe_overlay};
+use xray::{XrayState, render_xray_flap};
+
+#[derive(Debug, Clone)]
+pub struct ShellConfig {
+    pub theme: ThemeId,
+    pub motion_mode: MotionMode,
+    pub viewport: ViewportPreset,
+    pub custom_logical_size: Option<(f32, f32)>,
+    pub honeycomb_portrait_bottom: bool,
+    pub nav_mode: NavMode,
+    pub sound_profile: SoundProfile,
+    pub touch_pointer_enabled: bool,
+    pub screensaver_active: bool,
+}
+
+impl ShellConfig {
+    /// Returns the active logical viewport dimensions in dp.
+    pub fn effective_size(&self) -> (f32, f32) {
+        self.custom_logical_size.unwrap_or_else(|| {
+            let (w, h) = self.viewport.dimensions();
+            (w as f32, h as f32)
+        })
+    }
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self {
+            theme: ThemeId::Gray100,
+            motion_mode: MotionMode::Expressive,
+            viewport: ViewportPreset::PhonePortrait,
+            custom_logical_size: None,
+            honeycomb_portrait_bottom: false,
+            nav_mode: NavMode::TwoButtonHybrid,
+            sound_profile: SoundProfile::IbmSonic,
+            touch_pointer_enabled: true,
+            screensaver_active: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ShellScreen {
+    Aod,
+    Lockscreen,
+    #[default]
+    Homescreen,
+    AppDrawer,
+    Recents,
+    Dialer,
+    Settings,
+    AppViewport,
+}
+
+impl ShellScreen {
+    pub fn title(self) -> &'static str {
+        match self {
+            ShellScreen::Aod => "DIOS AOD",
+            ShellScreen::Lockscreen => "LOCKSCREEN",
+            ShellScreen::Homescreen => "HOMESCREEN",
+            ShellScreen::AppDrawer => "APP DRAWER",
+            ShellScreen::Recents => "RECENTS",
+            ShellScreen::Dialer => "DIALER",
+            ShellScreen::Settings => "SETTINGS",
+            ShellScreen::AppViewport => "VIEWPORT",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HitAction {
+    NoOp,
+    SwitchScreen,
+    ToggleMotion,
+    CycleTheme,
+    NextChapter,
+    ToggleHoneycombPortrait,
+    ToggleNavMode,
+    CycleSoundProfile,
+    CycleRefreshRate,
+    TestSonicCue,
+    ToggleWifi,
+    ScanWifi,
+    ConnectWifiIndex(usize),
+    ToggleBluetooth,
+    ToggleMobileData,
+    ToggleHotspot,
+    ToggleAirplane,
+    ToggleAutoRotate,
+    ToggleFlashlight,
+    ToggleDnd,
+    SetBrightness,
+    SetVolume,
+    SetTorchLevel,
+    ToggleInlineExpand(InlineExpand),
+    ToggleNotifPanel,
+    ToggleQuickSettings,
+    ClosePanel,
+    ClearNotifications,
+    DismissNotif(u64),
+    UndoDismissNotif,
+    SelectNotifSilo(Option<NotificationSilo>),
+    ToggleSnoozeNotif(u64),
+    SnoozeNotif(u64, u32),
+    StartReplyNotif(u64),
+    SendReplyNotif(u64),
+    ToggleXrayFlap,
+    ToggleCamKillSwitch,
+    ToggleMicKillSwitch,
+    ToggleGpsKillSwitch,
+    ToggleCarbonPie,
+    CarbonPieSelect(CarbonPieAction),
+    ToggleMagneticEdge,
+    MagneticDropIndex(usize),
+    MagneticPinSample,
+    MagneticClear,
+    EnterAod,
+    EnterScreensaver,
+    WakeFromAod,
+    ViewportClose,
+    ViewportToggleForceDark,
+    ViewportToggleClipZero,
+    ViewportToggleMonoFocus,
+    SplitRecentIndex(usize),
+    ExecThumbCli,
+    LockDevice,
+    OpenSettings,
+    OpenDialer,
+    OpenAppDrawer,
+    OpenRecents,
+    GoHomescreen,
+    LaunchCamera,
+    FocusAppSearch,
+    ClearAppSearch,
+    LaunchAppIndex(usize),
+    OpenRecentIndex(usize),
+    CloseRecentIndex(usize),
+    LockscreenPrevPage,
+    LockscreenNextPage,
+    LockscreenMediaToggle,
+    LockscreenRadial(usize),
+    LockscreenOpenPin,
+    LockscreenClosePin,
+    PinDigit(char),
+    PinClear,
+    PinSubmit,
+    TriggerBiometric,
+    DialerTab(DialerTab),
+    DialerDigit(char),
+    DialerBackspace,
+    DialerCall,
+    SimulateIncomingCall,
+    DialRecentIndex(usize),
+    DialContactIndex(usize),
+    AcceptCall,
+    EndCall,
+    ToggleCallMute,
+    ToggleCallSpeaker,
+    ToggleCallBluetooth,
+    ToggleInCallMinimize,
+    ImeChar(char),
+    ImeBackspace,
+    ImeEnter,
+    ImeToggleShift,
+    ImeToggleSymbols,
+    ImeToggleSplit,
+    ImePasteClipboard,
+    ImeHide,
+    SettingsSelectDomain(SettingsDomain),
+    SettingsBackToList,
+    SettingsToggleExtended,
+    SettingsToggleModified,
+    SettingsFocusSearch,
+    SettingsClearSearch,
+    SettingsResetKey(SettingKey),
+    SettingsResetAll,
+    SettingsExportToml,
+    SettingsImportToml,
+    ToggleNfc,
+    ToggleVpn,
+    CycleDisplayColorProfile,
+    SetDisplayKelvin,
+    CycleDisplayGamma,
+    SetHdrHeadroom,
+    ToggleTrueTone,
+    ToggleExtraDim,
+    ToggleDcDimming,
+    ToggleDynamicHzPacer,
+    ToggleAodEnabled,
+    CycleScreenTimeout,
+    ToggleSpatialAudio,
+    ToggleHeadTracking,
+    CycleBtCodec,
+    ToggleUsbDacBitPerfect,
+    ToggleMultiAudioRouting,
+    SetAppVolumeIndex(usize),
+    CycleChargeLimit,
+    ToggleSlowCharge,
+    ToggleBypassCharging,
+    CyclePerfProfile,
+    CycleDeviceMode,
+    ToggleNotifLedPulse,
+    CycleBackTap2x,
+    ToggleFlipToShhh,
+    TogglePocketGuard,
+    SetHapticStrength,
+    NavBack,
+    NavPill,
+    NavContextSlot,
+}
+
+#[derive(Debug, Clone)]
+pub struct HitRegion {
+    pub rect: Rect,
+    pub action: HitAction,
+}
+
+/// Active system overlay layer visibility flags for `ASurfaceControl` composition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OverlayLayerMask {
+    pub statusbar: bool,
+    pub honeycomb_bar: bool,
+    pub panels: bool,
+    pub incall: bool,
+    pub lockscreen: bool,
+}
+
+/// Composite state returned by `DiosShell::render_overlay` to drive
+/// `ASurfaceControl` visibility, background opacity, and input focus flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OverlayCompositeState {
+    pub opaque_background: bool,
+    pub interactive_fullscreen: bool,
+    pub layers: OverlayLayerMask,
+}
+
+/// Core DIOS Shell state driving `ShellLayout`, `AuraBgState`, `TileDeconstructor`, `SonicEngine`, and all OS screens.
+pub struct DiosShell {
+    pub config: ShellConfig,
+    pub screen: ShellScreen,
+    pub pending_screen: Option<ShellScreen>,
+    pub aura_bg: AuraBgState,
+    pub deconstructor: TileDeconstructor,
+    pub sonic: SonicEngine,
+    pub panels: PanelsState,
+    pub hud: HudState,
+    pub lockscreen: LockscreenState,
+    pub recents: RecentsState,
+    pub dialer: DialerState,
+    pub ime: ImeState,
+    pub settings: SettingsState,
+    pub app_search_query: String,
+    pub fps: f32,
+    pub touch_pointer: TouchPointerState,
+    pub wireframe: WireframeLaunchState,
+    pub xray: XrayState,
+    pub magnetic_edge: MagneticEdgeState,
+    pub carbon_pie: CarbonPieState,
+    pub app_viewport: AppViewportState,
+    layout: Box<dyn ShellLayout>,
+    hits: Vec<HitRegion>,
+    last_pointer: (f32, f32),
+    pointer_down: Option<(f32, f32, HitAction)>,
+    nonius_drag_start: Option<(f32, f32, f32)>,
+    pill_scrub_offset: f32,
+    settings_drag_prev_y: Option<f32>,
+    settings_scrolled: bool,
+}
+
+impl Default for DiosShell {
+    fn default() -> Self {
+        Self::new(ShellConfig::default())
+    }
+}
+
+impl DiosShell {
+    pub fn new(config: ShellConfig) -> Self {
+        let sonic = SonicEngine::new(config.sound_profile);
+        Self {
+            config,
+            screen: ShellScreen::Homescreen,
+            pending_screen: None,
+            aura_bg: AuraBgState::default(),
+            deconstructor: TileDeconstructor::new(),
+            sonic,
+            panels: PanelsState::default(),
+            hud: HudState::default(),
+            lockscreen: LockscreenState::default(),
+            recents: RecentsState::default(),
+            dialer: DialerState::default(),
+            ime: ImeState::default(),
+            settings: SettingsState::default(),
+            app_search_query: String::new(),
+            fps: 60.0,
+            touch_pointer: TouchPointerState::new(),
+            wireframe: WireframeLaunchState::new(),
+            xray: XrayState::default(),
+            magnetic_edge: MagneticEdgeState::default(),
+            carbon_pie: CarbonPieState::default(),
+            app_viewport: AppViewportState::default(),
+            layout: Box::new(HoneycombLayout),
+            hits: Vec::new(),
+            last_pointer: (0.0, 0.0),
+            pointer_down: None,
+            nonius_drag_start: None,
+            pill_scrub_offset: 0.0,
+            settings_drag_prev_y: None,
+            settings_scrolled: false,
+        }
+    }
+
+    pub fn set_layout(&mut self, layout: Box<dyn ShellLayout>) {
+        self.layout = layout;
+    }
+
+    /// Updates the dynamic logical viewport size (in dp) for live Android surfaces.
+    pub fn set_logical_size(&mut self, width_dp: f32, height_dp: f32) {
+        let w = width_dp.max(320.0);
+        let h = height_dp.max(320.0);
+        self.config.custom_logical_size = Some((w, h));
+        self.config.viewport = if w.min(h) >= 600.0 {
+            ViewportPreset::Tablet
+        } else if w > h {
+            ViewportPreset::PhoneLandscape
+        } else {
+            ViewportPreset::PhonePortrait
+        };
+    }
+
+    pub fn layout_metrics(&self) -> LayoutMetrics {
+        self.layout
+            .compute_metrics(self.config.viewport, &self.config)
+    }
+
+    pub fn palette(&self) -> Palette {
+        self.config.theme.palette()
+    }
+
+    pub fn navigate_to(&mut self, target: ShellScreen) {
+        if self.screen == target && self.pending_screen.is_none() {
+            return;
+        }
+        self.ime.visible = false;
+        self.pending_screen = Some(target);
+        self.deconstructor.trigger(self.config.motion_mode);
+        self.sonic.emit(SonicCue::TileDeconstruct);
+    }
+
+    pub fn trigger_screen_switch(&mut self) {
+        let next = match self.pending_screen.unwrap_or(self.screen) {
+            ShellScreen::Aod => ShellScreen::Lockscreen,
+            ShellScreen::Lockscreen => ShellScreen::Homescreen,
+            ShellScreen::Homescreen => ShellScreen::AppDrawer,
+            ShellScreen::AppDrawer => ShellScreen::Dialer,
+            ShellScreen::Dialer => ShellScreen::Settings,
+            ShellScreen::Settings => ShellScreen::Recents,
+            ShellScreen::Recents => ShellScreen::AppViewport,
+            ShellScreen::AppViewport => ShellScreen::Homescreen,
+        };
+        self.navigate_to(next);
+    }
+
+    pub fn toggle_notifications(&mut self) {
+        let opened = self
+            .panels
+            .toggle(ActivePanel::NotificationCenter, self.config.motion_mode);
+        self.sonic.emit(if opened {
+            SonicCue::PanelOpen
+        } else {
+            SonicCue::PanelClose
+        });
+    }
+
+    pub fn toggle_quick_settings(&mut self) {
+        let opened = self
+            .panels
+            .toggle(ActivePanel::QuickSettings, self.config.motion_mode);
+        self.sonic.emit(if opened {
+            SonicCue::PanelOpen
+        } else {
+            SonicCue::PanelClose
+        });
+    }
+
+    pub fn cycle_sound_profile(&mut self) {
+        self.config.sound_profile = self.config.sound_profile.next();
+        self.sonic.set_profile(self.config.sound_profile);
+        self.sonic.emit(SonicCue::PillTap);
+        self.hud
+            .show("SONIC", self.config.sound_profile.label(), None);
+    }
+
+    pub fn lock(&mut self, backend: &mut dyn SystemBackend) {
+        backend.send(BridgeCommand::Lock);
+        self.panels.close(self.config.motion_mode);
+        self.ime.visible = false;
+        self.lockscreen.pin_open = false;
+        self.lockscreen.clear_pin();
+        self.navigate_to(ShellScreen::Lockscreen);
+    }
+
+    pub fn tick(&mut self, dt_sec: f32, backend: &mut dyn SystemBackend) {
+        self.aura_bg.charging = backend.state().battery.charging;
+        self.aura_bg.oled_mode = if self.screen == ShellScreen::Aod {
+            if self.config.screensaver_active {
+                0.72
+            } else {
+                1.0
+            }
+        } else {
+            0.0
+        };
+        self.aura_bg.tick(dt_sec, self.config.motion_mode);
+        self.touch_pointer.tick(dt_sec);
+        self.wireframe.tick(dt_sec);
+        self.xray.tick(dt_sec);
+        self.panels.tick(dt_sec);
+        self.hud.tick(dt_sec);
+        self.recents.tick(dt_sec);
+        backend.tick(dt_sec);
+        if backend.state().locked
+            && !matches!(self.screen, ShellScreen::Lockscreen | ShellScreen::Aod)
+            && self.pending_screen.is_none()
+        {
+            self.screen = ShellScreen::Lockscreen;
+        }
+        if self.deconstructor.tick(dt_sec)
+            && let Some(next) = self.pending_screen.take()
+        {
+            self.screen = next;
+        }
+    }
+
+    pub fn handle_text_input(&mut self, ch: char) {
+        if self.panels.replying_notif_id.is_some() {
+            self.panels.reply_buffer.push(ch);
+            self.sonic.emit(SonicCue::KeyClick);
+        } else if self.screen == ShellScreen::Lockscreen
+            && self.lockscreen.pin_open
+            && ch.is_ascii_digit()
+        {
+            self.lockscreen.push_pin_digit(ch);
+            self.sonic.emit(SonicCue::PinDigit);
+        } else if self.screen == ShellScreen::AppDrawer {
+            self.app_search_query.push(ch);
+            self.sonic.emit(SonicCue::KeyClick);
+        } else if self.screen == ShellScreen::Settings && self.settings.search_focused {
+            self.settings.search_query.push(ch);
+            self.sonic.emit(SonicCue::KeyClick);
+        } else if self.screen == ShellScreen::Dialer {
+            self.dialer.number_buffer.push(ch);
+            self.sonic.emit(SonicCue::DialTone(ch));
+        }
+    }
+
+    pub fn handle_backspace(&mut self) {
+        if self.panels.replying_notif_id.is_some() {
+            self.panels.reply_buffer.pop();
+        } else if self.screen == ShellScreen::Lockscreen && self.lockscreen.pin_open {
+            self.lockscreen.pin_buffer.pop();
+        } else if self.screen == ShellScreen::AppDrawer {
+            self.app_search_query.pop();
+        } else if self.screen == ShellScreen::Settings && self.settings.search_focused {
+            self.settings.search_query.pop();
+        } else if self.screen == ShellScreen::Dialer {
+            self.dialer.number_buffer.pop();
+        }
+    }
+
+    pub fn handle_enter(&mut self, backend: &mut dyn SystemBackend) {
+        if self.screen == ShellScreen::Lockscreen && self.lockscreen.pin_open {
+            self.submit_pin(backend);
+        } else if let Some(id) = self.panels.replying_notif_id {
+            let text = std::mem::take(&mut self.panels.reply_buffer);
+            backend.send(BridgeCommand::ReplyNotification { id, text });
+            self.panels.replying_notif_id = None;
+            self.ime.visible = false;
+            self.sonic.emit(SonicCue::NotificationChime);
+        } else if self.screen == ShellScreen::AppDrawer {
+            self.exec_thumb_cli(backend);
+        } else if self.screen == ShellScreen::Dialer && !self.dialer.number_buffer.is_empty() {
+            let num = self.dialer.number_buffer.clone();
+            backend.send(BridgeCommand::DialNumber(num));
+            self.ime.visible = false;
+            self.sonic.emit(SonicCue::CallConnect);
+        }
+    }
+
+    fn submit_pin(&mut self, backend: &mut dyn SystemBackend) {
+        let pin = self.lockscreen.pin_buffer.clone();
+        backend.send(BridgeCommand::VerifyPin(pin));
+        if !backend.state().locked {
+            self.lockscreen.clear_pin();
+            self.lockscreen.pin_open = false;
+            self.sonic.emit(SonicCue::LockscreenUnlock);
+            self.navigate_to(ShellScreen::Homescreen);
+        } else {
+            self.lockscreen.pin_buffer.clear();
+            self.lockscreen.pin_error = true;
+            self.sonic.emit(SonicCue::PinError);
+        }
+    }
+
+    fn exec_thumb_cli(&mut self, backend: &mut dyn SystemBackend) {
+        let cmd = self.app_search_query.trim().to_string();
+        if let Some(rest) = cmd.strip_prefix('>') {
+            let body = rest.trim().to_ascii_lowercase();
+            let parts: Vec<&str> = body.split_whitespace().collect();
+            match parts.first().copied() {
+                Some("hz") => {
+                    if let Some(hz) = parts.get(1).and_then(|s| s.parse::<u32>().ok()) {
+                        backend.send(BridgeCommand::SetRefreshRate(hz));
+                        self.hud.show("DISPLAY", format!("{hz} HZ"), None);
+                    }
+                }
+                Some("bt") => {
+                    let cur = backend.state().network.bluetooth_enabled;
+                    backend.send(BridgeCommand::SetBluetooth(!cur));
+                    self.hud
+                        .show("BLUETOOTH", if !cur { "ON" } else { "OFF" }, None);
+                }
+                Some("wifi") => {
+                    let cur = backend.state().network.wifi_enabled;
+                    backend.send(BridgeCommand::SetWifi(!cur));
+                    self.hud
+                        .show("WI-FI", if !cur { "ON" } else { "OFF" }, None);
+                }
+                Some("torch") => {
+                    let cur = backend.state().flashlight;
+                    backend.send(BridgeCommand::SetFlashlight(!cur));
+                    self.hud
+                        .show("TORCH", if !cur { "ON" } else { "OFF" }, None);
+                }
+                Some("aod") => {
+                    self.config.screensaver_active = false;
+                    self.navigate_to(ShellScreen::Aod);
+                }
+                Some("saver") => {
+                    self.config.screensaver_active = true;
+                    self.navigate_to(ShellScreen::Aod);
+                }
+                Some("xray") => {
+                    self.xray.toggle(self.config.motion_mode);
+                }
+                Some("theme") => {
+                    self.config.theme = self.config.theme.next();
+                    self.hud.show("THEME", self.config.theme.label(), None);
+                }
+                Some("clear") => {
+                    self.app_search_query.clear();
+                }
+                _ => {
+                    self.hud.show("CLI", "UNKNOWN CMD", None);
+                }
+            }
+            self.sonic.emit(SonicCue::PillTap);
+            self.app_search_query.clear();
+            self.ime.visible = false;
+        } else if let Some(expr) = cmd.strip_prefix('=')
+            && let Some(v) = launcher::eval_thumb_calc(expr)
+        {
+            self.hud.show("CALC", format!("{v:.2}"), None);
+            self.sonic.emit(SonicCue::NotificationChime);
+        }
+    }
+
+    pub fn handle_pointer_move(&mut self, x: f32, y: f32, backend: &mut dyn SystemBackend) {
+        self.last_pointer = (x, y);
+        self.touch_pointer.on_move(x, y);
+        if let Some((start_x, start_y, action)) = self.pointer_down {
+            match action {
+                HitAction::NavPill => {
+                    self.pill_scrub_offset = (x - start_x).clamp(-24.0, 24.0);
+                    self.aura_bg.edge_tension = ((x - start_x) / 48.0).clamp(-1.0, 1.0);
+                }
+                HitAction::SetBrightness | HitAction::SetVolume | HitAction::SetTorchLevel => {
+                    if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
+                        let start_v =
+                            self.nonius_drag_start
+                                .map(|(_, _, sv)| sv)
+                                .unwrap_or(match action {
+                                    HitAction::SetBrightness => backend.state().brightness,
+                                    HitAction::SetVolume => backend.state().audio.media_volume,
+                                    HitAction::SetTorchLevel => backend.state().torch_level,
+                                    _ => 0.5,
+                                });
+                        let (v, micro) = NoniusScale::compute_drag_value(
+                            start_v,
+                            x - start_x,
+                            y - start_y,
+                            region.rect.w,
+                        );
+                        self.panels.nonius_micro_gear = if micro { Some(action) } else { None };
+                        let tag_suffix = if micro { " [1%]" } else { "" };
+                        match action {
+                            HitAction::SetBrightness => {
+                                let v = v.max(0.05);
+                                backend.send(BridgeCommand::SetBrightness(v));
+                                self.hud.show(
+                                    format!("BRIGHTNESS{tag_suffix}"),
+                                    format!("{:>3}%", (v * 100.0).round() as u32),
+                                    Some(v),
+                                );
+                            }
+                            HitAction::SetVolume => {
+                                backend.send(BridgeCommand::SetMediaVolume(v));
+                                self.hud.show(
+                                    format!("VOLUME{tag_suffix}"),
+                                    format!("{:>3}%", (v * 100.0).round() as u32),
+                                    Some(v),
+                                );
+                            }
+                            HitAction::SetTorchLevel => {
+                                let v = v.max(0.01);
+                                backend.send(BridgeCommand::SetTorchLevel(v));
+                                self.hud.show(
+                                    format!("TORCH{tag_suffix}"),
+                                    format!("{:>3}%", (v * 100.0).round() as u32),
+                                    Some(v),
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {
+                    if self.screen == ShellScreen::Settings && (y - start_y).abs() > 10.0 {
+                        let prev_y = self.settings_drag_prev_y.unwrap_or(start_y);
+                        let dy = y - prev_y;
+                        self.settings.scroll_offset =
+                            (self.settings.scroll_offset - dy).clamp(0.0, 900.0);
+                        self.settings_drag_prev_y = Some(y);
+                        self.settings_scrolled = true;
+                    }
+                }
+            }
+        } else if self.screen == ShellScreen::Settings
+            && let Some(prev_y) = self.settings_drag_prev_y
+        {
+            let dy = y - prev_y;
+            if dy.abs() > 1.0 {
+                self.settings.scroll_offset = (self.settings.scroll_offset - dy).clamp(0.0, 900.0);
+                self.settings_drag_prev_y = Some(y);
+                self.settings_scrolled = true;
+            }
+        }
+    }
+
+    pub fn handle_pointer_down(&mut self, x: f32, y: f32) {
+        self.last_pointer = (x, y);
+        self.touch_pointer.on_down(x, y);
+        self.settings_drag_prev_y = if self.screen == ShellScreen::Settings {
+            Some(y)
+        } else {
+            None
+        };
+        self.settings_scrolled = false;
+        let vw = self.config.effective_size().0;
+        self.lockscreen.last_thumb_side = if x < vw * 0.5 {
+            ThumbSide::Left
+        } else {
+            ThumbSide::Right
+        };
+        let matched = self
+            .hits
+            .iter()
+            .rev()
+            .find(|r| r.rect.contains(x, y))
+            .map(|r| r.action);
+        if let Some(action) = matched {
+            self.pointer_down = Some((x, y, action));
+            self.nonius_drag_start = Some((x, y, 0.5));
+        }
+    }
+
+    pub fn handle_pointer_up(&mut self, x: f32, y: f32, backend: &mut dyn SystemBackend) {
+        self.touch_pointer.on_up(x, y);
+        self.panels.nonius_micro_gear = None;
+        self.nonius_drag_start = None;
+        self.settings_drag_prev_y = None;
+        if self.settings_scrolled {
+            self.settings_scrolled = false;
+            self.pointer_down = None;
+            return;
+        }
+        if let Some((sx, sy, action)) = self.pointer_down {
+            if self.screen == ShellScreen::Lockscreen
+                && matches!(
+                    action,
+                    HitAction::LockscreenNextPage | HitAction::LockscreenPrevPage
+                )
+            {
+                let dx = x - sx;
+                if dx.abs() > 32.0 {
+                    self.pointer_down = None;
+                    if dx > 0.0 {
+                        self.lockscreen.prev_page();
+                    } else {
+                        self.lockscreen.next_page();
+                    }
+                    self.sonic.emit(SonicCue::TouchPulse);
+                    return;
+                }
+            }
+            if action == HitAction::NavPill {
+                let dy = sy - y;
+                let dx = (x - sx).abs();
+                self.pointer_down = None;
+                self.pill_scrub_offset = 0.0;
+                if dy > 28.0 {
+                    self.sonic.emit(SonicCue::PillSwipe);
+                    if !backend.state().locked {
+                        self.navigate_to(ShellScreen::Recents);
+                    }
+                    return;
+                }
+                if dx > 28.0 && !backend.state().locked {
+                    self.sonic.emit(SonicCue::PillSwipe);
+                    self.trigger_screen_switch();
+                    return;
+                }
+            }
+        }
+        self.pointer_down = None;
+        self.pill_scrub_offset = 0.0;
+        self.handle_click(x, y, backend);
+    }
+
+    pub fn handle_click(&mut self, x: f32, y: f32, backend: &mut dyn SystemBackend) {
+        self.last_pointer = (x, y);
+        self.aura_bg.spawn_impulse(x, y);
+
+        let matched = self
+            .hits
+            .iter()
+            .rev()
+            .find(|r| r.rect.contains(x, y))
+            .map(|r| (r.action, r.rect));
+
+        if let Some((action, rect)) = matched {
+            match action {
+                HitAction::NoOp => {}
+                HitAction::SwitchScreen => self.trigger_screen_switch(),
+                HitAction::ToggleMotion => {
+                    self.config.motion_mode = self.config.motion_mode.toggle();
+                    self.sonic.emit(SonicCue::ToggleOn);
+                    self.hud
+                        .show("MOTION", self.config.motion_mode.label(), None);
+                }
+                HitAction::CycleTheme => {
+                    self.config.theme = self.config.theme.next();
+                    self.sonic.emit(SonicCue::TouchPulse);
+                    self.hud.show("THEME", self.config.theme.label(), None);
+                }
+                HitAction::NextChapter => {
+                    self.aura_bg.next_chapter();
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleHoneycombPortrait => {
+                    self.config.honeycomb_portrait_bottom = !self.config.honeycomb_portrait_bottom;
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleNavMode => {
+                    self.config.nav_mode = self.config.nav_mode.toggle();
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::CycleSoundProfile => self.cycle_sound_profile(),
+                HitAction::CycleRefreshRate => {
+                    let next = match backend.state().telemetry.refresh_hz {
+                        60 => 90,
+                        90 => 120,
+                        _ => 60,
+                    };
+                    backend.send(BridgeCommand::SetRefreshRate(next));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::TestSonicCue => {
+                    self.sonic.emit(SonicCue::NotificationChime);
+                    self.hud
+                        .show("SONIC TEST", self.config.sound_profile.label(), None);
+                }
+                HitAction::ToggleWifi => {
+                    let cur = backend.state().network.wifi_enabled;
+                    backend.send(BridgeCommand::SetWifi(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ScanWifi => {
+                    backend.send(BridgeCommand::ScanWifi);
+                    self.hud.show("WI-FI", "SCANNING...", None);
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ConnectWifiIndex(idx) => {
+                    if let Some(net) = backend.state().network.wifi_networks.get(idx) {
+                        let ssid = net.ssid.clone();
+                        backend.send(BridgeCommand::ConnectWifi {
+                            ssid: ssid.clone(),
+                            password: String::new(),
+                        });
+                        self.hud.show("WI-FI", ssid, None);
+                        self.sonic.emit(SonicCue::NotificationChime);
+                    }
+                }
+                HitAction::ToggleBluetooth => {
+                    let cur = backend.state().network.bluetooth_enabled;
+                    backend.send(BridgeCommand::SetBluetooth(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleMobileData => {
+                    let cur = backend.state().network.mobile_data_enabled;
+                    backend.send(BridgeCommand::SetMobileData(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleHotspot => {
+                    let cur = backend.state().network.hotspot_enabled;
+                    backend.send(BridgeCommand::SetHotspot(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleAirplane => {
+                    let cur = backend.state().network.airplane_mode;
+                    backend.send(BridgeCommand::SetAirplaneMode(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleAutoRotate => {
+                    let cur = backend.state().auto_rotate;
+                    backend.send(BridgeCommand::SetAutoRotate(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleFlashlight => {
+                    let cur = backend.state().flashlight;
+                    backend.send(BridgeCommand::SetFlashlight(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleDnd => {
+                    let cur = backend.state().dnd_enabled;
+                    backend.send(BridgeCommand::SetDnd(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::SetBrightness => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.05, 1.0);
+                    backend.send(BridgeCommand::SetBrightness(v));
+                    self.sonic.emit(SonicCue::SliderTick);
+                    self.hud.show(
+                        "BRIGHTNESS",
+                        format!("{:>3}%", (v * 100.0).round() as u32),
+                        Some(v),
+                    );
+                }
+                HitAction::SetVolume => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    backend.send(BridgeCommand::SetMediaVolume(v));
+                    self.sonic.emit(SonicCue::SliderTick);
+                    self.hud.show(
+                        "VOLUME",
+                        format!("{:>3}%", (v * 100.0).round() as u32),
+                        Some(v),
+                    );
+                }
+                HitAction::SetTorchLevel => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.01, 1.0);
+                    backend.send(BridgeCommand::SetTorchLevel(v));
+                    self.sonic.emit(SonicCue::SliderTick);
+                    self.hud.show(
+                        "TORCH",
+                        format!("{:>3}%", (v * 100.0).round() as u32),
+                        Some(v),
+                    );
+                }
+                HitAction::ToggleInlineExpand(target) => {
+                    self.panels.inline_expand = if self.panels.inline_expand == Some(target) {
+                        None
+                    } else {
+                        Some(target)
+                    };
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleNotifPanel => self.toggle_notifications(),
+                HitAction::ToggleQuickSettings => self.toggle_quick_settings(),
+                HitAction::ClosePanel => {
+                    self.panels.close(self.config.motion_mode);
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::ClearNotifications => {
+                    self.panels
+                        .undo_cassette
+                        .extend(backend.state().notifications.iter().cloned());
+                    backend.send(BridgeCommand::ClearAllNotifications);
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::DismissNotif(id) => {
+                    if let Some(item) = backend
+                        .state()
+                        .notifications
+                        .iter()
+                        .find(|n| n.id == id)
+                        .cloned()
+                    {
+                        self.panels.undo_cassette.push(item);
+                    }
+                    backend.send(BridgeCommand::DismissNotification(id));
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::UndoDismissNotif => {
+                    if let Some(item) = self.panels.undo_cassette.pop() {
+                        backend.send(BridgeCommand::RestoreNotification(item));
+                        self.sonic.emit(SonicCue::NotificationChime);
+                        self.hud.show("RESTORED", "NOTIFICATION", None);
+                    }
+                }
+                HitAction::SelectNotifSilo(silo) => {
+                    self.panels.active_silo_filter = silo;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleSnoozeNotif(id) => {
+                    self.panels.snooze_open_id = if self.panels.snooze_open_id == Some(id) {
+                        None
+                    } else {
+                        Some(id)
+                    };
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::SnoozeNotif(id, mins) => {
+                    backend.send(BridgeCommand::DismissNotification(id));
+                    self.panels.snooze_open_id = None;
+                    self.sonic.emit(SonicCue::PanelClose);
+                    self.hud.show("SNOOZED", format!("{mins} MIN"), None);
+                }
+                HitAction::ToggleXrayFlap => {
+                    self.xray.toggle(self.config.motion_mode);
+                    self.sonic.emit(SonicCue::PanelOpen);
+                }
+                HitAction::ToggleCamKillSwitch => {
+                    backend.send(BridgeCommand::ToggleCamKillSwitch);
+                    self.sonic.emit(SonicCue::ToggleOff);
+                }
+                HitAction::ToggleMicKillSwitch => {
+                    backend.send(BridgeCommand::ToggleMicKillSwitch);
+                    self.sonic.emit(SonicCue::ToggleOff);
+                }
+                HitAction::ToggleGpsKillSwitch => {
+                    backend.send(BridgeCommand::ToggleGpsKillSwitch);
+                    self.sonic.emit(SonicCue::ToggleOff);
+                }
+                HitAction::ToggleCarbonPie => {
+                    self.carbon_pie.open = !self.carbon_pie.open;
+                    self.sonic.emit(SonicCue::RadialSelect);
+                }
+                HitAction::CarbonPieSelect(pie_act) => {
+                    self.carbon_pie.open = false;
+                    self.sonic.emit(SonicCue::PillTap);
+                    match pie_act {
+                        CarbonPieAction::Screenshot => {
+                            self.magnetic_edge.pin("IMG", "shot_carbon_pie.png");
+                            self.hud.show("SCREENSHOT", "PINNED TO EDGE", None);
+                        }
+                        CarbonPieAction::SplitScreen => {
+                            self.navigate_to(ShellScreen::Recents);
+                            self.hud.show("SPLIT", "SELECT PAIR", None);
+                        }
+                        CarbonPieAction::RotateLock => {
+                            let cur = backend.state().auto_rotate;
+                            backend.send(BridgeCommand::SetAutoRotate(!cur));
+                            self.hud
+                                .show("ROTATE", if !cur { "AUTO" } else { "LOCKED" }, None);
+                        }
+                        CarbonPieAction::Torch => {
+                            let cur = backend.state().flashlight;
+                            backend.send(BridgeCommand::SetFlashlight(!cur));
+                            self.hud
+                                .show("TORCH", if !cur { "ON" } else { "OFF" }, None);
+                        }
+                        CarbonPieAction::MonoFocus => {
+                            let p = self.app_viewport.profile_mut();
+                            p.mono_focus = !p.mono_focus;
+                            self.hud.show(
+                                "MONO FOCUS",
+                                if p.mono_focus { "ON" } else { "OFF" },
+                                None,
+                            );
+                        }
+                        CarbonPieAction::ToggleAod => {
+                            self.config.screensaver_active = false;
+                            self.navigate_to(ShellScreen::Aod);
+                        }
+                    }
+                }
+                HitAction::ToggleMagneticEdge => {
+                    self.magnetic_edge.expanded = !self.magnetic_edge.expanded;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::MagneticDropIndex(idx) => {
+                    if let Some(item) = self.magnetic_edge.items.get(idx).cloned() {
+                        if self.panels.replying_notif_id.is_some() {
+                            self.panels.reply_buffer.push_str(&item.payload);
+                        } else if self.screen == ShellScreen::AppDrawer {
+                            self.app_search_query.push_str(&item.payload);
+                        }
+                        self.magnetic_edge.expanded = false;
+                        self.sonic.emit(SonicCue::PillTap);
+                        self.hud.show("DROPPED", item.tag, None);
+                    }
+                }
+                HitAction::MagneticPinSample => {
+                    self.magnetic_edge.pin(
+                        "CLIP",
+                        format!("{} @ {}", self.screen.title(), backend.state().time_label),
+                    );
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::MagneticClear => {
+                    self.magnetic_edge.clear();
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::EnterAod => {
+                    self.config.screensaver_active = false;
+                    self.navigate_to(ShellScreen::Aod);
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::EnterScreensaver => {
+                    self.config.screensaver_active = true;
+                    self.navigate_to(ShellScreen::Aod);
+                    self.sonic.emit(SonicCue::PanelOpen);
+                }
+                HitAction::WakeFromAod => {
+                    self.config.screensaver_active = false;
+                    self.sonic.emit(SonicCue::LockscreenUnlock);
+                    if backend.state().locked {
+                        self.navigate_to(ShellScreen::Lockscreen);
+                    } else {
+                        self.navigate_to(ShellScreen::Homescreen);
+                    }
+                }
+                HitAction::ViewportClose => {
+                    let vp = self.layout_metrics().viewport;
+                    self.wireframe.trigger_close(
+                        Rect::new(vp.w * 0.4, vp.h * 0.4, 120.0, 66.0),
+                        self.app_viewport.active_label.clone(),
+                        self.config.motion_mode,
+                    );
+                    self.app_viewport.split_secondary_package = None;
+                    self.navigate_to(ShellScreen::Homescreen);
+                }
+                HitAction::ViewportToggleForceDark => {
+                    let p = self.app_viewport.profile_mut();
+                    p.force_dark = !p.force_dark;
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ViewportToggleClipZero => {
+                    let p = self.app_viewport.profile_mut();
+                    p.clip_zero_px = !p.clip_zero_px;
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ViewportToggleMonoFocus => {
+                    let p = self.app_viewport.profile_mut();
+                    p.mono_focus = !p.mono_focus;
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::SplitRecentIndex(idx) => {
+                    if let Some(pkg) = backend.state().recent_apps.get(idx).cloned() {
+                        if let Some(primary) = self.recents.split_primary.take() {
+                            if primary != pkg {
+                                self.app_viewport.active_package = primary;
+                                self.app_viewport.active_label = "SPLIT PAIR".to_string();
+                                self.app_viewport.split_secondary_package = Some(pkg);
+                                self.navigate_to(ShellScreen::AppViewport);
+                                self.sonic.emit(SonicCue::PillTap);
+                            }
+                        } else {
+                            self.recents.split_primary = Some(pkg);
+                            self.hud.show("SPLIT", "SELECT 2ND TILE", None);
+                            self.sonic.emit(SonicCue::TouchPulse);
+                        }
+                    }
+                }
+                HitAction::ExecThumbCli => self.exec_thumb_cli(backend),
+                HitAction::StartReplyNotif(id) => {
+                    self.panels.replying_notif_id = Some(id);
+                    self.panels.reply_buffer.clear();
+                    self.ime.visible = true;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::SendReplyNotif(id) => {
+                    let text = std::mem::take(&mut self.panels.reply_buffer);
+                    backend.send(BridgeCommand::ReplyNotification { id, text });
+                    self.panels.replying_notif_id = None;
+                    self.ime.visible = false;
+                    self.sonic.emit(SonicCue::NotificationChime);
+                }
+                HitAction::LockDevice => self.lock(backend),
+                HitAction::OpenSettings => {
+                    self.panels.close(self.config.motion_mode);
+                    self.navigate_to(ShellScreen::Settings);
+                }
+                HitAction::OpenDialer => {
+                    self.panels.close(self.config.motion_mode);
+                    self.navigate_to(ShellScreen::Dialer);
+                }
+                HitAction::OpenAppDrawer => self.navigate_to(ShellScreen::AppDrawer),
+                HitAction::OpenRecents => self.navigate_to(ShellScreen::Recents),
+                HitAction::GoHomescreen => self.navigate_to(ShellScreen::Homescreen),
+                HitAction::LaunchCamera => {
+                    backend.send(BridgeCommand::LaunchCameraSecure);
+                    self.sonic.emit(SonicCue::PillTap);
+                    self.hud.show("CAMERA", "SECURE LAUNCH", None);
+                }
+                HitAction::FocusAppSearch => {
+                    self.ime.visible = true;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ClearAppSearch => {
+                    self.app_search_query.clear();
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::LaunchAppIndex(idx) => {
+                    let q = self.app_search_query.trim().to_ascii_lowercase();
+                    let mut apps: Vec<_> = backend
+                        .state()
+                        .apps
+                        .iter()
+                        .filter(|a| q.is_empty() || a.label.to_ascii_lowercase().contains(&q))
+                        .cloned()
+                        .collect();
+                    apps.sort_by(|a, b| a.label.cmp(&b.label));
+                    if let Some(app) = apps.get(idx) {
+                        backend.send(BridgeCommand::LaunchApp(app.package.clone()));
+                        self.sonic.emit(SonicCue::PillTap);
+                        match app.package.as_str() {
+                            "org.dios.dialer" => self.navigate_to(ShellScreen::Dialer),
+                            "org.dios.settings" => self.navigate_to(ShellScreen::Settings),
+                            _ => {
+                                self.wireframe.trigger_open(
+                                    rect,
+                                    app.label.to_uppercase(),
+                                    self.config.motion_mode,
+                                );
+                                self.app_viewport.active_package = app.package.clone();
+                                self.app_viewport.active_label = app.label.to_uppercase();
+                                self.app_viewport.split_secondary_package = None;
+                                self.navigate_to(ShellScreen::AppViewport);
+                            }
+                        }
+                    }
+                }
+                HitAction::OpenRecentIndex(idx) => {
+                    if let Some(pkg) = backend.state().recent_apps.get(idx).cloned() {
+                        self.recents.focus_index(idx, self.config.motion_mode);
+                        backend.send(BridgeCommand::LaunchApp(pkg.clone()));
+                        self.sonic.emit(SonicCue::PillTap);
+                        match pkg.as_str() {
+                            "org.dios.dialer" => self.navigate_to(ShellScreen::Dialer),
+                            "org.dios.settings" => self.navigate_to(ShellScreen::Settings),
+                            _ => {
+                                self.wireframe.trigger_open(
+                                    rect,
+                                    pkg.clone(),
+                                    self.config.motion_mode,
+                                );
+                                self.app_viewport.active_package = pkg;
+                                self.app_viewport.active_label = "RECENT TASK".to_string();
+                                self.app_viewport.split_secondary_package = None;
+                                self.navigate_to(ShellScreen::AppViewport);
+                            }
+                        }
+                    }
+                }
+                HitAction::CloseRecentIndex(idx) => {
+                    if let Some(pkg) = backend.state().recent_apps.get(idx).cloned() {
+                        backend.send(BridgeCommand::CloseRecentApp(pkg));
+                        self.sonic.emit(SonicCue::PanelClose);
+                    }
+                }
+                HitAction::LockscreenPrevPage => {
+                    self.lockscreen.prev_page();
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::LockscreenNextPage => {
+                    self.lockscreen.next_page();
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::LockscreenMediaToggle => {
+                    self.lockscreen.media_playing = !self.lockscreen.media_playing;
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::LockscreenRadial(idx) => {
+                    self.sonic.emit(SonicCue::RadialSelect);
+                    match idx {
+                        0 => self.lockscreen.pin_open = true,
+                        1 => {
+                            backend.send(BridgeCommand::LaunchCameraSecure);
+                            self.hud.show("CAMERA", "SECURE LAUNCH", None);
+                        }
+                        2 => {
+                            let on = !backend.state().flashlight;
+                            backend.send(BridgeCommand::SetFlashlight(on));
+                            self.hud.show("TORCH", if on { "ON" } else { "OFF" }, None);
+                        }
+                        3 => self.hud.show("EMERGENCY", "DIALER READY", None),
+                        _ => {}
+                    }
+                }
+                HitAction::LockscreenOpenPin => {
+                    self.lockscreen.pin_open = true;
+                    self.sonic.emit(SonicCue::PanelOpen);
+                }
+                HitAction::LockscreenClosePin => {
+                    self.lockscreen.pin_open = false;
+                    self.lockscreen.clear_pin();
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::PinDigit(d) => {
+                    self.lockscreen.push_pin_digit(d);
+                    self.sonic.emit(SonicCue::PinDigit);
+                }
+                HitAction::PinClear => {
+                    self.lockscreen.clear_pin();
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::PinSubmit => self.submit_pin(backend),
+                HitAction::TriggerBiometric => {
+                    backend.send(BridgeCommand::TriggerBiometric);
+                    self.lockscreen.clear_pin();
+                    self.lockscreen.pin_open = false;
+                    self.sonic.emit(SonicCue::LockscreenUnlock);
+                    self.navigate_to(ShellScreen::Homescreen);
+                }
+                HitAction::DialerTab(tab) => {
+                    self.dialer.tab = tab;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::DialerDigit(d) => {
+                    self.dialer.number_buffer.push(d);
+                    self.sonic.emit(SonicCue::DialTone(d));
+                }
+                HitAction::DialerBackspace => {
+                    self.dialer.number_buffer.pop();
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::DialerCall => {
+                    if !self.dialer.number_buffer.is_empty() {
+                        let num = self.dialer.number_buffer.clone();
+                        backend.send(BridgeCommand::DialNumber(num));
+                        self.dialer.incall_minimized = false;
+                        self.sonic.emit(SonicCue::CallConnect);
+                    }
+                }
+                HitAction::SimulateIncomingCall => {
+                    backend.send(BridgeCommand::SimulateIncomingCall(
+                        "Ada Lovelace".to_string(),
+                    ));
+                    self.dialer.incall_minimized = false;
+                    self.sonic.emit(SonicCue::CallRing);
+                }
+                HitAction::DialRecentIndex(idx) => {
+                    if let Some(entry) = backend.state().call_log.get(idx).cloned() {
+                        backend.send(BridgeCommand::DialNumber(entry.number));
+                        self.dialer.incall_minimized = false;
+                        self.sonic.emit(SonicCue::CallConnect);
+                    }
+                }
+                HitAction::DialContactIndex(idx) => {
+                    if let Some(c) = backend.state().contacts.get(idx).cloned() {
+                        backend.send(BridgeCommand::DialNumber(c.number));
+                        self.dialer.incall_minimized = false;
+                        self.sonic.emit(SonicCue::CallConnect);
+                    }
+                }
+                HitAction::AcceptCall => {
+                    backend.send(BridgeCommand::AcceptCall);
+                    self.sonic.emit(SonicCue::CallConnect);
+                }
+                HitAction::EndCall => {
+                    backend.send(BridgeCommand::EndCall);
+                    self.dialer.incall_minimized = false;
+                    self.sonic.emit(SonicCue::CallEnd);
+                }
+                HitAction::ToggleCallMute => {
+                    backend.send(BridgeCommand::ToggleCallMute);
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleCallSpeaker => {
+                    backend.send(BridgeCommand::ToggleCallSpeaker);
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleCallBluetooth => {
+                    backend.send(BridgeCommand::ToggleCallBluetooth);
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleInCallMinimize => {
+                    self.dialer.incall_minimized = !self.dialer.incall_minimized;
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::ImeChar(ch) => self.handle_text_input(ch),
+                HitAction::ImeBackspace => {
+                    self.handle_backspace();
+                    self.sonic.emit(SonicCue::KeyClick);
+                }
+                HitAction::ImeEnter => self.handle_enter(backend),
+                HitAction::ImeToggleShift => {
+                    self.ime.toggle_shift();
+                    self.sonic.emit(SonicCue::KeyClick);
+                }
+                HitAction::ImeToggleSymbols => {
+                    self.ime.toggle_symbols();
+                    self.sonic.emit(SonicCue::KeyClick);
+                }
+                HitAction::ImeToggleSplit => {
+                    self.ime.split_tablet = !self.ime.split_tablet;
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ImePasteClipboard => {
+                    if let Some(clip) = self.ime.clipboard.first().cloned() {
+                        for ch in clip.chars() {
+                            self.handle_text_input(ch);
+                        }
+                    }
+                }
+                HitAction::ImeHide => {
+                    self.ime.visible = false;
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::SettingsSelectDomain(dom) => {
+                    self.settings.domain = dom;
+                    self.settings.compact_detail_open = true;
+                    self.settings.scroll_offset = 0.0;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::SettingsBackToList => {
+                    self.settings.compact_detail_open = false;
+                    self.sonic.emit(SonicCue::NavBack);
+                }
+                HitAction::SettingsToggleExtended => {
+                    self.settings.extended_mode = !self.settings.extended_mode;
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::SettingsToggleModified => {
+                    self.settings.modified_only = !self.settings.modified_only;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::SettingsFocusSearch => {
+                    self.settings.search_focused = true;
+                    self.ime.visible = true;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::SettingsClearSearch => {
+                    self.settings.search_query.clear();
+                    self.settings.search_focused = false;
+                    self.sonic.emit(SonicCue::KeyClick);
+                }
+                HitAction::SettingsResetKey(key) => {
+                    self.reset_setting_key(key, backend);
+                    self.sonic.emit(SonicCue::ToggleOff);
+                }
+                HitAction::SettingsResetAll => {
+                    self.reset_all_settings(backend);
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::SettingsExportToml => {
+                    let toml =
+                        export_dios_config_toml(&self.config, backend.state(), &self.app_viewport);
+                    let lines = toml.lines().count();
+                    self.settings.last_exported_toml = Some(toml);
+                    self.settings.toml_status = Some(format!("EXPORTED {lines} LINES"));
+                    self.sonic.emit(SonicCue::NotificationChime);
+                }
+                HitAction::SettingsImportToml => {
+                    if let Some(toml) = self.settings.last_exported_toml.clone() {
+                        match import_dios_config_toml(
+                            &toml,
+                            &mut self.config,
+                            &mut self.app_viewport,
+                        ) {
+                            Ok(cmds) => {
+                                let count = cmds.len();
+                                for c in cmds {
+                                    backend.send(c);
+                                }
+                                self.sonic.set_profile(self.config.sound_profile);
+                                self.settings.toml_status =
+                                    Some(format!("IMPORTED {count} PARAMS"));
+                                self.sonic.emit(SonicCue::NotificationChime);
+                            }
+                            Err(err) => {
+                                self.settings.toml_status = Some(format!("ERR: {err}"));
+                            }
+                        }
+                    } else {
+                        self.settings.toml_status = Some("EXPORT FIRST".to_string());
+                    }
+                }
+                HitAction::ToggleNfc => {
+                    let cur = backend.state().network.nfc_enabled;
+                    backend.send(BridgeCommand::SetNfc(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleVpn => {
+                    let cur = backend.state().network.vpn_active;
+                    backend.send(BridgeCommand::SetVpn(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::CycleDisplayColorProfile => {
+                    let next = backend.state().display_pro.color_profile.next();
+                    backend.send(BridgeCommand::SetDisplayColorProfile(next));
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::SetDisplayKelvin => {
+                    let norm = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    let kelvin = (3500.0 + norm * 4000.0).round() as u32;
+                    backend.send(BridgeCommand::SetDisplayKelvin(kelvin));
+                    self.sonic.emit(SonicCue::SliderTick);
+                }
+                HitAction::CycleDisplayGamma => {
+                    let next = backend.state().display_pro.gamma.next();
+                    backend.send(BridgeCommand::SetDisplayGamma(next));
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::SetHdrHeadroom => {
+                    let norm = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    let headroom = 0.5 + norm * 1.5;
+                    backend.send(BridgeCommand::SetHdrHeadroom(headroom));
+                    self.sonic.emit(SonicCue::SliderTick);
+                }
+                HitAction::ToggleTrueTone => {
+                    let cur = backend.state().display_pro.true_tone;
+                    backend.send(BridgeCommand::SetTrueTone(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleExtraDim => {
+                    let cur = backend.state().display_pro.extra_dim;
+                    backend.send(BridgeCommand::SetExtraDim(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleDcDimming => {
+                    let cur = backend.state().display_pro.dc_dimming;
+                    backend.send(BridgeCommand::SetDcDimming(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleDynamicHzPacer => {
+                    let cur = backend.state().display_pro.dynamic_hz_pacer;
+                    backend.send(BridgeCommand::SetDynamicHzPacer(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleAodEnabled => {
+                    let cur = backend.state().display_pro.aod_enabled;
+                    backend.send(BridgeCommand::SetAodEnabled(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::CycleScreenTimeout => {
+                    let next = match backend.state().display_pro.screen_timeout_sec {
+                        15 => 30,
+                        30 => 60,
+                        60 => 120,
+                        120 => 300,
+                        _ => 15,
+                    };
+                    backend.send(BridgeCommand::SetScreenTimeout(next));
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleSpatialAudio => {
+                    let cur = backend.state().audio_pro.spatial_audio;
+                    backend.send(BridgeCommand::SetSpatialAudio(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleHeadTracking => {
+                    let cur = backend.state().audio_pro.head_tracking;
+                    backend.send(BridgeCommand::SetHeadTracking(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::CycleBtCodec => {
+                    let next = backend.state().audio_pro.bt_codec.next();
+                    backend.send(BridgeCommand::SetBtCodec(next));
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleUsbDacBitPerfect => {
+                    let cur = backend.state().audio_pro.usb_dac_bit_perfect;
+                    backend.send(BridgeCommand::SetUsbDacBitPerfect(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleMultiAudioRouting => {
+                    let cur = backend.state().audio_pro.multi_audio_routing;
+                    backend.send(BridgeCommand::SetMultiAudioRouting(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::SetAppVolumeIndex(idx) => {
+                    if let Some(pkg) = backend
+                        .state()
+                        .audio_pro
+                        .app_volumes
+                        .get(idx)
+                        .map(|e| e.package.clone())
+                    {
+                        let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                        backend.send(BridgeCommand::SetAppVolume {
+                            package: pkg,
+                            volume: v,
+                        });
+                        self.sonic.emit(SonicCue::SliderTick);
+                    }
+                }
+                HitAction::CycleChargeLimit => {
+                    let next = match backend.state().power_hw.charge_limit_pct {
+                        100 => 80,
+                        80 => 85,
+                        85 => 90,
+                        _ => 100,
+                    };
+                    backend.send(BridgeCommand::SetChargeLimit(next));
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleSlowCharge => {
+                    let cur = backend.state().power_hw.slow_charge;
+                    backend.send(BridgeCommand::SetSlowCharge(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::ToggleBypassCharging => {
+                    let cur = backend.state().power_hw.bypass_charging;
+                    backend.send(BridgeCommand::SetBypassCharging(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::CyclePerfProfile => {
+                    let next = backend.state().power_hw.perf_profile.next();
+                    backend.send(BridgeCommand::SetPerfProfile(next));
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::CycleDeviceMode => {
+                    let next = backend.state().device_mode.next();
+                    self.apply_device_mode(next, backend);
+                    self.sonic.emit(SonicCue::NotificationChime);
+                }
+                HitAction::ToggleNotifLedPulse => {
+                    let cur = backend.state().sensors_hw.notif_led_pulse;
+                    backend.send(BridgeCommand::SetNotifLedPulse(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::CycleBackTap2x => {
+                    let next = backend.state().sensors_hw.back_tap_2x.next();
+                    backend.send(BridgeCommand::SetBackTap2x(next));
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleFlipToShhh => {
+                    let cur = backend.state().sensors_hw.flip_to_shhh;
+                    backend.send(BridgeCommand::SetFlipToShhh(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::TogglePocketGuard => {
+                    let cur = backend.state().sensors_hw.pocket_guard;
+                    backend.send(BridgeCommand::SetPocketGuard(!cur));
+                    self.sonic.emit(SonicCue::ToggleOn);
+                }
+                HitAction::SetHapticStrength => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    backend.send(BridgeCommand::SetHapticStrength(v));
+                    self.sonic.emit(SonicCue::SliderTick);
+                }
+                HitAction::NavBack => {
+                    self.sonic.emit(SonicCue::NavBack);
+                    if self.ime.visible {
+                        self.ime.visible = false;
+                    } else if self.panels.active != ActivePanel::None {
+                        self.panels.close(self.config.motion_mode);
+                    } else if self.screen == ShellScreen::Settings
+                        && self.settings.compact_detail_open
+                    {
+                        self.settings.compact_detail_open = false;
+                    } else if !backend.state().locked && self.screen != ShellScreen::Homescreen {
+                        self.navigate_to(ShellScreen::Homescreen);
+                    }
+                }
+                HitAction::NavPill => {
+                    self.sonic.emit(SonicCue::PillTap);
+                    self.ime.visible = false;
+                    if self.panels.active != ActivePanel::None {
+                        self.panels.close(self.config.motion_mode);
+                    } else if !backend.state().locked {
+                        self.navigate_to(ShellScreen::Homescreen);
+                    }
+                }
+                HitAction::NavContextSlot => {
+                    self.sonic.emit(SonicCue::TouchPulse);
+                    if self.screen == ShellScreen::AppDrawer
+                        || self.panels.replying_notif_id.is_some()
+                    {
+                        self.ime.toggle();
+                    } else if !backend.state().locked {
+                        self.navigate_to(ShellScreen::Recents);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn render(&mut self, canvas: &mut Canvas, backend: &dyn SystemBackend) {
+        let metrics = self.layout_metrics();
+        canvas.reset(metrics.viewport.w, metrics.viewport.h);
+        self.hits.clear();
+
+        let pal = self.palette();
+        let state = backend.state();
+        let vp = (metrics.viewport.w, metrics.viewport.h);
+
+        let active_screen = if self.screen == ShellScreen::Aod {
+            ShellScreen::Aod
+        } else if state.locked {
+            ShellScreen::Lockscreen
+        } else {
+            self.screen
+        };
+
+        if active_screen == ShellScreen::Aod {
+            let drift = self.aura_bg.burn_in_drift();
+            render_aod(
+                canvas,
+                &pal,
+                &metrics,
+                state,
+                drift,
+                self.config.screensaver_active,
+                &mut self.hits,
+            );
+            render_edge_telemetry(canvas, &pal, metrics.viewport, state);
+            self.render_touch_pointer(canvas, &pal);
+            return;
+        }
+
+        match active_screen {
+            ShellScreen::Aod => {}
+            ShellScreen::Lockscreen => {
+                let xf0 = self
+                    .deconstructor
+                    .transform_for(0, metrics.content_area, vp);
+                let xf1 = self
+                    .deconstructor
+                    .transform_for(1, metrics.content_area, vp);
+                render_lockscreen(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    &self.lockscreen,
+                    [xf0, xf1],
+                    &mut self.hits,
+                );
+                canvas.clear_tile_transform();
+            }
+            ShellScreen::Homescreen => {
+                render_homescreen(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    &self.deconstructor,
+                    &mut self.hits,
+                );
+            }
+            ShellScreen::AppDrawer => {
+                render_app_drawer(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    &self.app_search_query,
+                    &mut self.hits,
+                );
+            }
+            ShellScreen::Recents => {
+                render_recents(canvas, &pal, &metrics, state, &self.recents, &mut self.hits);
+            }
+            ShellScreen::Dialer => {
+                render_dialer(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
+            }
+            ShellScreen::Settings => {
+                render_settings(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    &self.config,
+                    state,
+                    &self.settings,
+                    &self.app_viewport,
+                    self.aura_bg.current_chapter_name(),
+                    &mut self.hits,
+                );
+            }
+            ShellScreen::AppViewport => {
+                render_app_viewport(canvas, &pal, &metrics, &self.app_viewport, &mut self.hits);
+            }
+        }
+
+        if state.call.phase != CallPhase::Idle {
+            render_incall_overlay(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
+        }
+
+        let bar_ctx = SystemBarContext {
+            nav_mode: self.config.nav_mode,
+            ime_visible: self.ime.visible,
+            notif_open: self.panels.active == ActivePanel::NotificationCenter,
+            qs_open: self.panels.active == ActivePanel::QuickSettings,
+            xray_open: self.xray.open,
+            pie_open: self.carbon_pie.open,
+            pill_hover: false,
+            pill_scrub_offset: self.pill_scrub_offset,
+        };
+        if active_screen == ShellScreen::Lockscreen {
+            render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+        } else {
+            render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+        }
+        render_active_panel(canvas, &pal, &metrics, state, &self.panels, &mut self.hits);
+        render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
+        render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
+        render_magnetic_edge(canvas, &pal, &metrics, &self.magnetic_edge, &mut self.hits);
+        render_dios_ime(
+            canvas,
+            &pal,
+            &metrics,
+            self.config.viewport,
+            &self.ime,
+            &mut self.hits,
+        );
+        render_wireframe_overlay(canvas, &pal, metrics.viewport, &self.wireframe);
+        render_edge_telemetry(canvas, &pal, metrics.viewport, state);
+        render_hud(canvas, &pal, &metrics, &self.hud);
+        self.render_touch_pointer(canvas, &pal);
+    }
+
+    /// Applies a `DeviceMode` with all system-wide mode side-effects.
+    pub fn apply_device_mode(&mut self, mode: DeviceMode, backend: &mut dyn SystemBackend) {
+        backend.send(BridgeCommand::SetDeviceMode(mode));
+        match mode {
+            DeviceMode::Normal => {
+                self.config.theme = ThemeId::Gray100;
+                backend.send(BridgeCommand::SetDnd(false));
+                backend.send(BridgeCommand::SetExtraDim(false));
+                backend.send(BridgeCommand::SetSlowCharge(false));
+                backend.send(BridgeCommand::SetBypassCharging(false));
+                backend.send(BridgeCommand::SetAodEnabled(true));
+                backend.send(BridgeCommand::SetPerfProfile(
+                    dios_ipc::PerfProfile::Balanced,
+                ));
+                self.app_viewport.profile_mut().mono_focus = false;
+            }
+            DeviceMode::Dnd => {
+                backend.send(BridgeCommand::SetDnd(true));
+            }
+            DeviceMode::Bedtime => {
+                self.config.theme = ThemeId::Gray100;
+                backend.send(BridgeCommand::SetExtraDim(true));
+                backend.send(BridgeCommand::SetDnd(true));
+                backend.send(BridgeCommand::SetSlowCharge(true));
+                backend.send(BridgeCommand::SetAodEnabled(false));
+                backend.send(BridgeCommand::SetNotifLedStrength(1));
+            }
+            DeviceMode::Focus => {
+                self.app_viewport.profile_mut().mono_focus = true;
+            }
+            DeviceMode::Gaming => {
+                backend.send(BridgeCommand::SetBypassCharging(true));
+                backend.send(BridgeCommand::SetRefreshRate(
+                    backend.state().hw_caps.max_refresh_hz.max(120),
+                ));
+                backend.send(BridgeCommand::SetPerfProfile(
+                    dios_ipc::PerfProfile::Performance,
+                ));
+            }
+            DeviceMode::Cinema => {
+                backend.send(BridgeCommand::SetDisplayColorProfile(
+                    dios_ipc::DisplayColorProfile::Hdr10,
+                ));
+                backend.send(BridgeCommand::SetSpatialAudio(true));
+            }
+        }
+    }
+
+    /// Resets a single modified setting key back to its factory default.
+    pub fn reset_setting_key(&mut self, key: SettingKey, backend: &mut dyn SystemBackend) {
+        match key {
+            SettingKey::Theme => self.config.theme = ThemeId::Gray100,
+            SettingKey::MotionMode => self.config.motion_mode = MotionMode::Expressive,
+            SettingKey::NavMode => self.config.nav_mode = NavMode::TwoButtonHybrid,
+            SettingKey::HoneycombBottom => self.config.honeycomb_portrait_bottom = false,
+            SettingKey::SoundProfile => {
+                self.config.sound_profile = SoundProfile::IbmSonic;
+                self.sonic.set_profile(SoundProfile::IbmSonic);
+            }
+            SettingKey::Kelvin => backend.send(BridgeCommand::SetDisplayKelvin(6500)),
+            SettingKey::ExtraDim => backend.send(BridgeCommand::SetExtraDim(false)),
+            SettingKey::DcDimming => backend.send(BridgeCommand::SetDcDimming(false)),
+            SettingKey::ScreenTimeout => backend.send(BridgeCommand::SetScreenTimeout(60)),
+            SettingKey::ChargeLimit => backend.send(BridgeCommand::SetChargeLimit(100)),
+            SettingKey::SlowCharge => backend.send(BridgeCommand::SetSlowCharge(false)),
+            SettingKey::BypassCharging => backend.send(BridgeCommand::SetBypassCharging(false)),
+            SettingKey::NotifLedPulse => backend.send(BridgeCommand::SetNotifLedPulse(false)),
+            SettingKey::DeviceMode => self.apply_device_mode(DeviceMode::Normal, backend),
+            _ => {}
+        }
+    }
+
+    /// Resets all modified settings back to factory defaults.
+    pub fn reset_all_settings(&mut self, backend: &mut dyn SystemBackend) {
+        self.apply_device_mode(DeviceMode::Normal, backend);
+        self.config.motion_mode = MotionMode::Expressive;
+        self.config.nav_mode = NavMode::TwoButtonHybrid;
+        self.config.honeycomb_portrait_bottom = false;
+        self.config.sound_profile = SoundProfile::IbmSonic;
+        self.sonic.set_profile(SoundProfile::IbmSonic);
+        backend.send(BridgeCommand::SetDisplayKelvin(6500));
+        backend.send(BridgeCommand::SetExtraDim(false));
+        backend.send(BridgeCommand::SetDcDimming(false));
+        backend.send(BridgeCommand::SetScreenTimeout(60));
+        backend.send(BridgeCommand::SetChargeLimit(100));
+        backend.send(BridgeCommand::SetNotifLedPulse(false));
+    }
+
+    fn render_touch_pointer(&self, canvas: &mut Canvas, pal: &Palette) {
+        if !self.config.touch_pointer_enabled || !self.touch_pointer.has_visuals() {
+            return;
+        }
+        let s = self.touch_pointer.scale_spring.value;
+        if s > 0.04 {
+            let half = 14.0 * s;
+            let (px, py) = self.touch_pointer.pos;
+            let (sin_a, cos_a) = self.touch_pointer.angle_rad.sin_cos();
+            let corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
+            let pts: [(f32, f32); 4] = corners
+                .map(|(lx, ly)| (px + lx * cos_a - ly * sin_a, py + lx * sin_a + ly * cos_a));
+            for i in 0..4 {
+                let a = pts[i];
+                let b = pts[(i + 1) % 4];
+                canvas.stroke_line(a.0, a.1, b.0, b.1, 1.0, pal.signal_action);
+            }
+        }
+        for shard in self.touch_pointer.shards() {
+            let (sin_a, cos_a) = shard.angle.sin_cos();
+            let dx = cos_a * shard.size;
+            let dy = sin_a * shard.size;
+            canvas.stroke_line(
+                shard.x,
+                shard.y,
+                shard.x + dx,
+                shard.y + dy,
+                1.0,
+                pal.signal_action.with_alpha_f32(shard.alpha),
+            );
+        }
+    }
+
+    /// Renders ONLY system overlay chrome (Lockscreen, Statusbar/Honeycomb-Bar,
+    /// Notification/Quick-Settings panels, InCall overlay/banner, and HUD) without
+    /// drawing Homescreen/AppDrawer/Settings underneath.
+    pub fn render_overlay(
+        &mut self,
+        canvas: &mut Canvas,
+        backend: &dyn SystemBackend,
+    ) -> OverlayCompositeState {
+        let metrics = self.layout_metrics();
+        canvas.reset(metrics.viewport.w, metrics.viewport.h);
+        self.hits.clear();
+
+        let pal = self.palette();
+        let state = backend.state();
+        let vp = (metrics.viewport.w, metrics.viewport.h);
+
+        if state.locked {
+            let xf0 = self
+                .deconstructor
+                .transform_for(0, metrics.content_area, vp);
+            let xf1 = self
+                .deconstructor
+                .transform_for(1, metrics.content_area, vp);
+            render_lockscreen(
+                canvas,
+                &pal,
+                &metrics,
+                state,
+                &self.lockscreen,
+                [xf0, xf1],
+                &mut self.hits,
+            );
+            canvas.clear_tile_transform();
+        }
+
+        let incall_active = state.call.phase != CallPhase::Idle;
+        let incall_fullscreen = incall_active
+            && !(self.dialer.incall_minimized && state.call.phase == CallPhase::Active);
+        if incall_active {
+            render_incall_overlay(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
+        }
+
+        let bar_ctx = SystemBarContext {
+            nav_mode: self.config.nav_mode,
+            ime_visible: self.ime.visible,
+            notif_open: self.panels.active == ActivePanel::NotificationCenter,
+            qs_open: self.panels.active == ActivePanel::QuickSettings,
+            xray_open: self.xray.open,
+            pie_open: self.carbon_pie.open,
+            pill_hover: false,
+            pill_scrub_offset: self.pill_scrub_offset,
+        };
+        if state.locked {
+            render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+        } else {
+            render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+        }
+        render_active_panel(canvas, &pal, &metrics, state, &self.panels, &mut self.hits);
+        render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
+        render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
+        render_edge_telemetry(canvas, &pal, metrics.viewport, state);
+        render_hud(canvas, &pal, &metrics, &self.hud);
+
+        let panel_open = self.panels.active != ActivePanel::None
+            || self.xray.is_visible()
+            || self.carbon_pie.open;
+        let opaque_background = state.locked || panel_open || incall_fullscreen;
+
+        OverlayCompositeState {
+            opaque_background,
+            interactive_fullscreen: opaque_background,
+            layers: OverlayLayerMask {
+                statusbar: metrics.status_bar.is_some(),
+                honeycomb_bar: metrics.nav_bar.h > 0.0,
+                panels: panel_open,
+                incall: incall_active,
+                lockscreen: state.locked,
+            },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dios_ipc::MockBackend;
+
+    #[test]
+    fn dialer_and_incall_lifecycle_renders_across_viewports() {
+        for vp in ViewportPreset::ALL {
+            let mut backend = MockBackend::new();
+            let mut shell = DiosShell::new(ShellConfig {
+                viewport: vp,
+                ..ShellConfig::default()
+            });
+            shell.screen = ShellScreen::Dialer;
+            let (w, h) = vp.dimensions();
+            let mut canvas = Canvas::new(w as f32, h as f32);
+
+            shell.render(&mut canvas, &backend);
+            let sim_pos = shell
+                .hits
+                .iter()
+                .find(|h| h.action == HitAction::SimulateIncomingCall)
+                .unwrap()
+                .rect
+                .center();
+            shell.handle_click(sim_pos.0, sim_pos.1, &mut backend);
+            assert_eq!(backend.state().call.phase, CallPhase::Ringing);
+
+            shell.render(&mut canvas, &backend);
+            let accept_pos = shell
+                .hits
+                .iter()
+                .find(|h| h.action == HitAction::AcceptCall)
+                .unwrap()
+                .rect
+                .center();
+            shell.handle_click(accept_pos.0, accept_pos.1, &mut backend);
+            assert_eq!(backend.state().call.phase, CallPhase::Active);
+
+            shell.render(&mut canvas, &backend);
+            let end_pos = shell
+                .hits
+                .iter()
+                .find(|h| h.action == HitAction::EndCall)
+                .unwrap()
+                .rect
+                .center();
+            shell.handle_click(end_pos.0, end_pos.1, &mut backend);
+            assert_eq!(backend.state().call.phase, CallPhase::Idle);
+        }
+    }
+
+    #[test]
+    fn dios_ime_and_responsive_settings_work_across_breakpoints() {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::Tablet,
+            ..ShellConfig::default()
+        });
+        shell.screen = ShellScreen::AppDrawer;
+        shell.ime.visible = true;
+        let mut canvas = Canvas::new(1280.0, 800.0);
+        shell.render(&mut canvas, &backend);
+
+        // Tap a character key on DIOSIME
+        let key_pos = shell
+            .hits
+            .iter()
+            .find(|h| matches!(h.action, HitAction::ImeChar('a')))
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(key_pos.0, key_pos.1, &mut backend);
+        assert_eq!(shell.app_search_query, "a");
+
+        // Switch to Settings: Tablet uses Master-Detail, PhonePortrait uses 1-column
+        shell.ime.visible = false;
+        shell.screen = ShellScreen::Settings;
+        assert!(shell.layout_metrics().is_master_detail);
+        shell.render(&mut canvas, &backend);
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::ToggleMotion)
+        );
+        shell.settings.domain = SettingsDomain::SecurityModesSystem;
+        shell.render(&mut canvas, &backend);
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::CycleDeviceMode)
+        );
+
+        shell.config.viewport = ViewportPreset::PhonePortrait;
+        assert!(!shell.layout_metrics().is_master_detail);
+        shell.render(&mut canvas, &backend);
+        let dom_pos = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::SettingsSelectDomain(SettingsDomain::PowerPerformance))
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(dom_pos.0, dom_pos.1, &mut backend);
+        assert!(shell.settings.compact_detail_open);
+    }
+
+    #[test]
+    fn settings_semantic_search_modified_diff_and_capability_gating() {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::Tablet,
+            ..ShellConfig::default()
+        });
+        shell.screen = ShellScreen::Settings;
+        let mut canvas = Canvas::new(1280.0, 800.0);
+
+        // DE/EN semantic search finds screen timeout for "display geht zu schnell aus"
+        shell.settings.search_query = "display geht zu schnell aus".to_string();
+        shell.render(&mut canvas, &backend);
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::CycleScreenTimeout)
+        );
+        shell.settings.search_query.clear();
+
+        // Device Mode Bedtime applies ExtraDim, DND, SlowCharge, AOD off
+        shell.apply_device_mode(DeviceMode::Bedtime, &mut backend);
+        assert_eq!(shell.config.theme, ThemeId::Gray100);
+        assert!(backend.state().display_pro.extra_dim);
+        assert!(backend.state().dnd_enabled);
+        assert!(backend.state().power_hw.slow_charge);
+        assert!(!backend.state().display_pro.aod_enabled);
+
+        // MODIFIED filter surfaces changed params and 1-tap reset works
+        shell.settings.modified_only = true;
+        shell.render(&mut canvas, &backend);
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::SettingsResetKey(SettingKey::ExtraDim))
+        );
+        shell.reset_all_settings(&mut backend);
+        assert_eq!(shell.config.theme, ThemeId::Gray100);
+        assert_eq!(backend.state().device_mode, DeviceMode::Normal);
+    }
+
+    #[test]
+    fn dynamic_logical_size_updates_viewport_and_metrics() {
+        let mut shell = DiosShell::default();
+
+        shell.set_logical_size(412.0, 915.0);
+        assert_eq!(shell.config.viewport, ViewportPreset::PhonePortrait);
+        let m_portrait = shell.layout_metrics();
+        assert_eq!(m_portrait.viewport.w, 412.0);
+        assert_eq!(m_portrait.viewport.h, 915.0);
+        assert!(!m_portrait.is_master_detail);
+
+        shell.set_logical_size(915.0, 412.0);
+        assert_eq!(shell.config.viewport, ViewportPreset::PhoneLandscape);
+        let m_land = shell.layout_metrics();
+        assert_eq!(m_land.viewport.w, 915.0);
+        assert!(m_land.is_master_detail);
+
+        shell.set_logical_size(1280.0, 800.0);
+        assert_eq!(shell.config.viewport, ViewportPreset::Tablet);
+        let m_tab = shell.layout_metrics();
+        assert_eq!(m_tab.nav_bar.h, 56.0);
+        assert!(m_tab.is_master_detail);
+    }
+
+    #[test]
+    fn render_overlay_tracks_transparency_and_layer_mask() {
+        let backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            ..ShellConfig::default()
+        });
+        let mut canvas = Canvas::new(390.0, 844.0);
+
+        // Unlocked, no panel, no active call -> transparent overlay over apps
+        let comp = shell.render_overlay(&mut canvas, &backend);
+        assert!(!comp.opaque_background);
+        assert!(!comp.interactive_fullscreen);
+        assert!(comp.layers.statusbar);
+        assert!(comp.layers.honeycomb_bar);
+        assert!(!comp.layers.panels);
+        assert!(!comp.layers.incall);
+        assert!(!comp.layers.lockscreen);
+
+        // Opening Quick Settings makes overlay opaque & interactive
+        shell
+            .panels
+            .toggle(ActivePanel::QuickSettings, MotionMode::Expressive);
+        let comp_panel = shell.render_overlay(&mut canvas, &backend);
+        assert!(comp_panel.opaque_background);
+        assert!(comp_panel.interactive_fullscreen);
+        assert!(comp_panel.layers.panels);
+
+        // Closing panel & locking device -> Lockscreen layer active & opaque
+        shell.panels.close(MotionMode::Reduced);
+        let locked_backend = MockBackend::new_locked();
+        let comp_locked = shell.render_overlay(&mut canvas, &locked_backend);
+        assert!(comp_locked.opaque_background);
+        assert!(comp_locked.interactive_fullscreen);
+        assert!(comp_locked.layers.lockscreen);
+    }
+
+    #[test]
+    fn task11_precision_features_render_across_all_viewports() {
+        for vp in ViewportPreset::ALL {
+            let mut backend = MockBackend::new();
+            let mut shell = DiosShell::new(ShellConfig {
+                viewport: vp,
+                ..ShellConfig::default()
+            });
+            let (w, h) = vp.dimensions();
+            let mut canvas = Canvas::new(w as f32, h as f32);
+
+            // 1. Cycle through all 5 palettes on Homescreen
+            for theme in ThemeId::ALL {
+                shell.config.theme = theme;
+                shell.render(&mut canvas, &backend);
+                assert!(!canvas.commands().is_empty());
+            }
+
+            // 2. Notification 3-Silos + Undo Cassette
+            shell.toggle_notifications();
+            shell.render(&mut canvas, &backend);
+            let initial_notifs = backend.state().notifications.len();
+            if let Some(drop_hit) = shell
+                .hits
+                .iter()
+                .find(|h| matches!(h.action, HitAction::DismissNotif(_)))
+                .cloned()
+            {
+                let (dx, dy) = drop_hit.rect.center();
+                shell.handle_click(dx, dy, &mut backend);
+                assert_eq!(backend.state().notifications.len(), initial_notifs - 1);
+                shell.render(&mut canvas, &backend);
+                let undo_pos = shell
+                    .hits
+                    .iter()
+                    .find(|h| h.action == HitAction::UndoDismissNotif)
+                    .unwrap()
+                    .rect
+                    .center();
+                shell.handle_click(undo_pos.0, undo_pos.1, &mut backend);
+                assert_eq!(backend.state().notifications.len(), initial_notifs);
+            }
+            shell.panels.close(MotionMode::Reduced);
+
+            // 3. Inline Quick Settings + Nonius Scale
+            shell.toggle_quick_settings();
+            shell.panels.inline_expand = Some(InlineExpand::Torch);
+            shell.render(&mut canvas, &backend);
+            assert!(
+                shell
+                    .hits
+                    .iter()
+                    .any(|h| h.action == HitAction::SetTorchLevel)
+            );
+            shell.panels.close(MotionMode::Reduced);
+
+            // 4. Thumb CLI (>hz 90 & =128*2)
+            shell.screen = ShellScreen::AppDrawer;
+            shell.app_search_query = ">hz 90".to_string();
+            shell.handle_enter(&mut backend);
+            assert_eq!(backend.state().telemetry.refresh_hz, 90);
+            shell.app_search_query = "=128*2".to_string();
+            shell.render(&mut canvas, &backend);
+
+            // 5. Hardware X-Ray Flap, Carbon-Pie, Magnetic Edge, AOD & AppViewport
+            shell.xray.toggle(MotionMode::Reduced);
+            shell.carbon_pie.open = true;
+            shell.magnetic_edge.expanded = true;
+            shell.render(&mut canvas, &backend);
+            assert!(
+                shell
+                    .hits
+                    .iter()
+                    .any(|h| h.action == HitAction::ToggleCamKillSwitch)
+            );
+            shell.xray.close(MotionMode::Reduced);
+            shell.carbon_pie.open = false;
+            shell.magnetic_edge.expanded = false;
+
+            shell.screen = ShellScreen::Aod;
+            shell.render(&mut canvas, &backend);
+            assert!(
+                shell
+                    .hits
+                    .iter()
+                    .any(|h| h.action == HitAction::WakeFromAod)
+            );
+
+            shell.screen = ShellScreen::AppViewport;
+            shell.render(&mut canvas, &backend);
+            assert!(
+                shell
+                    .hits
+                    .iter()
+                    .any(|h| h.action == HitAction::ViewportToggleMonoFocus)
+            );
+        }
+    }
+}

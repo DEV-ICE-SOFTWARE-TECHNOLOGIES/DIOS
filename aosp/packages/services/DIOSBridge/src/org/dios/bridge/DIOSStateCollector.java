@@ -1,0 +1,695 @@
+package org.dios.bridge;
+
+import android.app.KeyguardManager;
+import android.app.NotificationManager;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.database.Cursor;
+import android.hardware.Sensor;
+import android.hardware.SensorManager;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.hardware.display.DisplayManager;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.media.Spatializer;
+import android.net.ConnectivityManager;
+import android.net.LocalSocket;
+import android.net.LocalSocketAddress;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.wifi.WifiInfo;
+import android.net.wifi.WifiManager;
+import android.nfc.NfcAdapter;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.provider.CallLog;
+import android.provider.ContactsContract;
+import android.provider.Settings;
+import android.telephony.SignalStrength;
+import android.telephony.TelephonyManager;
+import android.view.Display;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * Reads live Android system state (Clock, Battery, Wi-Fi, BT, Audio, Brightness,
+ * Keyguard, Launchable Apps, Contacts/CallLog, and `/proc` telemetry) without
+ * crashing if optional runtime permissions are absent.
+ */
+public final class DIOSStateCollector {
+    private final Context context;
+    private volatile boolean torchEnabled;
+    private volatile float torchLevel = 0.65f;
+    private String torchCameraId;
+    private volatile boolean steplessTorchSupported;
+    private volatile boolean dimmedLedSupported;
+    private long prevCpuTotal;
+    private long prevCpuIdle;
+    private boolean procSwapsUnavailable;
+
+    public final DIOSBridgeProtocol.DisplayProRecord displayProState =
+            new DIOSBridgeProtocol.DisplayProRecord();
+    public final DIOSBridgeProtocol.AudioProRecord audioProState =
+            new DIOSBridgeProtocol.AudioProRecord();
+    public final DIOSBridgeProtocol.PowerHwRecord powerHwState =
+            new DIOSBridgeProtocol.PowerHwRecord();
+    public final DIOSBridgeProtocol.SensorsHwRecord sensorsHwState =
+            new DIOSBridgeProtocol.SensorsHwRecord();
+    public volatile String deviceMode = "Normal";
+    public volatile boolean vpnActive;
+    public volatile String privateDns = "AUTO";
+
+    public DIOSStateCollector(Context context) {
+        this.context = context.getApplicationContext();
+        registerTorchCallback();
+    }
+
+    public String getTorchCameraId() {
+        return torchCameraId;
+    }
+
+    public boolean isTorchEnabled() {
+        return torchEnabled;
+    }
+
+    private void registerTorchCallback() {
+        try {
+            CameraManager cm = context.getSystemService(CameraManager.class);
+            if (cm == null) {
+                return;
+            }
+            for (String id : cm.getCameraIdList()) {
+                CameraCharacteristics chars = cm.getCameraCharacteristics(id);
+                Boolean hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE);
+                Integer lensFacing = chars.get(CameraCharacteristics.LENS_FACING);
+                if (Boolean.TRUE.equals(hasFlash)
+                        && (torchCameraId == null
+                        || (lensFacing != null
+                        && lensFacing == CameraCharacteristics.LENS_FACING_BACK))) {
+                    torchCameraId = id;
+                }
+            }
+            cm.registerTorchCallback(new CameraManager.TorchCallback() {
+                @Override
+                public void onTorchModeChanged(String cameraId, boolean enabled) {
+                    if (cameraId.equals(torchCameraId)) {
+                        torchEnabled = enabled;
+                    }
+                }
+            }, null);
+            if (torchCameraId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                CameraCharacteristics chars = cm.getCameraCharacteristics(torchCameraId);
+                Integer maxLvl = chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
+                if (maxLvl != null && maxLvl > 1) {
+                    steplessTorchSupported = true;
+                    dimmedLedSupported = true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    public float getTorchLevel() {
+        return torchLevel;
+    }
+
+    public void setTorchLevel(float level) {
+        this.torchLevel = Math.max(0.01f, Math.min(1.0f, level));
+    }
+
+    public DIOSBridgeProtocol.StateSnapshot collect(
+            List<DIOSBridgeProtocol.NotificationRecord> notifications,
+            DIOSBridgeProtocol.CallSnapshot callSnapshot,
+            List<String> recentApps
+    ) {
+        DIOSBridgeProtocol.StateSnapshot s = new DIOSBridgeProtocol.StateSnapshot();
+
+        Date now = new Date();
+        s.timeLabel = new SimpleDateFormat("HH:mm", Locale.US).format(now);
+        s.dateLabel = new SimpleDateFormat("EEE dd MMM", Locale.US)
+                .format(now)
+                .toUpperCase(Locale.US);
+
+        collectKeyguardAndDisplay(s);
+        collectBattery(s);
+        collectNetwork(s);
+        collectAudio(s);
+        collectApps(s);
+        collectContactsAndCalls(s);
+
+        s.notifications.addAll(notifications);
+        s.recentApps.addAll(recentApps);
+
+        s.call.phase = callSnapshot.phase;
+        s.call.peerLabel = callSnapshot.peerLabel;
+        s.call.durationSec = callSnapshot.durationSec;
+        s.call.muted = callSnapshot.muted;
+        s.call.speaker = callSnapshot.speaker;
+        s.call.bluetoothAudio = callSnapshot.bluetoothAudio;
+        s.call.dtmfDigits = callSnapshot.dtmfDigits;
+        s.call.minimized = callSnapshot.minimized;
+
+        s.telemetry.cpuPercent = readCpuPercent();
+        int[] memMb = readMemMb();
+        s.telemetry.ramUsedMb = memMb[0];
+        s.telemetry.ramTotalMb = memMb[1];
+        s.telemetry.refreshHz = readRefreshHz();
+        s.telemetry.zramEnabled = readZramEnabled();
+
+        collectHwCapabilitiesAndProState(s);
+        return s;
+    }
+
+    public DIOSBridgeProtocol.TelemetryRecord collectTelemetryOnly() {
+        DIOSBridgeProtocol.TelemetryRecord t = new DIOSBridgeProtocol.TelemetryRecord();
+        t.cpuPercent = readCpuPercent();
+        int[] memMb = readMemMb();
+        t.ramUsedMb = memMb[0];
+        t.ramTotalMb = memMb[1];
+        t.refreshHz = readRefreshHz();
+        t.zramEnabled = readZramEnabled();
+        return t;
+    }
+
+    private void collectKeyguardAndDisplay(DIOSBridgeProtocol.StateSnapshot s) {
+        DIOSBridgeHub hub = DIOSBridgeHub.getIfCreated();
+        Boolean keyguardOverride = hub != null ? hub.getKeyguardLockedOverride() : null;
+        if (keyguardOverride != null) {
+            s.locked = keyguardOverride;
+        } else {
+            try {
+                KeyguardManager km = context.getSystemService(KeyguardManager.class);
+                s.locked = km != null && km.isKeyguardLocked();
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            int rawBrightness = Settings.System.getInt(
+                    context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 192);
+            s.brightness = Math.max(0.05f, Math.min(1.0f, rawBrightness / 255.0f));
+        } catch (Exception ignored) {
+        }
+        try {
+            s.autoRotate = Settings.System.getInt(
+                    context.getContentResolver(), Settings.System.ACCELEROMETER_ROTATION, 1) == 1;
+        } catch (Exception ignored) {
+        }
+        try {
+            NotificationManager nm = context.getSystemService(NotificationManager.class);
+            if (nm != null) {
+                int filter = nm.getCurrentInterruptionFilter();
+                s.dndEnabled = filter != NotificationManager.INTERRUPTION_FILTER_ALL;
+            }
+        } catch (Exception ignored) {
+        }
+        s.flashlight = torchEnabled;
+        s.torchLevel = torchLevel;
+        s.vpnActive = vpnActive;
+        s.privateDns = privateDns;
+        s.deviceMode = deviceMode;
+        try {
+            int timeoutMs = Settings.System.getInt(
+                    context.getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT, 60000);
+            synchronized (displayProState) {
+                displayProState.screenTimeoutSec = Math.max(15, timeoutMs / 1000);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void collectBattery(DIOSBridgeProtocol.StateSnapshot s) {
+        try {
+            Intent intent = context.registerReceiver(
+                    null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (intent != null) {
+                int level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, 100);
+                int scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                s.batteryPercent = scale > 0 ? Math.max(0, Math.min(100, (level * 100) / scale)) : 100;
+                int status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                s.batteryCharging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == BatteryManager.BATTERY_STATUS_FULL;
+                int tempTenths = intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 250);
+                s.batteryTempC = tempTenths / 10.0f;
+                int voltageMv = intent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
+                BatteryManager bm = context.getSystemService(BatteryManager.class);
+                if (bm != null && voltageMv > 0) {
+                    int currentUa = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW);
+                    float watts = Math.abs((currentUa / 1_000_000.0f) * (voltageMv / 1000.0f));
+                    s.batteryWattageW = watts;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void collectNetwork(DIOSBridgeProtocol.StateSnapshot s) {
+        try {
+            s.airplaneMode = Settings.Global.getInt(
+                    context.getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1;
+        } catch (Exception ignored) {
+        }
+        try {
+            WifiManager wm = context.getSystemService(WifiManager.class);
+            if (wm != null) {
+                s.wifiEnabled = wm.isWifiEnabled();
+                if (s.wifiEnabled) {
+                    WifiInfo info = wm.getConnectionInfo();
+                    if (info != null && info.getSSID() != null) {
+                        String ssid = info.getSSID().replace("\"", "");
+                        if (!ssid.isEmpty() && !"<unknown ssid>".equalsIgnoreCase(ssid)) {
+                            s.wifiSsid = ssid;
+                        }
+                    }
+                    if (s.wifiSsid == null) {
+                        ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
+                        if (cm != null) {
+                            Network net = cm.getActiveNetwork();
+                            NetworkCapabilities caps = net != null ? cm.getNetworkCapabilities(net) : null;
+                            if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                                s.wifiSsid = "WI-FI CONNECTED";
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            BluetoothManager bm = context.getSystemService(BluetoothManager.class);
+            BluetoothAdapter adapter = bm != null ? bm.getAdapter() : BluetoothAdapter.getDefaultAdapter();
+            s.bluetoothEnabled = adapter != null && adapter.isEnabled();
+        } catch (Exception ignored) {
+        }
+        try {
+            TelephonyManager tm = context.getSystemService(TelephonyManager.class);
+            if (tm != null) {
+                String op = tm.getNetworkOperatorName();
+                s.simCarrier = op != null && !op.isEmpty() ? op : "NO SIM";
+                s.mobileDataEnabled = tm.isDataEnabled();
+                SignalStrength ss = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                        ? tm.getSignalStrength()
+                        : null;
+                if (ss != null) {
+                    s.signalBars = Math.max(0, Math.min(4, ss.getLevel()));
+                }
+                s.cellularType = s.mobileDataEnabled ? "LTE/5G" : "";
+            }
+        } catch (Exception ignored) {
+            if (s.simCarrier.isEmpty()) {
+                s.simCarrier = "NO SIM";
+            }
+        }
+        s.wifiNetworks.addAll(DIOSPlatformHooks.get().getWifiNetworks(context));
+        s.btDevices.addAll(DIOSPlatformHooks.get().getBondedBluetoothDevices(context));
+    }
+
+    private void collectAudio(DIOSBridgeProtocol.StateSnapshot s) {
+        try {
+            AudioManager am = context.getSystemService(AudioManager.class);
+            if (am != null) {
+                int maxMusic = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                int curMusic = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+                s.mediaVolume = curMusic / (float) maxMusic;
+                int maxCall = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL));
+                int curCall = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
+                s.callVolume = curCall / (float) maxCall;
+                s.audioMuted = curMusic == 0 || am.isStreamMute(AudioManager.STREAM_MUSIC);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void collectApps(DIOSBridgeProtocol.StateSnapshot s) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            Intent intent = new Intent(Intent.ACTION_MAIN, null);
+            intent.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> resolved = pm.queryIntentActivities(intent, 0);
+            Set<String> seen = new HashSet<>();
+            List<DIOSBridgeProtocol.AppRecord> list = new ArrayList<>();
+            for (ResolveInfo ri : resolved) {
+                if (ri.activityInfo == null) {
+                    continue;
+                }
+                String pkg = ri.activityInfo.packageName;
+                if (pkg == null || pkg.equals(context.getPackageName()) || !seen.add(pkg)) {
+                    continue;
+                }
+                CharSequence labelCs = ri.loadLabel(pm);
+                String label = labelCs != null ? labelCs.toString() : pkg;
+                DIOSBridgeProtocol.AppRecord app = new DIOSBridgeProtocol.AppRecord();
+                app.pkg = pkg;
+                app.label = label;
+                String lower = label.toLowerCase(Locale.US);
+                app.pinned = lower.contains("phone")
+                        || lower.contains("dialer")
+                        || lower.contains("settings")
+                        || lower.contains("camera")
+                        || lower.contains("browser");
+                list.add(app);
+            }
+            list.sort((a, b) -> a.label.compareToIgnoreCase(b.label));
+            s.apps.addAll(list);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void collectContactsAndCalls(DIOSBridgeProtocol.StateSnapshot s) {
+        try (Cursor c = context.getContentResolver().query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                new String[]{
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        ContactsContract.CommonDataKinds.Phone.NUMBER,
+                        ContactsContract.CommonDataKinds.Phone.STARRED
+                },
+                null, null,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC")) {
+            if (c != null) {
+                int count = 0;
+                while (c.moveToNext() && count < 40) {
+                    DIOSBridgeProtocol.ContactRecord rec = new DIOSBridgeProtocol.ContactRecord();
+                    rec.name = nonNull(c.getString(0));
+                    rec.number = nonNull(c.getString(1));
+                    rec.favorite = c.getInt(2) != 0;
+                    if (!rec.number.isEmpty()) {
+                        s.contacts.add(rec);
+                        count++;
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        try (Cursor c = context.getContentResolver().query(
+                CallLog.Calls.CONTENT_URI,
+                new String[]{
+                        CallLog.Calls.CACHED_NAME,
+                        CallLog.Calls.NUMBER,
+                        CallLog.Calls.DATE,
+                        CallLog.Calls.TYPE
+                },
+                null, null,
+                CallLog.Calls.DATE + " DESC")) {
+            if (c != null) {
+                SimpleDateFormat fmt = new SimpleDateFormat("HH:mm", Locale.US);
+                int count = 0;
+                while (c.moveToNext() && count < 20) {
+                    DIOSBridgeProtocol.CallLogRecord rec = new DIOSBridgeProtocol.CallLogRecord();
+                    String number = nonNull(c.getString(1));
+                    String name = nonNull(c.getString(0));
+                    rec.name = name.isEmpty() ? number : name;
+                    rec.number = number;
+                    long ts = c.getLong(2);
+                    rec.timestamp = ts > 0 ? fmt.format(new Date(ts)) : "--:--";
+                    rec.missed = c.getInt(3) == CallLog.Calls.MISSED_TYPE;
+                    s.callLog.add(rec);
+                    count++;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private float readCpuPercent() {
+        // Query diosd over /dev/socket/diosd to avoid SELinux proc_stat denials on platform_app.
+        try (LocalSocket sock = new LocalSocket()) {
+            sock.connect(new LocalSocketAddress(
+                    "/dev/socket/diosd", LocalSocketAddress.Namespace.FILESYSTEM));
+            sock.setSoTimeout(250);
+            byte[] req = "{\"cmd\":\"GetTelemetry\"}".getBytes(StandardCharsets.UTF_8);
+            byte[] hdr = new byte[]{
+                    (byte) ((req.length >>> 24) & 0xFF),
+                    (byte) ((req.length >>> 16) & 0xFF),
+                    (byte) ((req.length >>> 8) & 0xFF),
+                    (byte) (req.length & 0xFF)
+            };
+            OutputStream os = sock.getOutputStream();
+            os.write(hdr);
+            os.write(req);
+            os.flush();
+            InputStream is = sock.getInputStream();
+            byte[] respHdr = new byte[4];
+            if (is.read(respHdr) == 4) {
+                int len = ((respHdr[0] & 0xFF) << 24)
+                        | ((respHdr[1] & 0xFF) << 16)
+                        | ((respHdr[2] & 0xFF) << 8)
+                        | (respHdr[3] & 0xFF);
+                if (len > 0 && len < 65536) {
+                    byte[] body = new byte[len];
+                    int off = 0;
+                    while (off < len) {
+                        int n = is.read(body, off, len - off);
+                        if (n < 0) break;
+                        off += n;
+                    }
+                    String json = new String(body, 0, off, StandardCharsets.UTF_8);
+                    int idx = json.indexOf("\"cpu_percent\":");
+                    if (idx >= 0) {
+                        int start = idx + "\"cpu_percent\":".length();
+                        int end = start;
+                        while (end < json.length()) {
+                            char c = json.charAt(end);
+                            if ((c >= '0' && c <= '9') || c == '.') {
+                                end++;
+                            } else {
+                                break;
+                            }
+                        }
+                        if (end > start) {
+                            return Float.parseFloat(json.substring(start, end));
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return 0.0f;
+    }
+
+    private int[] readMemMb() {
+        int totalKb = 0;
+        int availKb = 0;
+        try (BufferedReader br = new BufferedReader(new FileReader("/proc/meminfo"))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("MemTotal:")) {
+                    totalKb = parseMeminfoKb(line);
+                } else if (line.startsWith("MemAvailable:")) {
+                    availKb = parseMeminfoKb(line);
+                }
+                if (totalKb > 0 && availKb > 0) {
+                    break;
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        int totalMb = totalKb / 1024;
+        int usedMb = Math.max(0, (totalKb - availKb) / 1024);
+        return new int[]{usedMb, totalMb};
+    }
+
+    private static int parseMeminfoKb(String line) {
+        String[] parts = line.trim().split("\\s+");
+        if (parts.length >= 2) {
+            try {
+                return Integer.parseInt(parts[1]);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return 0;
+    }
+
+    private int readRefreshHz() {
+        try {
+            DisplayManager dm = context.getSystemService(DisplayManager.class);
+            if (dm != null) {
+                Display d = dm.getDisplay(Display.DEFAULT_DISPLAY);
+                if (d != null) {
+                    return Math.max(60, Math.round(d.getRefreshRate()));
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return 60;
+    }
+
+    private boolean readZramEnabled() {
+        if (procSwapsUnavailable) {
+            return false;
+        }
+        try (BufferedReader br = new BufferedReader(new FileReader("/proc/swaps"))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.contains("zram")) {
+                    return true;
+                }
+            }
+        } catch (IOException | SecurityException ignored) {
+            procSwapsUnavailable = true;
+        }
+        return false;
+    }
+
+    private void collectHwCapabilitiesAndProState(DIOSBridgeProtocol.StateSnapshot s) {
+        DIOSBridgeProtocol.HwCapabilitiesRecord caps = s.hwCaps;
+        caps.dimmedLedPulse = dimmedLedSupported;
+        caps.steplessTorch = steplessTorchSupported;
+
+        try {
+            NfcAdapter nfc = NfcAdapter.getDefaultAdapter(context);
+            s.nfcEnabled = nfc != null && nfc.isEnabled();
+        } catch (Exception ignored) {
+        }
+
+        try {
+            DisplayManager dm = context.getSystemService(DisplayManager.class);
+            Display d = dm != null ? dm.getDisplay(Display.DEFAULT_DISPLAY) : null;
+            if (d != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    caps.wideGamutP3 = d.isWideColorGamut();
+                }
+                Display.HdrCapabilities hdr = d.getHdrCapabilities();
+                caps.hdr10 = hdr != null && hdr.getSupportedHdrTypes().length > 0;
+                int maxHz = 60;
+                int minHz = 60;
+                for (Display.Mode m : d.getSupportedModes()) {
+                    int hz = Math.round(m.getRefreshRate());
+                    if (hz > maxHz) maxHz = hz;
+                    if (hz > 0 && hz < minHz) minHz = hz;
+                }
+                caps.maxRefreshHz = maxHz;
+                caps.minRefreshHz = minHz;
+                caps.ltpoDynamicHz = maxHz >= 90 && minHz < maxHz;
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            AudioManager am = context.getSystemService(AudioManager.class);
+            if (am != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S_V2) {
+                    Spatializer sp = am.getSpatializer();
+                    caps.spatialAudio = sp != null && sp.isAvailable();
+                    caps.headTracking = sp != null && sp.isHeadTrackerAvailable();
+                }
+                for (AudioDeviceInfo dev : am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+                    int t = dev.getType();
+                    if (t == AudioDeviceInfo.TYPE_USB_DEVICE || t == AudioDeviceInfo.TYPE_USB_HEADSET) {
+                        caps.usbDacConnected = true;
+                    } else if (t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                            || t == AudioDeviceInfo.TYPE_BLE_HEADSET) {
+                        CharSequence name = dev.getProductName();
+                        if (name != null && name.length() > 0) {
+                            caps.btConnectedDevice = name.toString();
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            SensorManager sm = context.getSystemService(SensorManager.class);
+            if (sm != null) {
+                boolean hasAccel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null;
+                boolean hasProx = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY) != null;
+                boolean hasLight = sm.getDefaultSensor(Sensor.TYPE_LIGHT) != null;
+                caps.trueToneSensor = hasLight;
+                caps.backTap = hasAccel;
+                caps.flipToShhh = hasAccel && hasProx;
+                caps.pocketGuard = hasProx;
+            }
+        } catch (Exception ignored) {
+        }
+
+        caps.dcDimming = anyFileExists(
+                "/sys/class/drm/card0-DSI-1/dimming",
+                "/sys/class/backlight/panel0-backlight/dc_dimming");
+        caps.chargeLimit = anyFileExists(
+                "/sys/devices/platform/google,charger/charge_stop_level",
+                "/sys/class/power_supply/battery/charge_control_limit",
+                "/sys/class/power_supply/battery/capacity");
+        caps.slowCharge = anyFileExists(
+                "/sys/class/power_supply/battery/constant_charge_current_max",
+                "/sys/class/power_supply/usb/current_max");
+        caps.bypassCharging = anyFileExists(
+                "/sys/devices/platform/google,charger/charge_disable",
+                "/sys/class/power_supply/battery/input_suspend",
+                "/sys/class/power_supply/dc");
+
+        synchronized (displayProState) {
+            s.displayPro.colorProfile = displayProState.colorProfile;
+            s.displayPro.hdrHeadroom = displayProState.hdrHeadroom;
+            s.displayPro.kelvin = displayProState.kelvin;
+            s.displayPro.gamma = displayProState.gamma;
+            s.displayPro.contrast = displayProState.contrast;
+            s.displayPro.saturation = displayProState.saturation;
+            s.displayPro.trueTone = displayProState.trueTone;
+            s.displayPro.extraDim = displayProState.extraDim;
+            s.displayPro.dcDimming = displayProState.dcDimming;
+            s.displayPro.dynamicHzPacer = displayProState.dynamicHzPacer;
+            s.displayPro.aodEnabled = displayProState.aodEnabled;
+            s.displayPro.screenTimeoutSec = displayProState.screenTimeoutSec;
+        }
+        synchronized (audioProState) {
+            s.audioPro.spatialAudio = audioProState.spatialAudio;
+            s.audioPro.headTracking = audioProState.headTracking;
+            s.audioPro.btCodec = audioProState.btCodec;
+            s.audioPro.usbDacBitPerfect = audioProState.usbDacBitPerfect;
+            s.audioPro.multiAudioRouting = audioProState.multiAudioRouting;
+            s.audioPro.appVolumes.addAll(audioProState.appVolumes);
+        }
+        synchronized (powerHwState) {
+            s.powerHw.chargeLimitPct = powerHwState.chargeLimitPct;
+            s.powerHw.slowCharge = powerHwState.slowCharge;
+            s.powerHw.bypassCharging = powerHwState.bypassCharging;
+            s.powerHw.perfProfile = powerHwState.perfProfile;
+        }
+        synchronized (sensorsHwState) {
+            s.sensorsHw.notifLedPulse = sensorsHwState.notifLedPulse;
+            s.sensorsHw.notifLedStrengthPct = sensorsHwState.notifLedStrengthPct;
+            s.sensorsHw.backTap2x = sensorsHwState.backTap2x;
+            s.sensorsHw.backTap3x = sensorsHwState.backTap3x;
+            s.sensorsHw.flipToShhh = sensorsHwState.flipToShhh;
+            s.sensorsHw.pocketGuard = sensorsHwState.pocketGuard;
+            s.sensorsHw.hapticStrength = sensorsHwState.hapticStrength;
+        }
+    }
+
+    private static boolean anyFileExists(String... paths) {
+        for (String p : paths) {
+            try {
+                if (new File(p).exists()) {
+                    return true;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
+    }
+
+    private static String nonNull(String s) {
+        return s == null ? "" : s;
+    }
+}

@@ -1,0 +1,8 @@
+rust_binary {
+    name: "diosd",
+    crate_name: "diosd",
+    edition: "2021",
+    srcs: ["src/main.rs"],
+    init_rc: ["init.diosd.rc"],
+    compile_multilib: "64",
+}

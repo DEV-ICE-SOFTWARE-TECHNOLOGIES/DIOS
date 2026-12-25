@@ -1,0 +1,688 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DIOS_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# shellcheck source=/dev/null
+source "$DIOS_ROOT/DIOS.cfg"
+if [[ -r "$DIOS_ROOT/local.cfg" ]]; then
+  # shellcheck source=/dev/null
+  source "$DIOS_ROOT/local.cfg"
+fi
+
+DRY_RUN=false
+NO_REEXEC=false
+JOBS_OVERRIDDEN=false
+ORIG_ARGS=("$@")
+
+usage() {
+  cat <<'EOF'
+Usage: DIOS-build.sh [GLOBAL OPTIONS] <COMMAND> [COMMAND OPTIONS]
+
+Global Options:
+  --dry-run                 Print commands without executing them
+  --container <name>        Override Distrobox container name (default from DIOS.cfg)
+  --lunch <target>          Override AOSP lunch target (default from DIOS.cfg)
+  -j, --jobs <count>        Override parallel build jobs (default: 16 for systemimage, 32 for components)
+  -h, --help                Show this help message
+
+Commands:
+  init                      Initialize Clean AOSP checkout in aosp-src/ and link DIOS modules
+  sync                      Sync AOSP source tree and refresh DIOS module symlinks
+  clean [--installclean|--rust]
+                            Clean AOSP build artifacts (or Rust targets with --rust)
+  build [--dev] [target...] Run Soong build (default: systemimage with -j16, -Xmx3g);
+                            --dev sets WITH_DEXPREOPT=false for fast dev GSIs
+                            (component fast-build: DIOSBridge DIOSShell diosd DIOSFallbackThemeOverlay with -j32, -Xmx4g)
+  package [--input <img >] [--output-dir <dir>]
+                            Convert sparse image (simg2img) -> xz -T0 -9e + SHA-256
+  dsu [--input <img>]       Fast-compress system.img (.img.gz), push via adb & launch Android DSU installer
+  deploy [--image <path>] [--slot <a|b|current>] [--reboot-bootloader] [--wipe]
+                            Flash built/packaged system image via fastboot
+EOF
+}
+
+log() {
+  printf '[DIOS-build] %s\n' "$*"
+}
+
+warn() {
+  printf '[DIOS-build] WARNING: %s\n' "$*" >&2
+}
+
+die() {
+  printf '[DIOS-build] ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+run_cmd() {
+  if [[ "$DRY_RUN" == true ]]; then
+    printf '[dry-run]'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+needs_container() {
+  if [[ -f /run/.containerenv || -f /.dockerenv ]]; then
+    return 1
+  fi
+  if [[ -r /etc/os-release ]]; then
+    local os_id=""
+    # shellcheck source=/dev/null
+    source /etc/os-release
+    os_id="${ID:-}"
+    if [[ "$os_id" == "ubuntu" ]]; then
+      return 1
+    fi
+  fi
+  return 0
+}
+
+container_exists() {
+  local target="$1"
+  distrobox list --no-color 2>/dev/null \
+    | awk -F'|' 'NR>1 {gsub(/^[ \t]+|[ \t]+$/, "", $2); if ($2 != "") print $2}' \
+    | grep -Fxq "$target"
+}
+
+maybe_delegate_container() {
+  if [[ "$NO_REEXEC" == true ]] || ! needs_container; then
+    return 0
+  fi
+
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] Host requires container delegation: distrobox enter $DIOS_DISTROBOX_NAME -- $DIOS_ROOT/scripts/DIOS-build.sh ${ORIG_ARGS[*]}"
+    NO_REEXEC=true
+    return 0
+  fi
+
+  command -v distrobox >/dev/null 2>&1 || die "distrobox is required on this host. Run ./scripts/setup-env.sh first."
+  container_exists "$DIOS_DISTROBOX_NAME" || die "Distrobox container '$DIOS_DISTROBOX_NAME' not found. Run ./scripts/setup-env.sh first."
+  exec distrobox enter "$DIOS_DISTROBOX_NAME" -- "$DIOS_ROOT/scripts/DIOS-build.sh" --no-reexec "${ORIG_ARGS[@]}"
+}
+
+link_dios_modules() {
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  local rel_paths=(
+    "device/dios/gsi"
+    "packages/services/DIOSBridge"
+    "packages/services/DIOSDaemon"
+    "packages/apps/DIOSShell"
+  )
+
+  for rel in "${rel_paths[@]}"; do
+    local src="$DIOS_ROOT/aosp/$rel"
+    local dst="$aosp_dir/$rel"
+    [[ -d "$src" ]] || die "Missing DIOS module source directory: $src"
+
+    if [[ "$DRY_RUN" == true ]]; then
+      log "[dry-run] Link $dst -> $src"
+      continue
+    fi
+
+    if [[ -L "$dst" ]]; then
+      rm -f "$dst"
+    fi
+    mkdir -p "$dst"
+    # AOSP's soong_finder does not traverse directory symlinks, so mirror
+    # the directory tree and symlink individual files (skipping target/).
+    (
+      cd "$src"
+      find . \( -name target -o -name .git \) -prune -o -type d -print | while IFS= read -r d; do
+        if [[ -L "$dst/$d" ]]; then
+          rm -f "$dst/$d"
+        fi
+        mkdir -p "$dst/$d"
+      done
+      find . \( -name target -o -name .git \) -prune -o -type f -print | while IFS= read -r f; do
+        [[ -L "$dst/$f" ]] && rm -f "$dst/$f"
+        ln -f "$src/$f" "$dst/$f" 2>/dev/null || cp -f "$src/$f" "$dst/$f"
+      done
+    )
+  done
+
+  local shell_so="$DIOS_ROOT/DIOS-UI/target/aarch64-linux-android/release/libdios_android.so"
+  local shell_jni_dst="$aosp_dir/packages/apps/DIOSShell/jni/arm64-v8a/libdios_android.so"
+  if [[ -f "$shell_so" ]]; then
+    if [[ "$DRY_RUN" == true ]]; then
+      log "[dry-run] Stage $shell_jni_dst <- $shell_so"
+    else
+      mkdir -p "$(dirname -- "$shell_jni_dst")"
+      [[ -L "$shell_jni_dst" ]] && rm -f "$shell_jni_dst"
+      ln -f "$shell_so" "$shell_jni_dst" 2>/dev/null || cp -f "$shell_so" "$shell_jni_dst"
+    fi
+  fi
+}
+
+check_disk_space() {
+  local avail_gb
+  avail_gb="$(df -BG --output=avail "$DIOS_ROOT" | awk 'NR==2 {gsub(/G/,"",$1); print $1}')"
+  if [[ -n "$avail_gb" ]] && (( avail_gb < DIOS_MIN_DISK_GB )); then
+    if [[ "$DRY_RUN" == true ]]; then
+      warn "Low disk space: ${avail_gb}G free at $DIOS_ROOT (recommended >= ${DIOS_MIN_DISK_GB}G)."
+    else
+      die "Insufficient disk space: ${avail_gb}G free, need >= ${DIOS_MIN_DISK_GB}G."
+    fi
+  fi
+}
+
+cmd_init() {
+  maybe_delegate_container
+  check_disk_space
+
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  local repo_bin
+  repo_bin="$(command -v repo || echo "$HOME/.local/bin/repo")"
+  if [[ "$DRY_RUN" == false && ! -x "$repo_bin" ]]; then
+    die "repo tool not found. Run ./scripts/setup-env.sh first."
+  fi
+
+  log "Initializing Clean AOSP ($DIOS_AOSP_BRANCH) in $aosp_dir..."
+  run_cmd mkdir -p "$aosp_dir"
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] (cd $aosp_dir && $repo_bin init -u $DIOS_AOSP_MANIFEST_URL -b $DIOS_AOSP_BRANCH --depth=1 --git-lfs)"
+  else
+    (cd "$aosp_dir" && "$repo_bin" init -u "$DIOS_AOSP_MANIFEST_URL" -b "$DIOS_AOSP_BRANCH" --depth=1 --git-lfs)
+  fi
+  link_dios_modules
+}
+
+cmd_sync() {
+  maybe_delegate_container
+
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  local repo_bin
+  repo_bin="$(command -v repo || echo "$HOME/.local/bin/repo")"
+  if [[ "$DRY_RUN" == false ]]; then
+    [[ -d "$aosp_dir/.repo" ]] || die "AOSP tree not initialized in $aosp_dir. Run 'DIOS-build.sh init' first."
+    [[ -x "$repo_bin" ]] || die "repo tool not found."
+  fi
+
+  log "Syncing AOSP tree (-j$DIOS_SYNC_JOBS)..."
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] (cd $aosp_dir && $repo_bin sync -c --no-clone-bundle --no-tags -j$DIOS_SYNC_JOBS)"
+  else
+    (cd "$aosp_dir" && "$repo_bin" sync -c --no-clone-bundle --no-tags -j"$DIOS_SYNC_JOBS")
+  fi
+  link_dios_modules
+}
+
+cmd_clean() {
+  local mode="clean"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --installclean)
+        mode="installclean"
+        shift
+        ;;
+      --rust)
+        mode="rust"
+        shift
+        ;;
+      *)
+        die "Unknown clean option: $1"
+        ;;
+    esac
+  done
+
+  if [[ "$mode" == "rust" ]]; then
+    for crate_dir in "$DIOS_ROOT/DIOS-UI" "$DIOS_ROOT/aosp/packages/services/DIOSDaemon"; do
+      if [[ -f "$crate_dir/Cargo.toml" ]]; then
+        log "Cleaning Rust targets in $crate_dir..."
+        if [[ "$DRY_RUN" == true ]]; then
+          log "[dry-run] (cd $crate_dir && cargo clean)"
+        else
+          (cd "$crate_dir" && cargo clean)
+        fi
+      fi
+    done
+    return 0
+  fi
+
+  maybe_delegate_container
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && lunch $DIOS_LUNCH_TARGET && m $mode)"
+    return 0
+  fi
+
+  if [[ -f "$aosp_dir/build/envsetup.sh" ]]; then
+    (
+      cd "$aosp_dir"
+      set +u
+      # shellcheck source=/dev/null
+      source build/envsetup.sh
+      lunch "$DIOS_LUNCH_TARGET"
+      set -u
+      m "$mode"
+    )
+  else
+    warn "build/envsetup.sh not found; removing $aosp_dir/out if present."
+    rm -rf "$aosp_dir/out"
+  fi
+}
+
+cmd_build() {
+  maybe_delegate_container
+
+  local dev_mode=false
+  local targets=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --dev)
+        dev_mode=true
+        shift
+        ;;
+      *)
+        targets+=("$1")
+        shift
+        ;;
+    esac
+  done
+  if [[ ${#targets[@]} -eq 0 ]]; then
+    targets=("$DIOS_DEFAULT_BUILD_TARGET")
+  fi
+
+  local is_full_image=false
+  for t in "${targets[@]}"; do
+    if [[ "$t" == "systemimage" ]]; then
+      is_full_image=true
+      break
+    fi
+  done
+
+  local java_opts="$DIOS_COMPONENT_JAVA_OPTS"
+  local jobs="$DIOS_COMPONENT_JOBS"
+  if [[ "$JOBS_OVERRIDDEN" == true ]]; then
+    jobs="$DIOS_BUILD_JOBS"
+  elif [[ "$is_full_image" == true ]]; then
+    jobs="$DIOS_BUILD_JOBS"
+  fi
+  if [[ "$is_full_image" == true ]]; then
+    java_opts="$DIOS_JAVA_OPTS"
+  fi
+  local make_args=("-j$jobs")
+
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  local ccache_exec
+  ccache_exec="$(command -v ccache || echo /usr/bin/ccache)"
+  local ccache_dir="$DIOS_ROOT/.ccache"
+  local ccache_slop="time_macros,include_file_mtime,include_file_ctime,file_stat_matches"
+  local dexpreopt_note=""
+  if [[ "$dev_mode" == true ]]; then
+    dexpreopt_note=" WITH_DEXPREOPT=false"
+  fi
+
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] export USE_CCACHE=1 CCACHE_EXEC=$ccache_exec CCACHE_DIR=$ccache_dir CCACHE_SLOPPINESS=$ccache_slop CCACHE_COMPRESS=1 CCACHE_COMPRESSLEVEL=3"
+    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && lunch $DIOS_LUNCH_TARGET && GOMEMLIMIT=$DIOS_GOMEMLIMIT GOGC=$DIOS_GOGC _JAVA_OPTIONS=\"$java_opts\"$dexpreopt_note m ${make_args[*]} ${targets[*]})"
+    return 0
+  fi
+
+  [[ -f "$aosp_dir/build/envsetup.sh" ]] || die "AOSP source tree missing in $aosp_dir. Run init/sync first."
+  link_dios_modules
+
+  export USE_CCACHE=1
+  export CCACHE_EXEC="$ccache_exec"
+  export CCACHE_DIR="$ccache_dir"
+  export CCACHE_SLOPPINESS="$ccache_slop"
+  export CCACHE_COMPRESS=1
+  export CCACHE_COMPRESSLEVEL=3
+
+  log "Building '${targets[*]}' for '$DIOS_LUNCH_TARGET' (args=${make_args[*]}, GOMEMLIMIT=$DIOS_GOMEMLIMIT, java=$java_opts, dev=$dev_mode)..."
+  (
+    cd "$aosp_dir"
+    set +u
+    # shellcheck source=/dev/null
+    source build/envsetup.sh
+    lunch "$DIOS_LUNCH_TARGET"
+    set -u
+    if [[ "$dev_mode" == true ]]; then
+      GOMEMLIMIT="$DIOS_GOMEMLIMIT" \
+      GOGC="$DIOS_GOGC" \
+      _JAVA_OPTIONS="$java_opts" \
+      WITH_DEXPREOPT=false \
+        m "${make_args[@]}" "${targets[@]}"
+    else
+      GOMEMLIMIT="$DIOS_GOMEMLIMIT" \
+      GOGC="$DIOS_GOGC" \
+      _JAVA_OPTIONS="$java_opts" \
+        m "${make_args[@]}" "${targets[@]}"
+    fi
+  )
+}
+
+lunch_product_name() {
+  local lunch_target="$1"
+  printf '%s\n' "${lunch_target%%-*}"
+}
+
+resolve_system_img() {
+  local product="$1"
+  local candidate="$DIOS_ROOT/aosp-src/out/target/product/$product/system.img"
+  if [[ -f "$candidate" ]]; then
+    printf '%s\n' "$candidate"
+    return 0
+  fi
+  local gsi_candidate="$DIOS_ROOT/aosp-src/out/target/product/gsi/system.img"
+  if [[ -f "$gsi_candidate" ]]; then
+    printf '%s\n' "$gsi_candidate"
+    return 0
+  fi
+  printf '%s\n' "$candidate"
+}
+
+is_sparse_image() {
+  local img="$1"
+  local magic
+  magic="$(od -An -tx1 -N4 "$img" 2>/dev/null | tr -d ' \n')"
+  [[ "$magic" == "3aff26ed" ]]
+}
+
+cmd_package() {
+  maybe_delegate_container
+
+  local product
+  product="$(lunch_product_name "$DIOS_LUNCH_TARGET")"
+  local input_img
+  input_img="$(resolve_system_img "$product")"
+  local out_dir="$DIOS_RELEASE_DIR"
+  if [[ "$out_dir" != /* ]]; then
+    out_dir="$DIOS_ROOT/$out_dir"
+  fi
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --input)
+        [[ $# -ge 2 ]] || die "--input requires a path"
+        input_img="$2"
+        shift 2
+        ;;
+      --output-dir)
+        [[ $# -ge 2 ]] || die "--output-dir requires a path"
+        out_dir="$2"
+        shift 2
+        ;;
+      *)
+        die "Unknown package option: $1"
+        ;;
+    esac
+  done
+
+  local stamp artifact_base raw_img out_xz
+  stamp="$(date +%Y%m%d-%H%M%S)"
+  artifact_base="DIOS-${product}-${stamp}"
+  raw_img="$out_dir/${artifact_base}.raw.img"
+  out_xz="$out_dir/${artifact_base}.img.xz"
+
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] mkdir -p $out_dir"
+    log "[dry-run] Inspect $input_img (simg2img if sparse) -> $raw_img"
+    log "[dry-run] xz -T0 -9e -c $raw_img > $out_xz"
+    log "[dry-run] (cd $out_dir && sha256sum ${artifact_base}.img.xz > ${artifact_base}.img.xz.sha256)"
+    return 0
+  fi
+
+  [[ -f "$input_img" ]] || die "Input image not found: $input_img"
+  command -v xz >/dev/null 2>&1 || die "xz is required for packaging."
+  mkdir -p "$out_dir"
+
+  if is_sparse_image "$input_img"; then
+    command -v simg2img >/dev/null 2>&1 || die "simg2img is required to unsparse $input_img."
+    log "Converting Android sparse image via simg2img..."
+    simg2img "$input_img" "$raw_img"
+  else
+    log "Input image is already raw; copying..."
+    cp -f "$input_img" "$raw_img"
+  fi
+
+  log "Compressing release image (xz -T0 -9e)..."
+  xz -T0 -9e -c "$raw_img" > "$out_xz"
+  rm -f "$raw_img"
+
+  (cd "$out_dir" && sha256sum "${artifact_base}.img.xz" > "${artifact_base}.img.xz.sha256")
+  log "Packaged release: $out_xz"
+}
+
+cmd_dsu() {
+  local product
+  product="$(lunch_product_name "$DIOS_LUNCH_TARGET")"
+  local input_img
+  input_img="$(resolve_system_img "$product")"
+  local adb_bin="${ADB_BIN:-$HOME/.android-sdk/platform-tools/adb}"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --input)
+        [[ $# -ge 2 ]] || die "--input requires a path"
+        input_img="$2"
+        shift 2
+        ;;
+      *)
+        die "Unknown dsu option: $1"
+        ;;
+    esac
+  done
+
+  local out_dir="$DIOS_ROOT/out"
+  local raw_img="$out_dir/dios_system.raw.img"
+  local gz_img="$out_dir/dios_system.img.gz"
+
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] Prepare raw/gz DSU image from $input_img -> $gz_img"
+    log "[dry-run] $adb_bin push $gz_img /storage/emulated/0/Download/dios_system.img.gz"
+    log "[dry-run] $adb_bin shell am start-activity -n com.android.dynsystem/com.android.dynsystem.VerificationActivity -a android.os.image.action.START_INSTALL ..."
+    return 0
+  fi
+
+  [[ -f "$input_img" ]] || die "Input image not found: $input_img"
+  [[ -x "$adb_bin" ]] || die "adb not found: $adb_bin"
+  mkdir -p "$out_dir"
+
+  if is_sparse_image "$input_img"; then
+    command -v simg2img >/dev/null 2>&1 || die "simg2img is required to unsparse $input_img."
+    log "Converting sparse image via simg2img..."
+    simg2img "$input_img" "$raw_img"
+  else
+    cp -f "$input_img" "$raw_img"
+  fi
+
+  local raw_size
+  raw_size="$(stat -c%s "$raw_img")"
+  log "Fast-compressing DSU image (raw=$raw_size bytes)..."
+  if command -v pigz >/dev/null 2>&1; then
+    pigz -1 -c "$raw_img" > "$gz_img"
+  else
+    gzip -1 -c "$raw_img" > "$gz_img"
+  fi
+
+  log "Pushing $gz_img to device..."
+  "$adb_bin" push "$gz_img" /storage/emulated/0/Download/dios_system.img.gz
+  "$adb_bin" shell am start-activity \
+    -n com.android.dynsystem/com.android.dynsystem.VerificationActivity \
+    -a android.os.image.action.START_INSTALL \
+    -d file:///storage/emulated/0/Download/dios_system.img.gz \
+    --el KEY_SYSTEM_SIZE "$raw_size" \
+    --el KEY_USERDATA_SIZE 2147483648 \
+    --ez KEY_ENABLE_WHEN_COMPLETED true
+  log "DSU installer launched on device. Confirm and tap Restart when ready."
+}
+
+cmd_deploy() {
+  local image_path=""
+  local slot=""
+  local reboot_bootloader=false
+  local wipe_data=false
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --image)
+        [[ $# -ge 2 ]] || die "--image requires a path"
+        image_path="$2"
+        shift 2
+        ;;
+      --slot)
+        [[ $# -ge 2 ]] || die "--slot requires a value (a, b, current)"
+        slot="$2"
+        shift 2
+        ;;
+      --reboot-bootloader)
+        reboot_bootloader=true
+        shift
+        ;;
+      --wipe)
+        wipe_data=true
+        shift
+        ;;
+      *)
+        die "Unknown deploy option: $1"
+        ;;
+    esac
+  done
+
+  if [[ -z "$image_path" ]]; then
+    local product
+    product="$(lunch_product_name "$DIOS_LUNCH_TARGET")"
+    image_path="$(resolve_system_img "$product")"
+  fi
+
+  if [[ -d "$HOME/.android-sdk/platform-tools" ]]; then
+    PATH="$HOME/.android-sdk/platform-tools:$PATH"
+    export PATH
+  fi
+
+  if [[ "$DRY_RUN" == true ]]; then
+    if [[ "$reboot_bootloader" == true ]]; then
+      log "[dry-run] adb reboot fastboot"
+    fi
+    log "[dry-run] fastboot devices"
+    if [[ "$image_path" == *.xz ]]; then
+      log "[dry-run] xz -dc $image_path > $DIOS_ROOT/out/tmp/deploy-system.img"
+    fi
+    if [[ -n "$slot" ]]; then
+      log "[dry-run] fastboot --slot=$slot flash system <image>"
+    else
+      log "[dry-run] fastboot flash system <image>"
+    fi
+    if [[ "$wipe_data" == true ]]; then
+      log "[dry-run] fastboot -w"
+    fi
+    return 0
+  fi
+
+  command -v fastboot >/dev/null 2>&1 || die "fastboot not found."
+  [[ -f "$image_path" ]] || die "Image not found: $image_path"
+
+  if [[ "$reboot_bootloader" == true ]]; then
+    command -v adb >/dev/null 2>&1 || die "adb not found for --reboot-bootloader."
+    adb reboot fastboot
+    sleep 3
+  fi
+
+  local flash_img="$image_path"
+  local tmp_img=""
+  if [[ "$image_path" == *.xz ]]; then
+    command -v xz >/dev/null 2>&1 || die "xz required to decompress $image_path."
+    mkdir -p "$DIOS_ROOT/out/tmp"
+    tmp_img="$DIOS_ROOT/out/tmp/deploy-system.img"
+    log "Decompressing $image_path..."
+    xz -dc "$image_path" > "$tmp_img"
+    flash_img="$tmp_img"
+  fi
+
+  local fb_devices
+  fb_devices="$(fastboot devices)"
+  [[ -n "$fb_devices" ]] || die "No fastboot device detected."
+
+  if [[ -n "$slot" ]]; then
+    fastboot "--slot=$slot" flash system "$flash_img"
+  else
+    fastboot flash system "$flash_img"
+  fi
+
+  if [[ "$wipe_data" == true ]]; then
+    fastboot -w
+  fi
+
+  if [[ -n "$tmp_img" ]]; then
+    rm -f "$tmp_img"
+  fi
+  log "Deploy complete."
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run)
+      DRY_RUN=true
+      shift
+      ;;
+    --no-reexec)
+      NO_REEXEC=true
+      shift
+      ;;
+    --container)
+      [[ $# -ge 2 ]] || die "--container requires an argument"
+      DIOS_DISTROBOX_NAME="$2"
+      shift 2
+      ;;
+    --lunch)
+      [[ $# -ge 2 ]] || die "--lunch requires an argument"
+      DIOS_LUNCH_TARGET="$2"
+      shift 2
+      ;;
+    -j|--jobs)
+      [[ $# -ge 2 ]] || die "--jobs requires an argument"
+      DIOS_BUILD_JOBS="$2"
+      JOBS_OVERRIDDEN=true
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    -*)
+      die "Unknown global option: $1"
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+[[ $# -ge 1 ]] || {
+  usage
+  exit 1
+}
+
+COMMAND="$1"
+shift
+
+case "$COMMAND" in
+  init)
+    cmd_init "$@"
+    ;;
+  sync)
+    cmd_sync "$@"
+    ;;
+  clean)
+    cmd_clean "$@"
+    ;;
+  build)
+    cmd_build "$@"
+    ;;
+  package)
+    cmd_package "$@"
+    ;;
+  dsu)
+    cmd_dsu "$@"
+    ;;
+  deploy)
+    cmd_deploy "$@"
+    ;;
+  *)
+    die "Unknown command: $COMMAND"
+    ;;
+esac
