@@ -1,21 +1,31 @@
-//! GPU `wgpu` renderer combining the procedural AURA WGSL background and 2D Carbon UI
-//! with HiDPI glyph rasterization and GPU scissor clipping.
+//! GPU `wgpu` renderer combining:
+//! - Procedural AURA WGSL background or uploaded RGBA8 wallpaper texture
+//! - 120-Hz Dual-Kawase backdrop blur pipeline (`30dp` / `34dp` / up to `75dp`)
+//! - Per-corner SDF rounded rects, squircles, anti-aliased strokes & circles
+//! - `cosmic-text` (`harfrust`/`rustybuzz` + `swash`) with dual mono + color-emoji atlases
+//! - GPU scissor clipping & RGBA8 texture/icon/snapshot store
 
-use std::collections::HashMap;
+pub mod blur;
+pub mod text;
+pub mod textures;
 
 use bytemuck::{Pod, Zeroable};
 use dios_motion::{AURA_BG_WGSL, AuraBgUniforms, TileTransform};
-use dios_tokens::{FontFace, Rect, embedded_font_bytes, line_height};
-use dios_widgets::{Canvas, DrawCmd, TextAlign};
-use fontdue::{Font, FontSettings, Metrics};
+use dios_tokens::Rect;
+use dios_widgets::{Canvas, DrawCmd, TextureId};
+
+use crate::blur::DualKawaseBlur;
+use crate::text::{CosmicTextEngine, PositionedGlyph, TextLayoutRequest};
+use crate::textures::TextureStore;
+
+pub use crate::textures::generate_warm_amber_wallpaper;
 
 const UI_2D_WGSL: &str = include_str!("shaders/ui_2d.wgsl");
-const ATLAS_SIZE: u32 = 2048;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct UiUniforms {
-    viewport: [f32; 4],
+    viewport: [f32; 4], // [logical_w, logical_h, scale_factor, 0.0]
 }
 
 #[repr(C)]
@@ -25,7 +35,8 @@ struct UiVertex {
     uv: [f32; 2],
     local: [f32; 2],
     color: [f32; 4],
-    params: [f32; 4],
+    params: [f32; 4], // [mode, half_w, half_h, stroke_w_or_squircle]
+    radii: [f32; 4],  // [tl, tr, br, bl]
 }
 
 impl UiVertex {
@@ -58,148 +69,20 @@ impl UiVertex {
                 shader_location: 4,
                 format: wgpu::VertexFormat::Float32x4,
             },
+            wgpu::VertexAttribute {
+                offset: 56,
+                shader_location: 5,
+                format: wgpu::VertexFormat::Float32x4,
+            },
         ],
     };
 }
 
-#[derive(Debug, Clone, Copy)]
-struct GlyphEntry {
-    metrics: Metrics,
-    uv_min: [f32; 2],
-    uv_max: [f32; 2],
-}
-
-struct GlyphAtlas {
-    fonts: [Font; 4],
-    cache: HashMap<(u8, u16, char), GlyphEntry>,
-    cursor_x: u32,
-    cursor_y: u32,
-    row_h: u32,
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-}
-
-impl GlyphAtlas {
-    fn new(device: &wgpu::Device) -> Self {
-        let cfg = FontSettings {
-            scale: 48.0,
-            ..FontSettings::default()
-        };
-        let fonts = [
-            Font::from_bytes(embedded_font_bytes(FontFace::PlexSansLight), cfg)
-                .expect("IBMPlexSans-Light"),
-            Font::from_bytes(embedded_font_bytes(FontFace::PlexSansRegular), cfg)
-                .expect("IBMPlexSans-Regular"),
-            Font::from_bytes(embedded_font_bytes(FontFace::PlexSansMedium), cfg)
-                .expect("IBMPlexSans-Medium"),
-            Font::from_bytes(embedded_font_bytes(FontFace::PlexMonoRegular), cfg)
-                .expect("IBMPlexMono-Regular"),
-        ];
-
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("dios_glyph_atlas"),
-            size: wgpu::Extent3d {
-                width: ATLAS_SIZE,
-                height: ATLAS_SIZE,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-        Self {
-            fonts,
-            cache: HashMap::with_capacity(1024),
-            cursor_x: 1,
-            cursor_y: 1,
-            row_h: 0,
-            texture,
-            view,
-        }
-    }
-
-    fn font(&self, face: FontFace) -> &Font {
-        &self.fonts[face.id() as usize]
-    }
-
-    fn get_or_insert(
-        &mut self,
-        queue: &wgpu::Queue,
-        face: FontFace,
-        px: f32,
-        ch: char,
-    ) -> GlyphEntry {
-        let px_key = (px * 2.0).round().clamp(12.0, 1024.0) as u16;
-        let key = (face.id(), px_key, ch);
-        if let Some(entry) = self.cache.get(&key) {
-            return *entry;
-        }
-
-        let (metrics, bitmap) = self.fonts[face.id() as usize].rasterize(ch, px);
-        let w = metrics.width as u32;
-        let h = metrics.height as u32;
-
-        if w == 0 || h == 0 {
-            let entry = GlyphEntry {
-                metrics,
-                uv_min: [0.0, 0.0],
-                uv_max: [0.0, 0.0],
-            };
-            self.cache.insert(key, entry);
-            return entry;
-        }
-
-        if self.cursor_x + w + 2 >= ATLAS_SIZE {
-            self.cursor_x = 1;
-            self.cursor_y += self.row_h + 2;
-            self.row_h = 0;
-        }
-        if self.cursor_y + h + 2 >= ATLAS_SIZE {
-            self.cache.clear();
-            self.cursor_x = 1;
-            self.cursor_y = 1;
-            self.row_h = 0;
-        }
-
-        let x = self.cursor_x;
-        let y = self.cursor_y;
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d { x, y, z: 0 },
-                aspect: wgpu::TextureAspect::All,
-            },
-            &bitmap,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(w),
-                rows_per_image: Some(h),
-            },
-            wgpu::Extent3d {
-                width: w,
-                height: h,
-                depth_or_array_layers: 1,
-            },
-        );
-
-        self.cursor_x += w + 2;
-        self.row_h = self.row_h.max(h);
-
-        let inv = 1.0 / ATLAS_SIZE as f32;
-        let entry = GlyphEntry {
-            metrics,
-            uv_min: [x as f32 * inv, y as f32 * inv],
-            uv_max: [(x + w) as f32 * inv, (y + h) as f32 * inv],
-        };
-        self.cache.insert(key, entry);
-        entry
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BatchTexture {
+    Default,
+    User(TextureId),
+    BlurOutput,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -207,6 +90,8 @@ struct DrawBatch {
     start: u32,
     end: u32,
     scissor: Option<[u32; 4]>,
+    texture: BatchTexture,
+    is_backdrop_blur: bool,
 }
 
 pub struct DiosRenderer {
@@ -217,18 +102,39 @@ pub struct DiosRenderer {
     ui_pipeline: wgpu::RenderPipeline,
     ui_uniform_buf: wgpu::Buffer,
     ui_bind_group: wgpu::BindGroup,
+    ui_tex_bgl: wgpu::BindGroupLayout,
     vertex_buf: wgpu::Buffer,
     vertex_capacity: usize,
     vertices: Vec<UiVertex>,
     batches: Vec<DrawBatch>,
+    glyph_scratch: Vec<PositionedGlyph>,
 
-    atlas: GlyphAtlas,
+    text_engine: CosmicTextEngine,
+    textures: TextureStore,
+    blur: DualKawaseBlur,
+
     scale_factor: f32,
     target_size: (u32, u32),
 }
 
 impl DiosRenderer {
+    pub fn new_with_queue(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_format: wgpu::TextureFormat,
+    ) -> Self {
+        Self::init(device, Some(queue), target_format)
+    }
+
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+        Self::init(device, None, target_format)
+    }
+
+    fn init(
+        device: &wgpu::Device,
+        queue_opt: Option<&wgpu::Queue>,
+        target_format: wgpu::TextureFormat,
+    ) -> Self {
         let bg_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("aura_bg_shader"),
             source: wgpu::ShaderSource::Wgsl(AURA_BG_WGSL.into()),
@@ -291,13 +197,24 @@ impl DiosRenderer {
             cache: None,
         });
 
-        let atlas = GlyphAtlas::new(device);
+        let text_engine = CosmicTextEngine::new(device);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("dios_atlas_sampler"),
+            label: Some("dios_linear_sampler"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
+        let blur_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("dios_blur_sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            ..Default::default()
+        });
+
         let ui_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ui_2d_shader"),
             source: wgpu::ShaderSource::Wgsl(UI_2D_WGSL.into()),
@@ -313,7 +230,7 @@ impl DiosRenderer {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -334,10 +251,33 @@ impl DiosRenderer {
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
             ],
+        });
+        let ui_tex_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("ui_2d_tex_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            }],
         });
         let ui_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ui_2d_bg"),
@@ -349,17 +289,21 @@ impl DiosRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&atlas.view),
+                    resource: wgpu::BindingResource::TextureView(&text_engine.mono_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&text_engine.color_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
             ],
         });
         let ui_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("ui_2d_layout"),
-            bind_group_layouts: &[&ui_bgl],
+            bind_group_layouts: &[&ui_bgl, &ui_tex_bgl],
             push_constant_ranges: &[],
         });
         let ui_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -388,6 +332,14 @@ impl DiosRenderer {
             cache: None,
         });
 
+        let textures = if let Some(q) = queue_opt {
+            TextureStore::new(device, q, &ui_tex_bgl)
+        } else {
+            TextureStore::new_uninitialized(device, &ui_tex_bgl)
+        };
+
+        let blur = DualKawaseBlur::new(device, target_format, blur_sampler);
+
         let vertex_capacity = 4096;
         let vertex_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ui_2d_vertices"),
@@ -403,24 +355,82 @@ impl DiosRenderer {
             ui_pipeline,
             ui_uniform_buf,
             ui_bind_group,
+            ui_tex_bgl,
             vertex_buf,
             vertex_capacity,
             vertices: Vec::with_capacity(2048),
-            batches: Vec::with_capacity(16),
-            atlas,
+            batches: Vec::with_capacity(32),
+            glyph_scratch: Vec::with_capacity(128),
+            text_engine,
+            textures,
+            blur,
             scale_factor: 1.0,
             target_size: (0, 0),
         }
     }
 
-    /// Set the HiDPI rasterization scale (`physical_px / logical_dp`) for sharp glyph rendering.
+    /// Set the HiDPI rasterization scale (`physical_px / logical_dp`) for sharp glyph & SDF AA.
     pub fn set_scale_factor(&mut self, scale_factor: f32) {
         self.scale_factor = scale_factor.clamp(0.75, 4.5);
     }
 
-    /// Set the physical render target dimensions in pixels for accurate GPU scissor clipping.
+    /// Set the physical render target dimensions in pixels for GPU scissor clipping & blur sizing.
     pub fn set_target_size(&mut self, width_px: u32, height_px: u32) {
         self.target_size = (width_px, height_px);
+    }
+
+    /// Upload an RGBA8 texture (app icon, task snapshot, overlay image) and return its handle.
+    pub fn upload_texture_rgba(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> TextureId {
+        self.textures
+            .upload_rgba(device, queue, &self.ui_tex_bgl, width, height, rgba)
+    }
+
+    /// Update an existing RGBA8 texture in place (re-creating only if dimensions changed).
+    pub fn update_texture_rgba(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        id: TextureId,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        self.textures
+            .update_rgba(device, queue, &self.ui_tex_bgl, id, (width, height), rgba);
+    }
+
+    pub fn remove_texture(&mut self, id: TextureId) {
+        self.textures.remove(id);
+    }
+
+    /// Upload & activate an RGBA8 wallpaper used as the base layer and Dual-Kawase blur source.
+    pub fn set_wallpaper_rgba(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) -> TextureId {
+        let id = self
+            .textures
+            .set_wallpaper(device, queue, &self.ui_tex_bgl, width, height, rgba);
+        if let Some(wp) = self.textures.wallpaper() {
+            self.blur.set_wallpaper_blit_view(device, &wp.view);
+        }
+        id
+    }
+
+    pub fn clear_wallpaper(&mut self) {
+        self.textures.clear_wallpaper();
+        self.blur.clear_wallpaper_blit();
     }
 
     pub fn render_frame(
@@ -434,7 +444,7 @@ impl DiosRenderer {
         self.render_overlay_frame(device, queue, target_view, bg_uniforms, canvas, true);
     }
 
-    /// Renders a frame with optional procedural AURA background.
+    /// Renders a frame with optional background (`wallpaper` or `aura_bg`) and Dual-Kawase blur.
     pub fn render_overlay_frame(
         &mut self,
         device: &wgpu::Device,
@@ -444,15 +454,35 @@ impl DiosRenderer {
         canvas: &Canvas,
         draw_background: bool,
     ) {
-        if draw_background {
+        self.textures.ensure_default_initialized(queue);
+
+        let full_w = if self.target_size.0 > 0 {
+            self.target_size.0
+        } else {
+            (canvas.width * self.scale_factor).round().max(1.0) as u32
+        };
+        let full_h = if self.target_size.1 > 0 {
+            self.target_size.1
+        } else {
+            (canvas.height * self.scale_factor).round().max(1.0) as u32
+        };
+
+        let use_wallpaper = draw_background && self.blur.wallpaper_blit_bg().is_some();
+        if draw_background && !use_wallpaper {
             queue.write_buffer(&self.bg_uniform_buf, 0, bytemuck::bytes_of(bg_uniforms));
         }
+
         let ui_uniforms = UiUniforms {
-            viewport: [canvas.width.max(1.0), canvas.height.max(1.0), 0.0, 0.0],
+            viewport: [
+                canvas.width.max(1.0),
+                canvas.height.max(1.0),
+                self.scale_factor.max(0.75),
+                0.0,
+            ],
         };
         queue.write_buffer(&self.ui_uniform_buf, 0, bytemuck::bytes_of(&ui_uniforms));
 
-        self.build_vertices(queue, canvas);
+        let max_blur_dp = self.build_vertices(queue, canvas);
         if self.vertices.len() > self.vertex_capacity {
             self.vertex_capacity = self.vertices.len().next_power_of_two();
             self.vertex_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -467,28 +497,68 @@ impl DiosRenderer {
             queue.write_buffer(&self.vertex_buf, 0, bytemuck::cast_slice(&self.vertices));
         }
 
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("dios_frame_encoder"),
-        });
-
         let clear_color = if draw_background {
             wgpu::Color::BLACK
         } else {
             wgpu::Color::TRANSPARENT
         };
 
-        let full_w = if self.target_size.0 > 0 {
-            self.target_size.0
-        } else {
-            (canvas.width * self.scale_factor).round().max(1.0) as u32
-        };
-        let full_h = if self.target_size.1 > 0 {
-            self.target_size.1
-        } else {
-            (canvas.height * self.scale_factor).round().max(1.0) as u32
-        };
+        let first_blur_batch = self.batches.iter().position(|b| b.is_backdrop_blur);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dios_frame_encoder"),
+        });
 
-        {
+        if let Some(split_idx) = first_blur_batch {
+            self.blur
+                .ensure_size(device, full_w, full_h, &self.ui_tex_bgl);
+
+            // Pass 1: Render background + pre-blur batches into offscreen scene texture.
+            if let Some(scene_view) = self.blur.scene_view() {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dios_scene_pre_blur_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: scene_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear_color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                self.draw_background(&mut pass, draw_background, use_wallpaper);
+                self.draw_batches(&mut pass, &self.batches[..split_idx], full_w, full_h);
+            }
+
+            // Pass 2: Execute 120-Hz Dual-Kawase blur pyramid.
+            let blur_px = (max_blur_dp * self.scale_factor).max(4.0);
+            self.blur.execute(queue, device, &mut encoder, blur_px);
+
+            // Pass 3: Blit sharp scene to target_view and composite blurred glass + foreground UI.
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("dios_final_composite_pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: target_view,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(clear_color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                if let Some(scene_bg) = self.blur.scene_blit_bg() {
+                    self.blur.blit_to_pass(&mut pass, scene_bg);
+                }
+                self.draw_batches(&mut pass, &self.batches[split_idx..], full_w, full_h);
+            }
+        } else {
+            // Fast single-pass render when no BackdropBlurRegion is active.
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("dios_render_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -503,35 +573,71 @@ impl DiosRenderer {
                 timestamp_writes: None,
                 occlusion_query_set: None,
             });
-
-            if draw_background {
-                pass.set_pipeline(&self.bg_pipeline);
-                pass.set_bind_group(0, &self.bg_bind_group, &[]);
-                pass.draw(0..3, 0..1);
-            }
-
-            if !self.vertices.is_empty() {
-                pass.set_pipeline(&self.ui_pipeline);
-                pass.set_bind_group(0, &self.ui_bind_group, &[]);
-                pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
-                for batch in &self.batches {
-                    if batch.end <= batch.start {
-                        continue;
-                    }
-                    if let Some([sx, sy, sw, sh]) = batch.scissor {
-                        if sw == 0 || sh == 0 {
-                            continue;
-                        }
-                        pass.set_scissor_rect(sx, sy, sw, sh);
-                    } else {
-                        pass.set_scissor_rect(0, 0, full_w, full_h);
-                    }
-                    pass.draw(batch.start..batch.end, 0..1);
-                }
-            }
+            self.draw_background(&mut pass, draw_background, use_wallpaper);
+            self.draw_batches(&mut pass, &self.batches, full_w, full_h);
         }
 
         queue.submit(std::iter::once(encoder.finish()));
+    }
+
+    fn draw_background<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        draw_background: bool,
+        use_wallpaper: bool,
+    ) {
+        if !draw_background {
+            return;
+        }
+        if use_wallpaper && let Some(wp_bg) = self.blur.wallpaper_blit_bg() {
+            self.blur.blit_to_pass(pass, wp_bg);
+        } else {
+            pass.set_pipeline(&self.bg_pipeline);
+            pass.set_bind_group(0, &self.bg_bind_group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+    }
+
+    fn draw_batches<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        batches: &[DrawBatch],
+        full_w: u32,
+        full_h: u32,
+    ) {
+        if batches.is_empty() || self.vertices.is_empty() {
+            return;
+        }
+        pass.set_pipeline(&self.ui_pipeline);
+        pass.set_bind_group(0, &self.ui_bind_group, &[]);
+        pass.set_vertex_buffer(0, self.vertex_buf.slice(..));
+        for batch in batches {
+            if batch.end <= batch.start {
+                continue;
+            }
+            let tex_bg = match batch.texture {
+                BatchTexture::Default => &self.textures.default_white_bg,
+                BatchTexture::User(id) => self
+                    .textures
+                    .get(id)
+                    .map(|t| &t.ui_bind_group)
+                    .unwrap_or(&self.textures.default_white_bg),
+                BatchTexture::BlurOutput => self
+                    .blur
+                    .output_ui_bg()
+                    .unwrap_or(&self.textures.default_white_bg),
+            };
+            pass.set_bind_group(1, tex_bg, &[]);
+            if let Some([sx, sy, sw, sh]) = batch.scissor {
+                if sw == 0 || sh == 0 {
+                    continue;
+                }
+                pass.set_scissor_rect(sx, sy, sw, sh);
+            } else {
+                pass.set_scissor_rect(0, 0, full_w, full_h);
+            }
+            pass.draw(batch.start..batch.end, 0..1);
+        }
     }
 
     fn transform_point(
@@ -561,6 +667,7 @@ impl DiosRenderer {
         uv_max: [f32; 2],
         color: [f32; 4],
         params: [f32; 4],
+        radii: [f32; 4],
         scope: Option<dios_widgets::canvas::TransformScope>,
     ) {
         let hw = rect.w * 0.5;
@@ -576,6 +683,7 @@ impl DiosRenderer {
             local: [-hw, -hh],
             color,
             params,
+            radii,
         };
         let v1 = UiVertex {
             pos: p1,
@@ -583,6 +691,7 @@ impl DiosRenderer {
             local: [hw, -hh],
             color,
             params,
+            radii,
         };
         let v2 = UiVertex {
             pos: p2,
@@ -590,6 +699,7 @@ impl DiosRenderer {
             local: [hw, hh],
             color,
             params,
+            radii,
         };
         let v3 = UiVertex {
             pos: p3,
@@ -597,6 +707,7 @@ impl DiosRenderer {
             local: [-hw, hh],
             color,
             params,
+            radii,
         };
 
         self.vertices.extend_from_slice(&[v0, v1, v2, v0, v2, v3]);
@@ -623,27 +734,51 @@ impl DiosRenderer {
         [x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0)]
     }
 
-    fn build_vertices(&mut self, queue: &wgpu::Queue, canvas: &Canvas) {
+    fn flush_batch(
+        vertices_len: usize,
+        batch_start: &mut u32,
+        batches: &mut Vec<DrawBatch>,
+        scissor: Option<[u32; 4]>,
+        texture: BatchTexture,
+        is_backdrop_blur: bool,
+    ) {
+        let cur = vertices_len as u32;
+        if cur > *batch_start {
+            batches.push(DrawBatch {
+                start: *batch_start,
+                end: cur,
+                scissor,
+                texture,
+                is_backdrop_blur,
+            });
+            *batch_start = cur;
+        }
+    }
+
+    fn build_vertices(&mut self, queue: &wgpu::Queue, canvas: &Canvas) -> f32 {
         self.vertices.clear();
         self.batches.clear();
 
         let mut clip_stack: Vec<[u32; 4]> = Vec::new();
         let mut batch_start = 0u32;
-        let scale = self.scale_factor.max(1.0);
-        let inv_scale = 1.0 / scale;
+        let mut cur_tex = BatchTexture::Default;
+        let mut cur_is_blur = false;
+        let mut max_blur_dp = 0.0f32;
+        let scale = self.scale_factor.max(0.75);
+        let cw = canvas.width.max(1.0);
+        let ch = canvas.height.max(1.0);
 
         for cmd in canvas.commands() {
             match cmd {
                 DrawCmd::PushClip(rect) => {
-                    let cur = self.vertices.len() as u32;
-                    if cur > batch_start {
-                        self.batches.push(DrawBatch {
-                            start: batch_start,
-                            end: cur,
-                            scissor: clip_stack.last().copied(),
-                        });
-                        batch_start = cur;
-                    }
+                    Self::flush_batch(
+                        self.vertices.len(),
+                        &mut batch_start,
+                        &mut self.batches,
+                        clip_stack.last().copied(),
+                        cur_tex,
+                        cur_is_blur,
+                    );
                     let mut sc = self.compute_scissor(*rect, canvas);
                     if let Some(&prev) = clip_stack.last() {
                         let nx0 = sc[0].max(prev[0]);
@@ -655,24 +790,36 @@ impl DiosRenderer {
                     clip_stack.push(sc);
                 }
                 DrawCmd::PopClip => {
-                    let cur = self.vertices.len() as u32;
-                    if cur > batch_start {
-                        self.batches.push(DrawBatch {
-                            start: batch_start,
-                            end: cur,
-                            scissor: clip_stack.last().copied(),
-                        });
-                        batch_start = cur;
-                    }
+                    Self::flush_batch(
+                        self.vertices.len(),
+                        &mut batch_start,
+                        &mut self.batches,
+                        clip_stack.last().copied(),
+                        cur_tex,
+                        cur_is_blur,
+                    );
                     clip_stack.pop();
                 }
                 DrawCmd::FillRect { rect, color, scope } => {
+                    if cur_tex != BatchTexture::Default || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = BatchTexture::Default;
+                        cur_is_blur = false;
+                    }
                     self.push_quad(
                         *rect,
                         [0.0, 0.0],
                         [0.0, 0.0],
                         color.to_linear_f32_array(),
                         [0.0, rect.w * 0.5, rect.h * 0.5, 0.0],
+                        [0.0; 4],
                         *scope,
                     );
                 }
@@ -682,12 +829,25 @@ impl DiosRenderer {
                     color,
                     scope,
                 } => {
+                    if cur_tex != BatchTexture::Default || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = BatchTexture::Default;
+                        cur_is_blur = false;
+                    }
                     self.push_quad(
                         *rect,
                         [0.0, 0.0],
                         [0.0, 0.0],
                         color.to_linear_f32_array(),
                         [1.0, rect.w * 0.5, rect.h * 0.5, *stroke_w],
+                        [0.0; 4],
                         *scope,
                     );
                 }
@@ -698,7 +858,20 @@ impl DiosRenderer {
                     color,
                     scope,
                 } => {
-                    let r = *radius + 1.0;
+                    if cur_tex != BatchTexture::Default || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = BatchTexture::Default;
+                        cur_is_blur = false;
+                    }
+                    let pad = 1.5 / scale;
+                    let r = *radius + pad;
                     let rect = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
                     self.push_quad(
                         rect,
@@ -706,6 +879,7 @@ impl DiosRenderer {
                         [0.0, 0.0],
                         color.to_linear_f32_array(),
                         [2.0, *radius, *radius, 0.0],
+                        [0.0; 4],
                         *scope,
                     );
                 }
@@ -717,7 +891,20 @@ impl DiosRenderer {
                     color,
                     scope,
                 } => {
-                    let r = *radius + *stroke_w + 1.0;
+                    if cur_tex != BatchTexture::Default || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = BatchTexture::Default;
+                        cur_is_blur = false;
+                    }
+                    let pad = 1.5 / scale;
+                    let r = *radius + *stroke_w + pad;
                     let rect = Rect::new(cx - r, cy - r, r * 2.0, r * 2.0);
                     self.push_quad(
                         rect,
@@ -725,6 +912,7 @@ impl DiosRenderer {
                         [0.0, 0.0],
                         color.to_linear_f32_array(),
                         [3.0, *radius, *radius, *stroke_w],
+                        [0.0; 4],
                         *scope,
                     );
                 }
@@ -737,6 +925,18 @@ impl DiosRenderer {
                     color,
                     scope,
                 } => {
+                    if cur_tex != BatchTexture::Default || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = BatchTexture::Default;
+                        cur_is_blur = false;
+                    }
                     let dx = x1 - x0;
                     let dy = y1 - y0;
                     let len = (dx * dx + dy * dy).sqrt().max(0.001);
@@ -749,6 +949,7 @@ impl DiosRenderer {
                     let p3 = Self::transform_point(x0 - nx, y0 - ny, *scope);
                     let col = color.to_linear_f32_array();
                     let params = [0.0, 0.0, 0.0, 0.0];
+                    let radii = [0.0; 4];
 
                     let v0 = UiVertex {
                         pos: p0,
@@ -756,6 +957,7 @@ impl DiosRenderer {
                         local: [0.0, 0.0],
                         color: col,
                         params,
+                        radii,
                     };
                     let v1 = UiVertex {
                         pos: p1,
@@ -763,6 +965,7 @@ impl DiosRenderer {
                         local: [0.0, 0.0],
                         color: col,
                         params,
+                        radii,
                     };
                     let v2 = UiVertex {
                         pos: p2,
@@ -770,6 +973,7 @@ impl DiosRenderer {
                         local: [0.0, 0.0],
                         color: col,
                         params,
+                        radii,
                     };
                     let v3 = UiVertex {
                         pos: p3,
@@ -777,8 +981,155 @@ impl DiosRenderer {
                         local: [0.0, 0.0],
                         color: col,
                         params,
+                        radii,
                     };
                     self.vertices.extend_from_slice(&[v0, v1, v2, v0, v2, v3]);
+                }
+                DrawCmd::FillRoundedRect {
+                    rect,
+                    radii,
+                    squircle,
+                    color,
+                    scope,
+                } => {
+                    if cur_tex != BatchTexture::Default || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = BatchTexture::Default;
+                        cur_is_blur = false;
+                    }
+                    self.push_quad(
+                        *rect,
+                        [0.0, 0.0],
+                        [0.0, 0.0],
+                        color.to_linear_f32_array(),
+                        [6.0, rect.w * 0.5, rect.h * 0.5, *squircle],
+                        *radii,
+                        *scope,
+                    );
+                }
+                DrawCmd::StrokeRoundedRect {
+                    rect,
+                    radii,
+                    squircle,
+                    stroke_w,
+                    color,
+                    scope,
+                } => {
+                    if cur_tex != BatchTexture::Default || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = BatchTexture::Default;
+                        cur_is_blur = false;
+                    }
+                    let mode = if *squircle > 0.001 { 10.0 } else { 7.0 };
+                    self.push_quad(
+                        *rect,
+                        [0.0, 0.0],
+                        [0.0, 0.0],
+                        color.to_linear_f32_array(),
+                        [mode, rect.w * 0.5, rect.h * 0.5, *stroke_w],
+                        *radii,
+                        *scope,
+                    );
+                }
+                DrawCmd::DrawImage {
+                    rect,
+                    texture,
+                    uv_min,
+                    uv_max,
+                    radii,
+                    tint,
+                    scope,
+                } => {
+                    let target_tex = BatchTexture::User(*texture);
+                    if cur_tex != target_tex || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = target_tex;
+                        cur_is_blur = false;
+                    }
+                    self.push_quad(
+                        *rect,
+                        *uv_min,
+                        *uv_max,
+                        tint.to_linear_f32_array(),
+                        [8.0, rect.w * 0.5, rect.h * 0.5, 0.0],
+                        *radii,
+                        *scope,
+                    );
+                }
+                DrawCmd::BackdropBlurRegion {
+                    rect,
+                    radii,
+                    blur_radius_dp,
+                    tint,
+                    secondary_tint,
+                    scope,
+                } => {
+                    Self::flush_batch(
+                        self.vertices.len(),
+                        &mut batch_start,
+                        &mut self.batches,
+                        clip_stack.last().copied(),
+                        cur_tex,
+                        cur_is_blur,
+                    );
+                    max_blur_dp = max_blur_dp.max(*blur_radius_dp);
+                    cur_tex = BatchTexture::BlurOutput;
+                    cur_is_blur = true;
+
+                    let uv_min = [rect.x / cw, rect.y / ch];
+                    let uv_max = [(rect.x + rect.w) / cw, (rect.y + rect.h) / ch];
+                    self.push_quad(
+                        *rect,
+                        uv_min,
+                        uv_max,
+                        tint.to_linear_f32_array(),
+                        [9.0, rect.w * 0.5, rect.h * 0.5, 0.0],
+                        *radii,
+                        *scope,
+                    );
+                    Self::flush_batch(
+                        self.vertices.len(),
+                        &mut batch_start,
+                        &mut self.batches,
+                        clip_stack.last().copied(),
+                        cur_tex,
+                        cur_is_blur,
+                    );
+                    cur_tex = BatchTexture::Default;
+                    cur_is_blur = false;
+
+                    if secondary_tint.a > 0 {
+                        self.push_quad(
+                            *rect,
+                            [0.0, 0.0],
+                            [0.0, 0.0],
+                            secondary_tint.to_linear_f32_array(),
+                            [6.0, rect.w * 0.5, rect.h * 0.5, 0.0],
+                            *radii,
+                            *scope,
+                        );
+                    }
                 }
                 DrawCmd::DrawText {
                     rect,
@@ -789,77 +1140,57 @@ impl DiosRenderer {
                     align,
                     scope,
                 } => {
-                    let px_logical = size.max(8.0);
-                    let px_raster = (px_logical * scale).clamp(8.0, 220.0);
-                    let text_w = {
-                        let font = self.atlas.font(*face);
-                        let mut w = 0.0f32;
-                        let mut prev: Option<char> = None;
-                        for ch in text.chars() {
-                            if let Some(p) = prev
-                                && let Some(kern) = font.horizontal_kern(p, ch, px_raster)
-                            {
-                                w += kern * inv_scale;
-                            }
-                            w += font.metrics(ch, px_raster).advance_width * inv_scale;
-                            prev = Some(ch);
-                        }
-                        w
-                    };
-                    let start_x = match align {
-                        TextAlign::Left => rect.x,
-                        TextAlign::Center => rect.x + (rect.w - text_w) * 0.5,
-                        TextAlign::Right => rect.x + rect.w - text_w,
-                    };
-                    let lh = line_height(px_logical);
-                    let baseline_y = rect.y + (rect.h - lh) * 0.5 + px_logical * 0.88;
+                    if cur_tex != BatchTexture::Default || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = BatchTexture::Default;
+                        cur_is_blur = false;
+                    }
                     let col = color.to_linear_f32_array();
-
-                    let mut pen_x = start_x;
-                    let mut prev: Option<char> = None;
-                    for ch in text.chars() {
-                        if let Some(p) = prev {
-                            let kern = self
-                                .atlas
-                                .font(*face)
-                                .horizontal_kern(p, ch, px_raster)
-                                .unwrap_or(0.0);
-                            pen_x += kern * inv_scale;
-                        }
-                        let entry = self.atlas.get_or_insert(queue, *face, px_raster, ch);
-                        let m = entry.metrics;
-                        if m.width > 0 && m.height > 0 {
-                            let gx = pen_x + m.xmin as f32 * inv_scale;
-                            let gy = baseline_y - (m.height as f32 + m.ymin as f32) * inv_scale;
-                            let grect = Rect::new(
-                                gx,
-                                gy,
-                                m.width as f32 * inv_scale,
-                                m.height as f32 * inv_scale,
-                            );
-                            self.push_quad(
-                                grect,
-                                entry.uv_min,
-                                entry.uv_max,
-                                col,
-                                [4.0, 0.0, 0.0, 0.0],
-                                *scope,
-                            );
-                        }
-                        pen_x += m.advance_width * inv_scale;
-                        prev = Some(ch);
+                    self.text_engine.layout_text(
+                        queue,
+                        TextLayoutRequest {
+                            rect: *rect,
+                            text,
+                            face: *face,
+                            size: *size,
+                            scale,
+                            align: *align,
+                        },
+                        &mut self.glyph_scratch,
+                    );
+                    for i in 0..self.glyph_scratch.len() {
+                        let g = self.glyph_scratch[i];
+                        let mode = if g.is_color { 5.0 } else { 4.0 };
+                        self.push_quad(
+                            g.rect,
+                            g.uv_min,
+                            g.uv_max,
+                            col,
+                            [mode, 0.0, 0.0, 0.0],
+                            [0.0; 4],
+                            *scope,
+                        );
                     }
                 }
             }
         }
 
-        let end = self.vertices.len() as u32;
-        if end > batch_start {
-            self.batches.push(DrawBatch {
-                start: batch_start,
-                end,
-                scissor: clip_stack.last().copied(),
-            });
-        }
+        Self::flush_batch(
+            self.vertices.len(),
+            &mut batch_start,
+            &mut self.batches,
+            clip_stack.last().copied(),
+            cur_tex,
+            cur_is_blur,
+        );
+
+        max_blur_dp
     }
 }

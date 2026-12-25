@@ -10,5 +10,5 @@ dios-tokens = { path = "../dios-tokens" }
 dios-motion = { path = "../dios-motion" }
 dios-widgets = { path = "../dios-widgets" }
 bytemuck.workspace = true
-fontdue.workspace = true
+cosmic-text.workspace = true
 wgpu.workspace = true

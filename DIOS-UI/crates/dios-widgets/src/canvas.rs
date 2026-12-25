@@ -3,6 +3,10 @@
 use dios_motion::TileTransform;
 use dios_tokens::{FontFace, Rect, Rgba};
 
+/// Opaque handle referencing a GPU-resident RGBA8 texture (wallpaper, app icon, task snapshot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TextureId(pub u32);
+
 /// Horizontal text alignment inside a bounding box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TextAlign {
@@ -55,6 +59,42 @@ pub enum DrawCmd {
         y1: f32,
         stroke_w: f32,
         color: Rgba,
+        scope: Option<TransformScope>,
+    },
+    FillRoundedRect {
+        rect: Rect,
+        /// Per-corner radii `[tl, tr, br, bl]` in logical dp.
+        radii: [f32; 4],
+        /// `0.0` = circular SDF corner, `1.0` = superellipse / squircle.
+        squircle: f32,
+        color: Rgba,
+        scope: Option<TransformScope>,
+    },
+    StrokeRoundedRect {
+        rect: Rect,
+        /// Per-corner radii `[tl, tr, br, bl]` in logical dp.
+        radii: [f32; 4],
+        /// `0.0` = circular SDF corner, `1.0` = superellipse / squircle.
+        squircle: f32,
+        stroke_w: f32,
+        color: Rgba,
+        scope: Option<TransformScope>,
+    },
+    DrawImage {
+        rect: Rect,
+        texture: TextureId,
+        uv_min: [f32; 2],
+        uv_max: [f32; 2],
+        radii: [f32; 4],
+        tint: Rgba,
+        scope: Option<TransformScope>,
+    },
+    BackdropBlurRegion {
+        rect: Rect,
+        radii: [f32; 4],
+        blur_radius_dp: f32,
+        tint: Rgba,
+        secondary_tint: Rgba,
         scope: Option<TransformScope>,
     },
     DrawText {
@@ -205,6 +245,126 @@ impl Canvas {
             let first = pts[0];
             self.stroke_line(last.0, last.1, first.0, first.1, stroke_w, color);
         }
+    }
+
+    pub fn fill_rounded_rect(&mut self, rect: Rect, radii: [f32; 4], color: Rgba) {
+        let color = self.apply_alpha(color);
+        if color.a == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        self.cmds.push(DrawCmd::FillRoundedRect {
+            rect,
+            radii,
+            squircle: 0.0,
+            color,
+            scope: self.active_scope,
+        });
+    }
+
+    pub fn fill_squircle(&mut self, rect: Rect, radius: f32, squircle: f32, color: Rgba) {
+        let color = self.apply_alpha(color);
+        if color.a == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        self.cmds.push(DrawCmd::FillRoundedRect {
+            rect,
+            radii: [radius; 4],
+            squircle: squircle.clamp(0.0, 1.0),
+            color,
+            scope: self.active_scope,
+        });
+    }
+
+    pub fn fill_pill(&mut self, rect: Rect, color: Rgba) {
+        let r = rect.w.min(rect.h) * 0.5;
+        self.fill_rounded_rect(rect, [r; 4], color);
+    }
+
+    pub fn stroke_rounded_rect(&mut self, rect: Rect, radii: [f32; 4], stroke_w: f32, color: Rgba) {
+        self.stroke_squircle(rect, radii, 0.0, stroke_w, color);
+    }
+
+    pub fn stroke_squircle(
+        &mut self,
+        rect: Rect,
+        radii: [f32; 4],
+        squircle: f32,
+        stroke_w: f32,
+        color: Rgba,
+    ) {
+        let color = self.apply_alpha(color);
+        if color.a == 0 || rect.w <= 0.0 || rect.h <= 0.0 || stroke_w <= 0.0 {
+            return;
+        }
+        self.cmds.push(DrawCmd::StrokeRoundedRect {
+            rect,
+            radii,
+            squircle: squircle.clamp(0.0, 1.0),
+            stroke_w,
+            color,
+            scope: self.active_scope,
+        });
+    }
+
+    pub fn draw_image(&mut self, rect: Rect, texture: TextureId, radii: [f32; 4], tint: Rgba) {
+        self.draw_image_uv(rect, texture, [0.0, 0.0], [1.0, 1.0], radii, tint);
+    }
+
+    pub fn draw_image_uv(
+        &mut self,
+        rect: Rect,
+        texture: TextureId,
+        uv_min: [f32; 2],
+        uv_max: [f32; 2],
+        radii: [f32; 4],
+        tint: Rgba,
+    ) {
+        let tint = self.apply_alpha(tint);
+        if tint.a == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        self.cmds.push(DrawCmd::DrawImage {
+            rect,
+            texture,
+            uv_min,
+            uv_max,
+            radii,
+            tint,
+            scope: self.active_scope,
+        });
+    }
+
+    pub fn backdrop_blur(&mut self, rect: Rect, radii: [f32; 4], blur_radius_dp: f32, tint: Rgba) {
+        self.backdrop_blur_layered(
+            rect,
+            radii,
+            blur_radius_dp,
+            tint,
+            Rgba::from_rgba(0, 0, 0, 0),
+        );
+    }
+
+    pub fn backdrop_blur_layered(
+        &mut self,
+        rect: Rect,
+        radii: [f32; 4],
+        blur_radius_dp: f32,
+        tint: Rgba,
+        secondary_tint: Rgba,
+    ) {
+        if rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        let tint = self.apply_alpha(tint);
+        let secondary_tint = self.apply_alpha(secondary_tint);
+        self.cmds.push(DrawCmd::BackdropBlurRegion {
+            rect,
+            radii,
+            blur_radius_dp: blur_radius_dp.max(0.0),
+            tint,
+            secondary_tint,
+            scope: self.active_scope,
+        });
     }
 
     pub fn draw_text(

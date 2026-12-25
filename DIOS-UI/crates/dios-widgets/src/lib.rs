@@ -6,7 +6,7 @@ pub mod icons;
 pub mod precision;
 pub mod widgets;
 
-pub use canvas::{Canvas, DrawCmd, TextAlign};
+pub use canvas::{Canvas, DrawCmd, TextAlign, TextureId};
 pub use icons::{CarbonIcon, draw_icon};
 pub use precision::{CarbonPieWidget, InlineQuickTile, NoniusScale};
 pub use widgets::{
