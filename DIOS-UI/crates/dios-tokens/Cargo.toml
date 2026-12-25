@@ -6,5 +6,5 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-fontdue.workspace = true
+cosmic-text.workspace = true
 serde.workspace = true

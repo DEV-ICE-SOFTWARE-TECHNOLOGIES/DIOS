@@ -1,8 +1,9 @@
-//! Embedded IBM Plex Sans & IBM Plex Mono typography tokens (OFL 1.1) and text measurement.
+//! Embedded typography tokens, `cosmic-text` measurement, and Pixel 17 / M3E type scales.
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
-use fontdue::{Font, FontSettings};
+use cosmic_text::fontdb::{Database, Source};
+use cosmic_text::{Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Weight, Wrap};
 use serde::{Deserialize, Serialize};
 
 static PLEX_LIGHT_BYTES: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Light.ttf");
@@ -10,7 +11,7 @@ static PLEX_REGULAR_BYTES: &[u8] = include_bytes!("../../../assets/fonts/IBMPlex
 static PLEX_MEDIUM_BYTES: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexSans-Medium.ttf");
 static PLEX_MONO_BYTES: &[u8] = include_bytes!("../../../assets/fonts/IBMPlexMono-Regular.ttf");
 
-/// Available embedded IBM Plex font faces.
+/// Available embedded font faces (with `cosmic-text` shaping & fallback support).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum FontFace {
     PlexSansLight,
@@ -35,9 +36,24 @@ impl FontFace {
             FontFace::PlexMonoRegular => 3,
         }
     }
+
+    pub const fn weight(self) -> Weight {
+        match self {
+            FontFace::PlexSansLight => Weight::LIGHT,
+            FontFace::PlexSansRegular | FontFace::PlexMonoRegular => Weight::NORMAL,
+            FontFace::PlexSansMedium => Weight::MEDIUM,
+        }
+    }
+
+    pub const fn family(self) -> Family<'static> {
+        match self {
+            FontFace::PlexMonoRegular => Family::Name("IBM Plex Mono"),
+            _ => Family::Name("IBM Plex Sans"),
+        }
+    }
 }
 
-/// Raw embedded TrueType font bytes for `fontdue` and Android bridges.
+/// Raw embedded TrueType font bytes for `cosmic-text` and Android bridges.
 pub const fn embedded_font_bytes(face: FontFace) -> &'static [u8] {
     match face {
         FontFace::PlexSansLight => PLEX_LIGHT_BYTES,
@@ -47,41 +63,22 @@ pub const fn embedded_font_bytes(face: FontFace) -> &'static [u8] {
     }
 }
 
-struct FontBank {
-    light: Font,
-    regular: Font,
-    medium: Font,
-    mono: Font,
-}
-
-fn bank() -> &'static FontBank {
-    static BANK: OnceLock<FontBank> = OnceLock::new();
-    BANK.get_or_init(|| {
-        let cfg = FontSettings {
-            scale: 48.0,
-            ..FontSettings::default()
-        };
-        FontBank {
-            light: Font::from_bytes(PLEX_LIGHT_BYTES, cfg).expect("valid IBMPlexSans-Light.ttf"),
-            regular: Font::from_bytes(PLEX_REGULAR_BYTES, cfg)
-                .expect("valid IBMPlexSans-Regular.ttf"),
-            medium: Font::from_bytes(PLEX_MEDIUM_BYTES, cfg).expect("valid IBMPlexSans-Medium.ttf"),
-            mono: Font::from_bytes(PLEX_MONO_BYTES, cfg).expect("valid IBMPlexMono-Regular.ttf"),
+fn measure_font_system() -> &'static Mutex<FontSystem> {
+    static FS: OnceLock<Mutex<FontSystem>> = OnceLock::new();
+    FS.get_or_init(|| {
+        let mut db = Database::new();
+        for face in FontFace::ALL {
+            db.load_font_source(Source::Binary(std::sync::Arc::new(embedded_font_bytes(
+                face,
+            ))));
         }
+        db.set_sans_serif_family("IBM Plex Sans");
+        db.set_monospace_family("IBM Plex Mono");
+        Mutex::new(FontSystem::new_with_locale_and_db("en-US".to_string(), db))
     })
 }
 
-fn get_font(face: FontFace) -> &'static Font {
-    let b = bank();
-    match face {
-        FontFace::PlexSansLight => &b.light,
-        FontFace::PlexSansRegular => &b.regular,
-        FontFace::PlexSansMedium => &b.medium,
-        FontFace::PlexMonoRegular => &b.mono,
-    }
-}
-
-/// IBM Carbon typographic scale in logical dp.
+/// Legacy IBM Carbon typographic scale in logical dp (kept for Stufe-1 compatibility).
 pub struct TypeScale;
 
 impl TypeScale {
@@ -97,32 +94,64 @@ impl TypeScale {
     pub const MONO_TELEMETRY: f32 = 11.5;
 }
 
-/// Recommended IBM Carbon line height (~1.36x leading).
+/// Stock Pixel Android 17 / Material 3 Expressive typography tokens (`01-design-tokens-spec.toml`).
+pub struct M3TypeScale;
+
+impl M3TypeScale {
+    pub const BODY_FONT_FAMILY: &'static str = "sans-serif";
+    pub const BODY_FONT_FAMILY_MEDIUM: &'static str = "sans-serif-medium";
+    pub const FONT_SCALE_DEFAULT: f32 = 1.0;
+
+    // Verified from SystemUIGoogle.apk
+    pub const STATUS_BAR_CLOCK_SP: f32 = 14.0;
+    pub const QS_TILE_LABEL_SP: f32 = 14.0;
+    pub const LOCKSCREEN_SMALL_CLOCK_DP: f32 = 86.0;
+    pub const LOCKSCREEN_LARGE_CLOCK_DP: f32 = 200.0;
+
+    // Measured UI-XML text bounding-box heights
+    pub const NOTIF_TITLE_BOX_HEIGHT_DP: f32 = 19.0;
+    pub const NOTIF_BODY_BOX_HEIGHT_DP: f32 = 20.2;
+    pub const SETTINGS_TITLE_BOX_HEIGHT_DP: f32 = 21.3;
+    pub const SETTINGS_SUMMARY_BOX_MIN_DP: f32 = 16.4;
+    pub const SETTINGS_SUMMARY_BOX_MAX_DP: f32 = 19.0;
+
+    // TODO_VERIFY: exact M3E typescale sizes require font-metric check against Google Sans Flex
+    pub const HEADLINE_SP: f32 = 24.0;
+    pub const TITLE_SP: f32 = 18.0;
+    pub const BODY_SP: f32 = 14.0;
+    pub const LABEL_SP: f32 = 12.0;
+}
+
+/// Recommended line height (~1.36x leading).
 pub fn line_height(px_size: f32) -> f32 {
     (px_size * 1.36).round()
 }
 
-/// Measure single-line UTF-8 advance width in logical pixels using kerning.
+/// Measure single-line UTF-8 advance width in logical pixels using `cosmic-text` shaping.
 pub fn measure_text(text: &str, face: FontFace, px_size: f32) -> f32 {
-    let font = get_font(face);
-    let px = px_size.max(6.0);
-    let mut width = 0.0f32;
-    let mut prev: Option<char> = None;
-    for ch in text.chars() {
-        if let Some(p) = prev
-            && let Some(kern) = font.horizontal_kern(p, ch, px)
-        {
-            width += kern;
-        }
-        width += font.metrics(ch, px).advance_width;
-        prev = Some(ch);
+    if text.is_empty() {
+        return 0.0;
     }
-    width
+    let px = px_size.max(6.0);
+    let lh = line_height(px).max(px);
+    let Ok(mut fs) = measure_font_system().lock() else {
+        return text.chars().count() as f32 * px * 0.55;
+    };
+    let mut buffer = Buffer::new(&mut fs, Metrics::new(px, lh));
+    buffer.set_wrap(Wrap::None);
+    let attrs = Attrs::new().family(face.family()).weight(face.weight());
+    buffer.set_text(text, &attrs, Shaping::Advanced, None);
+    buffer.shape_until_scroll(&mut fs, false);
+    buffer
+        .layout_runs()
+        .next()
+        .map(|run| run.line_w)
+        .unwrap_or(0.0)
 }
 
 /// Truncate text with `...` so it fits strictly within `max_width` logical pixels.
 pub fn truncate_to_width(text: &str, face: FontFace, px_size: f32, max_width: f32) -> String {
-    if max_width <= 0.0 {
+    if max_width <= 0.0 || text.is_empty() {
         return String::new();
     }
     if measure_text(text, face, px_size) <= max_width {
@@ -130,24 +159,31 @@ pub fn truncate_to_width(text: &str, face: FontFace, px_size: f32, max_width: f3
     }
     let dots = "...";
     let dots_w = measure_text(dots, face, px_size);
-    let budget = (max_width - dots_w).max(0.0);
-    let font = get_font(face);
-    let px = px_size.max(6.0);
-    let mut out = String::new();
-    let mut cur = 0.0f32;
-    let mut prev: Option<char> = None;
-    for ch in text.chars() {
-        let kern = prev
-            .and_then(|p| font.horizontal_kern(p, ch, px))
-            .unwrap_or(0.0);
-        let adv = font.metrics(ch, px).advance_width;
-        if cur + kern + adv > budget {
-            break;
-        }
-        cur += kern + adv;
-        out.push(ch);
-        prev = Some(ch);
+    if dots_w >= max_width {
+        return dots.to_string();
     }
+    let budget = max_width - dots_w;
+    let indices: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
+    let mut lo = 0usize;
+    let mut hi = indices.len();
+    let mut best = 0usize;
+    while lo <= hi {
+        let mid = (lo + hi) / 2;
+        let end = indices.get(mid).copied().unwrap_or(text.len());
+        if measure_text(&text[..end], face, px_size) <= budget {
+            best = end;
+            if mid == indices.len() {
+                break;
+            }
+            lo = mid + 1;
+        } else if mid == 0 {
+            break;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let mut out = String::with_capacity(best + dots.len());
+    out.push_str(&text[..best]);
     out.push_str(dots);
     out
 }
@@ -157,27 +193,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_embedded_ibm_plex_fonts_parse_and_measure() {
+    fn all_embedded_fonts_shape_and_measure_with_cosmic_text() {
         for face in FontFace::ALL {
-            let bytes = embedded_font_bytes(face);
             assert!(
-                !bytes.is_empty(),
+                !embedded_font_bytes(face).is_empty(),
                 "font bytes for {:?} must not be empty",
                 face
             );
-            let font = Font::from_bytes(bytes, FontSettings::default())
-                .expect("embedded IBM Plex TTF must parse");
-            let (metrics, _) = font.rasterize('D', 16.0);
-            assert!(metrics.advance_width > 0.0);
             assert!(measure_text("DIOS", face, 14.0) > 0.0);
         }
+        let umlaut_w = measure_text("ÄÖÜäöüß · Einstellungen", FontFace::PlexSansRegular, 14.0);
+        assert!(umlaut_w > 50.0);
+        let unicode_w = measure_text("🔋 100% · 120 Hz", FontFace::PlexSansMedium, 14.0);
+        assert!(unicode_w > 20.0);
+
         let trunc = truncate_to_width(
-            "Very long settings label",
+            "Very long settings label with Umlauts ÄÖÜ",
             FontFace::PlexSansRegular,
             14.0,
-            50.0,
+            60.0,
         );
         assert!(trunc.ends_with("..."));
-        assert!(measure_text(&trunc, FontFace::PlexSansRegular, 14.0) <= 50.5);
+        assert!(measure_text(&trunc, FontFace::PlexSansRegular, 14.0) <= 60.5);
+        assert_eq!(M3TypeScale::STATUS_BAR_CLOCK_SP, 14.0);
+        assert_eq!(M3TypeScale::LOCKSCREEN_LARGE_CLOCK_DP, 200.0);
     }
 }

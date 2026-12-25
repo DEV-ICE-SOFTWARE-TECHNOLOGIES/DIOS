@@ -38,6 +38,16 @@ pub struct SafeAreaInsets {
 }
 
 impl SafeAreaInsets {
+    /// Exact Stock Pixel 7 Pro (`cheetah`) Android 17 gestural safe-area insets.
+    pub const fn pixel17_gestural() -> Self {
+        Self {
+            top: crate::pixel17::Pixel17Display::STATUS_BAR_INSET_DP,
+            bottom: crate::pixel17::Pixel17Display::NAV_BAR_HEIGHT_GESTURAL_DP,
+            left: 0.0,
+            right: 0.0,
+        }
+    }
+
     pub fn for_viewport(viewport: ViewportPreset) -> Self {
         match viewport {
             ViewportPreset::PhonePortrait => Self {

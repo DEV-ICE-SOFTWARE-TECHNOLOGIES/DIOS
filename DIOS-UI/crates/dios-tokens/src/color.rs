@@ -20,6 +20,40 @@ impl Rgba {
         Self { r, g, b, a }
     }
 
+    /// Construct from packed `0xAARRGGBB` ARGB hex (as stored in Android `resources.arsc`).
+    pub const fn from_argb_hex(argb: u32) -> Self {
+        Self {
+            a: ((argb >> 24) & 0xFF) as u8,
+            r: ((argb >> 16) & 0xFF) as u8,
+            g: ((argb >> 8) & 0xFF) as u8,
+            b: (argb & 0xFF) as u8,
+        }
+    }
+
+    /// Construct opaque color from packed `0xRRGGBB` RGB hex.
+    pub const fn from_rgb_hex(rgb: u32) -> Self {
+        Self {
+            r: ((rgb >> 16) & 0xFF) as u8,
+            g: ((rgb >> 8) & 0xFF) as u8,
+            b: (rgb & 0xFF) as u8,
+            a: 255,
+        }
+    }
+
+    /// WCAG 2.1 relative luminance in `[0.0, 1.0]` using linearized sRGB.
+    pub fn relative_luminance(self) -> f32 {
+        let lin = self.to_linear_f32_array();
+        0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+    }
+
+    /// WCAG 2.1 contrast ratio in `[1.0, 21.0]`.
+    pub fn contrast_ratio(self, other: Self) -> f32 {
+        let l1 = self.relative_luminance();
+        let l2 = other.relative_luminance();
+        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
     pub const fn with_alpha(self, a: u8) -> Self {
         Self { a, ..self }
     }
