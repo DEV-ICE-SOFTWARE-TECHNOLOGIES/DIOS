@@ -1,12 +1,20 @@
-//! Adaptive Honeycomb-Systembar & 3-Element Bottom Bar (`Zurück`, `Home-Pill`, `Recents`)
-//! with punch-hole-safe top status bar and 100% opaque `#161616` Carbon chrome.
+//! Stock Pixel Android 17 cutout-aware Statusbar (`41.14dp`) and Gestural Nav Bar (`24.0dp`),
+//! plus legacy `TwoButtonHybrid` & `CombinedHoneycombBottom` fallbacks for tablet/landscape.
 
 use dios_ipc::SystemState;
-use dios_tokens::{FontFace, HAIRLINE_WIDTH, Palette, Rect, TypeScale, measure_text};
+use dios_tokens::{
+    FontFace, HAIRLINE_WIDTH, M3ColorScheme, M3TypeScale, Palette, Pixel17Display, Rect, Rgba,
+    TypeScale, measure_text,
+};
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
 use crate::layouts::{LayoutMetrics, NavMode, SystemBarKind};
 use crate::{HitAction, HitRegion};
+
+/// Android 17 vibrant battery green (`#3DDC84`).
+pub const PIXEL17_BATTERY_GREEN: Rgba = Rgba::from_rgb_hex(0x3DDC84);
+/// Privacy indicator active green dot.
+pub const PIXEL17_PRIVACY_GREEN: Rgba = Rgba::from_rgb_hex(0x3DDC84);
 
 #[derive(Debug, Clone)]
 pub struct SystemBarContext {
@@ -18,6 +26,8 @@ pub struct SystemBarContext {
     pub pie_open: bool,
     pub pill_hover: bool,
     pub pill_scrub_offset: f32,
+    pub m3_scheme: M3ColorScheme,
+    pub over_dark_wallpaper: bool,
 }
 
 pub fn render_system_bars(
@@ -31,9 +41,9 @@ pub fn render_system_bars(
     match metrics.bar_kind {
         SystemBarKind::SplitTopStatusBottomNav => {
             if let Some(status_rect) = metrics.status_bar {
-                render_top_status_bar(canvas, pal, status_rect, state, ctx, hits);
+                render_pixel17_status_bar(canvas, status_rect, state, ctx, hits);
             }
-            render_bottom_nav_only(canvas, pal, metrics.nav_bar, ctx, hits);
+            render_bottom_nav_only(canvas, pal, metrics, ctx, hits);
         }
         SystemBarKind::CombinedHoneycombBottom => {
             render_honeycomb_bar(canvas, pal, metrics.nav_bar, state, ctx, hits);
@@ -41,209 +51,410 @@ pub fn render_system_bars(
     }
 }
 
-/// Renders only the top status bar (used on Lockscreen so no bottom 3-button bar is shown).
+/// Renders only the top status bar (used on Lockscreen so no bottom bar is shown).
 pub fn render_top_status_bar_only(
     canvas: &mut Canvas,
-    pal: &Palette,
+    _pal: &Palette,
     metrics: &LayoutMetrics,
     state: &SystemState,
     ctx: &SystemBarContext,
     hits: &mut Vec<HitRegion>,
 ) {
-    let rect = metrics
-        .status_bar
-        .unwrap_or_else(|| Rect::new(0.0, 0.0, metrics.viewport.w, 44.0));
-    render_top_status_bar(canvas, pal, rect, state, ctx, hits);
+    let rect = metrics.status_bar.unwrap_or_else(|| {
+        Rect::new(
+            0.0,
+            0.0,
+            metrics.viewport.w,
+            Pixel17Display::STATUS_BAR_INSET_DP,
+        )
+    });
+    render_pixel17_status_bar(canvas, rect, state, ctx, hits);
 }
 
-fn render_top_status_bar(
+/// Computes the horizontal exclusion range `[left, right]` around the centered punch-hole cutout.
+pub fn cutout_exclusion_range(viewport_w: f32) -> (f32, f32) {
+    let cx = viewport_w * 0.5;
+    (cx - 24.0, cx + 24.0)
+}
+
+fn render_pixel17_status_bar(
     canvas: &mut Canvas,
-    pal: &Palette,
     rect: Rect,
     state: &SystemState,
     ctx: &SystemBarContext,
     hits: &mut Vec<HitRegion>,
 ) {
-    canvas.fill_rect(rect, pal.shell_header);
-    canvas.stroke_line(
-        rect.x,
-        rect.y + rect.h,
-        rect.x + rect.w,
-        rect.y + rect.h,
-        HAIRLINE_WIDTH,
-        pal.divider,
-    );
+    let fg = if ctx.m3_scheme.is_dark || ctx.over_dark_wallpaper {
+        Rgba::rgb(255, 255, 255)
+    } else {
+        ctx.m3_scheme.on_surface
+    };
 
-    // Keep text cleanly aligned near the bottom of the >= 44dp safe-area band so
-    // the Pixel 7 Pro center punch-hole camera cutout remains unobstructed.
-    let band_h = 26.0;
-    let band_y = rect.y + (rect.h - band_h - 4.0).max(0.0);
+    let (cutout_left, cutout_right) = cutout_exclusion_range(rect.w);
     let pad = 16.0;
+    let cy = rect.y + rect.h * 0.52;
+    let band_h = 22.0;
+    let band_y = cy - band_h * 0.5;
 
-    // Left zone (0% .. 38%): Clock + Notification bell + count
-    let left_w = rect.w * 0.36;
-    let left_rect = Rect::new(rect.x + pad, band_y, left_w, band_h);
-    let clock_w = measure_text(
-        &state.time_label,
-        FontFace::PlexMonoRegular,
-        TypeScale::MONO_TELEMETRY,
-    );
+    // Left zone: clock + compact notification app icons + overflow dot
+    let clock_size = M3TypeScale::STATUS_BAR_CLOCK_SP;
+    let clock_w = measure_text(&state.time_label, FontFace::PlexSansMedium, clock_size);
     canvas.draw_text(
-        Rect::new(left_rect.x, band_y, clock_w + 4.0, band_h),
+        Rect::new(rect.x + pad, band_y, clock_w + 4.0, band_h),
         &state.time_label,
-        FontFace::PlexMonoRegular,
-        TypeScale::MONO_TELEMETRY,
-        if ctx.notif_open {
-            pal.link_primary
-        } else {
-            pal.text_on_color
-        },
+        FontFace::PlexSansMedium,
+        clock_size,
+        fg,
         TextAlign::Left,
     );
 
-    let notif_count = state.notifications.len();
-    if notif_count > 0 {
-        let bx = left_rect.x + clock_w + 10.0;
-        let isz = 13.0;
-        draw_icon(
-            canvas,
-            CarbonIcon::Bell,
-            bx,
-            band_y + (band_h - isz) * 0.5,
-            isz,
-            if ctx.notif_open {
-                pal.link_primary
-            } else {
-                pal.text_secondary
-            },
-        );
-        canvas.draw_text(
-            Rect::new(bx + isz + 4.0, band_y, 28.0, band_h),
-            format!("{notif_count}"),
-            FontFace::PlexMonoRegular,
-            TypeScale::EYEBROW,
-            pal.link_primary,
-            TextAlign::Left,
-        );
+    let mut lx = rect.x + pad + clock_w + 10.0;
+    let isz = 13.5;
+    let icon_gap = 6.0;
+    let max_left_x = cutout_left - 6.0;
+    let mut drawn = 0usize;
+    let total_notifs = state.notifications.len();
+    for notif in &state.notifications {
+        if drawn >= 4 || lx + isz > max_left_x - 10.0 {
+            break;
+        }
+        let icon = notif_status_icon(notif.category.as_deref(), &notif.app_name);
+        draw_icon(canvas, icon, lx, cy - isz * 0.5, isz, fg);
+        lx += isz + icon_gap;
+        drawn += 1;
     }
+    if total_notifs > drawn && lx + 4.0 <= max_left_x {
+        canvas.fill_circle(lx + 2.0, cy, 2.0, fg.with_alpha(220));
+    }
+
     hits.push(HitRegion {
-        rect: Rect::new(rect.x, rect.y, rect.w * 0.38, rect.h),
+        rect: Rect::new(rect.x, rect.y, rect.w * 0.5, rect.h),
         action: HitAction::ToggleNotifPanel,
     });
 
-    // Center zone (38% .. 62%): intentionally empty for camera punch-hole clearance.
-    // Right zone (62% .. 100%): flush right-to-left measured status badges (Battery, Net, Wi-Fi, BT).
-    let right_hit = Rect::new(rect.x + rect.w * 0.62, rect.y, rect.w * 0.38, rect.h);
-    let mut cursor_x = rect.x + rect.w - pad;
+    // Right zone: right-to-left (battery pill -> privacy dot -> cell/5G -> Wi-Fi -> BT/DND/Alarm)
+    let mut rx = rect.x + rect.w - pad;
+    let min_right_x = cutout_right + 6.0;
 
-    let bat_str = format!(
-        "{}%{}",
-        state.battery.percent,
-        if state.battery.charging { "+" } else { "" }
-    );
-    let bat_w = measure_text(
-        &bat_str,
-        FontFace::PlexMonoRegular,
-        TypeScale::MONO_TELEMETRY,
-    );
-    cursor_x -= bat_w;
-    canvas.draw_text(
-        Rect::new(cursor_x, band_y, bat_w, band_h),
-        &bat_str,
-        FontFace::PlexMonoRegular,
-        TypeScale::MONO_TELEMETRY,
-        if state.battery.charging {
-            pal.accent_pass
-        } else {
-            pal.text_on_color
-        },
-        TextAlign::Right,
-    );
-
-    let isz = 13.0;
-    cursor_x -= isz + 4.0;
-    draw_icon(
+    let bat_w = draw_pixel17_battery_pill(
         canvas,
-        CarbonIcon::Battery,
-        cursor_x,
-        band_y + (band_h - isz) * 0.5,
-        isz,
-        if state.battery.charging {
-            pal.accent_pass
-        } else {
-            pal.text_secondary
-        },
+        rx,
+        cy,
+        state.battery.percent,
+        state.battery.charging,
+        false,
+        fg,
+        ctx.m3_scheme.is_dark || ctx.over_dark_wallpaper,
     );
+    rx -= bat_w + 7.0;
 
-    let net_tag = if state.network.airplane_mode {
-        "AIR"
-    } else if !state.network.cellular_type.is_empty() {
-        state.network.cellular_type.as_str()
-    } else {
-        "5G"
-    };
-    let net_w = measure_text(net_tag, FontFace::PlexMonoRegular, TypeScale::EYEBROW);
-    cursor_x -= net_w + 8.0;
-    canvas.draw_text(
-        Rect::new(cursor_x, band_y, net_w, band_h),
-        net_tag,
-        FontFace::PlexMonoRegular,
-        TypeScale::EYEBROW,
-        pal.text_secondary,
-        TextAlign::Right,
-    );
-
-    if state.network.wifi_enabled {
-        cursor_x -= isz + 6.0;
-        draw_icon(
-            canvas,
-            CarbonIcon::Wifi,
-            cursor_x,
-            band_y + (band_h - isz) * 0.5,
-            isz,
-            if ctx.qs_open {
-                pal.link_primary
-            } else {
-                pal.text_on_color
-            },
-        );
+    if (state.telemetry.cam_active || state.telemetry.mic_active || state.telemetry.gps_active)
+        && rx - 6.0 >= min_right_x
+    {
+        canvas.fill_circle(rx - 2.75, cy, 2.75, PIXEL17_PRIVACY_GREEN);
+        rx -= 10.5;
     }
 
-    if state.network.bluetooth_enabled {
-        cursor_x -= isz + 6.0;
+    let s_isz = 13.5;
+    if state.network.airplane_mode {
+        if rx - s_isz >= min_right_x {
+            rx -= s_isz;
+            draw_icon(
+                canvas,
+                CarbonIcon::Airplane,
+                rx,
+                cy - s_isz * 0.5,
+                s_isz,
+                fg,
+            );
+            rx -= 5.0;
+        }
+    } else if state.network.signal_bars > 0 || !state.network.cellular_type.is_empty() {
+        if rx - 12.0 >= min_right_x {
+            rx -= 12.0;
+            draw_signal_bars_compact(canvas, rx, cy, 12.0, 10.5, state.network.signal_bars, fg);
+            rx -= 4.0;
+        }
+        if !state.network.cellular_type.is_empty() {
+            let cw = measure_text(&state.network.cellular_type, FontFace::PlexSansMedium, 10.5);
+            if rx - cw >= min_right_x {
+                rx -= cw;
+                canvas.draw_text(
+                    Rect::new(rx, band_y, cw + 2.0, band_h),
+                    &state.network.cellular_type,
+                    FontFace::PlexSansMedium,
+                    10.5,
+                    fg,
+                    TextAlign::Right,
+                );
+                rx -= 5.0;
+            }
+        }
+    }
+
+    if state.network.wifi_enabled && rx - s_isz >= min_right_x {
+        rx -= s_isz;
+        draw_icon(canvas, CarbonIcon::Wifi, rx, cy - s_isz * 0.5, s_isz, fg);
+        rx -= 5.0;
+    }
+
+    if state.network.bluetooth_enabled && rx - s_isz >= min_right_x {
+        rx -= s_isz;
         draw_icon(
             canvas,
             CarbonIcon::Bluetooth,
-            cursor_x,
-            band_y + (band_h - isz) * 0.5,
-            isz,
-            pal.link_primary,
+            rx,
+            cy - s_isz * 0.5,
+            s_isz,
+            fg.with_alpha(230),
+        );
+        rx -= 4.0;
+    }
+
+    if state.dnd_enabled && rx - s_isz >= min_right_x {
+        rx -= s_isz;
+        draw_dnd_outline_icon(canvas, rx + s_isz * 0.5, cy, 5.8, fg);
+        rx -= 4.0;
+    }
+
+    if state.alarm_active && rx - s_isz >= min_right_x {
+        rx -= s_isz;
+        draw_icon(
+            canvas,
+            CarbonIcon::Alarm,
+            rx,
+            cy - s_isz * 0.5,
+            s_isz,
+            fg.with_alpha(230),
         );
     }
 
     hits.push(HitRegion {
-        rect: right_hit,
+        rect: Rect::new(rect.x + rect.w * 0.5, rect.y, rect.w * 0.5, rect.h),
         action: HitAction::ToggleQuickSettings,
     });
+}
+
+fn notif_status_icon(category: Option<&str>, app_name: &str) -> CarbonIcon {
+    match category {
+        Some("setup") => CarbonIcon::Gear,
+        Some("msg") => CarbonIcon::Bell,
+        Some("usb") => CarbonIcon::Usb,
+        Some("media") => CarbonIcon::Audio,
+        Some("security") => CarbonIcon::Shield,
+        _ => {
+            let lower = app_name.to_ascii_lowercase();
+            if lower.contains("setup") || lower.contains("settings") {
+                CarbonIcon::Gear
+            } else if lower.contains("play") || lower.contains("protect") {
+                CarbonIcon::Shield
+            } else if lower.contains("system") {
+                CarbonIcon::Usb
+            } else {
+                CarbonIcon::Bell
+            }
+        }
+    }
+}
+
+fn draw_signal_bars_compact(
+    canvas: &mut Canvas,
+    x: f32,
+    cy: f32,
+    w: f32,
+    h: f32,
+    bars: u8,
+    fg: Rgba,
+) {
+    let bw = 2.0;
+    let gap = (w - bw * 4.0) / 3.0;
+    let bottom = cy + h * 0.5;
+    for i in 0..4 {
+        let bh = h * (0.32 + 0.22 * i as f32);
+        let col = if (i as u8) < bars {
+            fg
+        } else {
+            fg.with_alpha(75)
+        };
+        canvas.fill_rounded_rect(
+            Rect::new(x + i as f32 * (bw + gap), bottom - bh, bw, bh),
+            [0.8; 4],
+            col,
+        );
+    }
+}
+
+fn draw_dnd_outline_icon(canvas: &mut Canvas, cx: f32, cy: f32, r: f32, fg: Rgba) {
+    canvas.stroke_circle(cx, cy, r, 1.3, fg);
+    canvas.fill_rect(Rect::new(cx - r * 0.55, cy - 0.7, r * 1.1, 1.4), fg);
+}
+
+/// Draws the Pixel 17 horizontal battery pill aligned to `right_x`, returning total occupied width.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_pixel17_battery_pill(
+    canvas: &mut Canvas,
+    right_x: f32,
+    cy: f32,
+    percent: u8,
+    charging: bool,
+    show_percent_inside: bool,
+    fg: Rgba,
+    dark_bg: bool,
+) -> f32 {
+    let pct = percent.min(100);
+    let bolt_space = if charging { 8.5 } else { 0.0 };
+    let nub_w = if charging { 0.0 } else { 1.8 };
+    let nub_gap = if charging { 0.0 } else { 1.2 };
+    let (pill_w, pill_h, radius) = if show_percent_inside {
+        (26.0, 14.5, 4.0)
+    } else {
+        (22.5, 11.5, 3.2)
+    };
+    let total_w = pill_w + nub_gap + nub_w + bolt_space;
+    let pill_x = right_x - total_w;
+    let pill_y = cy - pill_h * 0.5;
+    let pill_rect = Rect::new(pill_x, pill_y, pill_w, pill_h);
+
+    let track_bg = if dark_bg {
+        Rgba::from_rgba(255, 255, 255, 68)
+    } else {
+        Rgba::from_rgba(30, 24, 18, 52)
+    };
+    canvas.fill_rounded_rect(pill_rect, [radius; 4], track_bg);
+
+    let fill_col = if charging {
+        PIXEL17_BATTERY_GREEN
+    } else if pct <= 15 {
+        Rgba::from_rgb_hex(0xF28B82)
+    } else {
+        fg
+    };
+
+    let fill_w = if pct == 0 {
+        0.0
+    } else {
+        ((pill_w - 2.0) * (pct as f32 / 100.0)).max(radius)
+    };
+    if fill_w > 0.5 {
+        let fr = radius.min(fill_w * 0.5);
+        canvas.fill_rounded_rect(
+            Rect::new(pill_x + 1.0, pill_y + 1.0, fill_w, pill_h - 2.0),
+            [fr; 4],
+            fill_col,
+        );
+    }
+
+    canvas.stroke_rounded_rect(
+        pill_rect,
+        [radius; 4],
+        0.85,
+        if show_percent_inside {
+            fg.with_alpha(200)
+        } else {
+            fg.with_alpha(90)
+        },
+    );
+
+    // Terminal nub (omitted when charging so lightning bolt sits cleanly flush)
+    if !charging {
+        let nub_h = pill_h * 0.44;
+        canvas.fill_rounded_rect(
+            Rect::new(pill_x + pill_w + nub_gap, cy - nub_h * 0.5, nub_w, nub_h),
+            [0.9; 4],
+            fg.with_alpha(180),
+        );
+    }
+
+    if show_percent_inside {
+        let text_col = if dark_bg {
+            Rgba::rgb(255, 255, 255)
+        } else {
+            Rgba::rgb(20, 16, 12)
+        };
+        canvas.draw_text(
+            Rect::new(pill_x, pill_y - 0.5, pill_w, pill_h + 1.0),
+            format!("{pct}"),
+            FontFace::PlexSansMedium,
+            9.5,
+            text_col,
+            TextAlign::Center,
+        );
+    }
+
+    if charging {
+        let bx = pill_x + pill_w + 2.5;
+        draw_charging_bolt(canvas, bx, cy, 5.8, 10.5, fg);
+    }
+
+    total_w
+}
+
+fn draw_charging_bolt(canvas: &mut Canvas, x: f32, cy: f32, w: f32, h: f32, color: Rgba) {
+    let top = cy - h * 0.5;
+    let pts = [
+        (x + w * 0.65, top),
+        (x, cy + h * 0.06),
+        (x + w * 0.48, cy + h * 0.06),
+        (x + w * 0.32, top + h),
+        (x + w, cy - h * 0.08),
+        (x + w * 0.52, cy - h * 0.08),
+    ];
+    canvas.stroke_polyline(&pts, true, 1.15, color);
+}
+
+/// Centered `108×3.2dp` Android 17 gestural navigation home pill.
+pub fn draw_gestural_home_pill(
+    canvas: &mut Canvas,
+    viewport: Rect,
+    is_dark: bool,
+    scrub_offset: f32,
+) {
+    let pill_w = Pixel17Display::HOME_HANDLE_WIDTH_DP.min(viewport.w * 0.36);
+    let pill_h = Pixel17Display::HOME_HANDLE_THICKNESS_DP;
+    let pill_x = viewport.x + (viewport.w - pill_w) * 0.5 + scrub_offset.clamp(-24.0, 24.0);
+    let pill_y = viewport.y + viewport.h - 10.0 - pill_h * 0.5;
+    let color = if is_dark {
+        Rgba::from_rgba(255, 255, 255, 232)
+    } else {
+        Rgba::from_rgba(59, 52, 45, 220)
+    };
+    canvas.fill_pill(Rect::new(pill_x, pill_y, pill_w, pill_h), color);
 }
 
 fn render_bottom_nav_only(
     canvas: &mut Canvas,
     pal: &Palette,
-    rect: Rect,
+    metrics: &LayoutMetrics,
     ctx: &SystemBarContext,
     hits: &mut Vec<HitRegion>,
 ) {
-    canvas.fill_rect(rect, pal.shell_header);
-    canvas.stroke_line(
-        rect.x,
-        rect.y,
-        rect.x + rect.w,
-        rect.y,
-        HAIRLINE_WIDTH,
-        pal.divider,
-    );
-    render_nav_cluster(canvas, pal, rect, ctx, hits);
+    let rect = metrics.nav_bar;
+    match ctx.nav_mode {
+        NavMode::FullGesture => {
+            draw_gestural_home_pill(
+                canvas,
+                metrics.viewport,
+                ctx.m3_scheme.is_dark || ctx.over_dark_wallpaper,
+                ctx.pill_scrub_offset,
+            );
+            hits.push(HitRegion {
+                rect,
+                action: HitAction::NavPill,
+            });
+        }
+        NavMode::TwoButtonHybrid => {
+            canvas.fill_rect(rect, pal.shell_header);
+            canvas.stroke_line(
+                rect.x,
+                rect.y,
+                rect.x + rect.w,
+                rect.y,
+                HAIRLINE_WIDTH,
+                pal.divider,
+            );
+            render_nav_cluster(canvas, pal, rect, ctx, hits);
+        }
+    }
 }
 
 fn render_honeycomb_bar(
@@ -377,8 +588,6 @@ fn render_honeycomb_bar(
     });
 }
 
-/// Exactly 3 clean architectural elements in the bottom bar:
-/// 1. `Zurück` (Back)  2. `Home-Pill`  3. `Recents` (or `Tastatur` when IME is visible).
 fn render_nav_cluster(
     canvas: &mut Canvas,
     pal: &Palette,
@@ -389,8 +598,6 @@ fn render_nav_cluster(
     match ctx.nav_mode {
         NavMode::TwoButtonHybrid => {
             let col_w = rect.w / 3.0;
-
-            // 1. Zurück (Back)
             let back_rect = Rect::new(rect.x, rect.y, col_w, rect.h);
             let isz = 15.0;
             let back_label = "Zurück";
@@ -418,14 +625,13 @@ fn render_nav_cluster(
                 action: HitAction::NavBack,
             });
 
-            // 2. Center Home-Pill
             let pill_hit = Rect::new(rect.x + col_w, rect.y, col_w, rect.h);
             let pill_w = (col_w * 0.52).clamp(52.0, 88.0);
             let pill_h = 4.0;
             let pill_x =
                 pill_hit.x + (pill_hit.w - pill_w) * 0.5 + ctx.pill_scrub_offset.clamp(-16.0, 16.0);
             let pill_y = pill_hit.y + (pill_hit.h - pill_h) * 0.5;
-            canvas.fill_rect(
+            canvas.fill_pill(
                 Rect::new(pill_x, pill_y, pill_w, pill_h),
                 if ctx.pill_hover {
                     pal.link_primary
@@ -438,7 +644,6 @@ fn render_nav_cluster(
                 action: HitAction::NavPill,
             });
 
-            // 3. Recents (or Tastatur when IME active)
             let ctx_rect = Rect::new(rect.x + col_w * 2.0, rect.y, col_w, rect.h);
             if ctx.ime_visible {
                 canvas.fill_rect(ctx_rect, pal.layer_selected);
@@ -487,12 +692,7 @@ fn render_nav_cluster(
             });
         }
         NavMode::FullGesture => {
-            let pill_w = (rect.w * 0.34).clamp(72.0, 140.0);
-            let pill_h = 4.0;
-            let pill_x =
-                rect.x + (rect.w - pill_w) * 0.5 + ctx.pill_scrub_offset.clamp(-24.0, 24.0);
-            let pill_y = rect.y + (rect.h - pill_h) * 0.5;
-            canvas.fill_rect(Rect::new(pill_x, pill_y, pill_w, pill_h), pal.text_on_color);
+            draw_gestural_home_pill(canvas, rect, true, ctx.pill_scrub_offset);
             hits.push(HitRegion {
                 rect,
                 action: HitAction::NavPill,

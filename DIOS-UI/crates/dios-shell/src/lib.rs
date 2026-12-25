@@ -23,7 +23,7 @@ use config_toml::{export_dios_config_toml, import_dios_config_toml};
 use dialer::{DialerState, DialerTab, render_dialer, render_incall_overlay};
 use dios_ipc::{BridgeCommand, CallPhase, DeviceMode, NotificationSilo, SystemBackend};
 use dios_motion::{AuraBgState, TileDeconstructor, TouchPointerState, WireframeLaunchState};
-use dios_tokens::{MotionMode, Palette, Rect, ThemeId, ViewportPreset};
+use dios_tokens::{M3ColorScheme, MonetPreset, MotionMode, Palette, Rect, ThemeId, ViewportPreset};
 use dios_widgets::{Canvas, NoniusScale};
 use edge_telemetry::render_edge_telemetry;
 use ime::{ImeState, render_dios_ime};
@@ -49,6 +49,7 @@ pub struct ShellConfig {
     pub sound_profile: SoundProfile,
     pub touch_pointer_enabled: bool,
     pub screensaver_active: bool,
+    pub monet_preset: MonetPreset,
 }
 
 impl ShellConfig {
@@ -69,10 +70,11 @@ impl Default for ShellConfig {
             viewport: ViewportPreset::PhonePortrait,
             custom_logical_size: None,
             honeycomb_portrait_bottom: false,
-            nav_mode: NavMode::TwoButtonHybrid,
+            nav_mode: NavMode::FullGesture,
             sound_profile: SoundProfile::IbmSonic,
             touch_pointer_enabled: true,
             screensaver_active: false,
+            monet_preset: MonetPreset::WarmAmberFeather,
         }
     }
 }
@@ -127,6 +129,18 @@ pub enum HitAction {
     ToggleAutoRotate,
     ToggleFlashlight,
     ToggleDnd,
+    ToggleBatterySaver,
+    ToggleLocation,
+    ToggleQuickShare,
+    ToggleDarkTheme,
+    ToggleQsPage,
+    ToggleNotifExpand(u64),
+    ClearSilentNotifications,
+    OpenNotifHistory,
+    OpenPowerMenu,
+    MediaTogglePlayPause,
+    MediaNext,
+    MediaPrev,
     SetBrightness,
     SetVolume,
     SetTorchLevel,
@@ -303,6 +317,9 @@ pub struct DiosShell {
     pill_scrub_offset: f32,
     settings_drag_prev_y: Option<f32>,
     settings_scrolled: bool,
+    shade_drag_start: Option<(f32, f32, f32)>,
+    shade_drag_last: Option<(f32, f32)>,
+    notif_drag_id: Option<(u64, f32, f32, f32)>,
 }
 
 impl Default for DiosShell {
@@ -344,6 +361,9 @@ impl DiosShell {
             pill_scrub_offset: 0.0,
             settings_drag_prev_y: None,
             settings_scrolled: false,
+            shade_drag_start: None,
+            shade_drag_last: None,
+            notif_drag_id: None,
         }
     }
 
@@ -372,6 +392,10 @@ impl DiosShell {
 
     pub fn palette(&self) -> Palette {
         self.config.theme.palette()
+    }
+
+    pub fn m3_scheme(&self) -> M3ColorScheme {
+        M3ColorScheme::for_preset(self.config.monet_preset, self.config.theme.is_dark())
     }
 
     pub fn navigate_to(&mut self, target: ShellScreen) {
@@ -452,7 +476,8 @@ impl DiosShell {
         self.touch_pointer.tick(dt_sec);
         self.wireframe.tick(dt_sec);
         self.xray.tick(dt_sec);
-        self.panels.tick(dt_sec);
+        self.panels
+            .tick_with_mode(dt_sec, self.config.motion_mode, Some(backend.state()));
         self.hud.tick(dt_sec);
         self.recents.tick(dt_sec);
         backend.tick(dt_sec);
@@ -605,11 +630,40 @@ impl DiosShell {
     pub fn handle_pointer_move(&mut self, x: f32, y: f32, backend: &mut dyn SystemBackend) {
         self.last_pointer = (x, y);
         self.touch_pointer.on_move(x, y);
+        if let Some((_sx, sy, start_frac)) = self.shade_drag_start {
+            let dy = y - sy;
+            if dy.abs() > 8.0 || self.panels.dragging_shade {
+                self.panels.dragging_shade = true;
+                let frac = start_frac + dy / 240.0;
+                self.panels
+                    .set_shade_fraction(frac, true, self.config.motion_mode);
+                self.shade_drag_last = Some((x, y));
+                return;
+            }
+        }
+        if let Some((nid, sx, sy, start_scroll)) = self.notif_drag_id {
+            let dx = x - sx;
+            let dy = y - sy;
+            if dx.abs() > 12.0 && dx.abs() > dy.abs() * 1.2 {
+                self.panels.set_swipe_drag(nid, dx);
+                return;
+            }
+            if dy.abs() > 12.0 && dy.abs() > dx.abs() {
+                self.panels.notif_scroll_y = (start_scroll - dy).max(0.0);
+                return;
+            }
+        }
         if let Some((start_x, start_y, action)) = self.pointer_down {
             match action {
                 HitAction::NavPill => {
                     self.pill_scrub_offset = (x - start_x).clamp(-24.0, 24.0);
                     self.aura_bg.edge_tension = ((x - start_x) / 48.0).clamp(-1.0, 1.0);
+                }
+                HitAction::SetBrightness if self.panels.is_visible() => {
+                    if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
+                        let v = ((x - region.rect.x) / region.rect.w.max(1.0)).clamp(0.05, 1.0);
+                        backend.send(BridgeCommand::SetBrightness(v));
+                    }
                 }
                 HitAction::SetBrightness | HitAction::SetVolume | HitAction::SetTorchLevel => {
                     if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
@@ -687,6 +741,9 @@ impl DiosShell {
     pub fn handle_pointer_down(&mut self, x: f32, y: f32) {
         self.last_pointer = (x, y);
         self.touch_pointer.on_down(x, y);
+        self.shade_drag_start = None;
+        self.shade_drag_last = None;
+        self.notif_drag_id = None;
         self.settings_drag_prev_y = if self.screen == ShellScreen::Settings {
             Some(y)
         } else {
@@ -705,6 +762,22 @@ impl DiosShell {
             .rev()
             .find(|r| r.rect.contains(x, y))
             .map(|r| r.action);
+        if y <= 53.33 && !self.panels.is_visible() {
+            self.shade_drag_start = Some((x, y, self.panels.shade_fraction()));
+        } else if self.panels.is_visible()
+            && let Some(HitAction::ToggleNotifExpand(id)) = matched
+        {
+            self.notif_drag_id = Some((id, x, y, self.panels.notif_scroll_y));
+        } else if self.panels.is_visible()
+            && matches!(
+                matched,
+                Some(HitAction::ClosePanel)
+                    | Some(HitAction::ToggleQuickSettings)
+                    | Some(HitAction::ToggleNotifPanel)
+            )
+        {
+            self.shade_drag_start = Some((x, y, self.panels.shade_fraction()));
+        }
         if let Some(action) = matched {
             self.pointer_down = Some((x, y, action));
             self.nonius_drag_start = Some((x, y, 0.5));
@@ -716,6 +789,40 @@ impl DiosShell {
         self.panels.nonius_micro_gear = None;
         self.nonius_drag_start = None;
         self.settings_drag_prev_y = None;
+        if let Some((_sx, sy, _start_frac)) = self.shade_drag_start.take() {
+            let was_dragging = self.panels.dragging_shade;
+            self.shade_drag_last = None;
+            if was_dragging {
+                let vel = (y - sy) * 6.0;
+                self.panels.finish_shade_drag(vel, self.config.motion_mode);
+                self.pointer_down = None;
+                return;
+            }
+        }
+        if let Some((nid, sx, _sy, _start_scroll)) = self.notif_drag_id.take() {
+            let dx = x - sx;
+            if dx.abs() > 12.0 {
+                let card_w = (self.layout_metrics().viewport.w - 32.0).max(200.0);
+                if self
+                    .panels
+                    .release_swipe(nid, card_w, self.config.motion_mode)
+                {
+                    if let Some(item) = backend
+                        .state()
+                        .notifications
+                        .iter()
+                        .find(|n| n.id == nid)
+                        .cloned()
+                    {
+                        self.panels.undo_cassette.push(item);
+                    }
+                    backend.send(BridgeCommand::DismissNotification(nid));
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                self.pointer_down = None;
+                return;
+            }
+        }
         if self.settings_scrolled {
             self.settings_scrolled = false;
             self.pointer_down = None;
@@ -904,6 +1011,87 @@ impl DiosShell {
                     } else {
                         SonicCue::ToggleOff
                     });
+                }
+                HitAction::ToggleBatterySaver => {
+                    let cur = backend.state().battery_saver;
+                    backend.send(BridgeCommand::SetBatterySaver(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleLocation => {
+                    let cur = backend.state().location_enabled;
+                    backend.send(BridgeCommand::SetLocationEnabled(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleQuickShare => {
+                    let cur = backend.state().quick_share_enabled;
+                    backend.send(BridgeCommand::SetQuickShare(!cur));
+                    self.sonic.emit(if !cur {
+                        SonicCue::ToggleOn
+                    } else {
+                        SonicCue::ToggleOff
+                    });
+                }
+                HitAction::ToggleDarkTheme => {
+                    let next_dark = !self.config.theme.is_dark();
+                    self.config.theme = if next_dark {
+                        ThemeId::Gray100
+                    } else {
+                        ThemeId::White
+                    };
+                    backend.send(BridgeCommand::SetDarkTheme(next_dark));
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleQsPage => {
+                    self.panels.qs_page = if self.panels.qs_page == 0 { 1 } else { 0 };
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ToggleNotifExpand(id) => {
+                    if !self.panels.expanded_notif_ids.remove(&id) {
+                        self.panels.expanded_notif_ids.insert(id);
+                    }
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::ClearSilentNotifications => {
+                    self.panels.undo_cassette.extend(
+                        backend
+                            .state()
+                            .notifications
+                            .iter()
+                            .filter(|n| n.silo == NotificationSilo::Silent)
+                            .cloned(),
+                    );
+                    backend.send(BridgeCommand::ClearSilentNotifications);
+                    self.sonic.emit(SonicCue::PanelClose);
+                }
+                HitAction::OpenNotifHistory => {
+                    self.panels.show_history = !self.panels.show_history;
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::OpenPowerMenu => {
+                    backend.send(BridgeCommand::OpenPowerMenu);
+                    self.panels.power_menu_hint = true;
+                    self.hud.show("POWER", "GLOBAL ACTIONS", None);
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::MediaTogglePlayPause => {
+                    backend.send(BridgeCommand::MediaTogglePlayPause);
+                    self.sonic.emit(SonicCue::PillTap);
+                }
+                HitAction::MediaNext => {
+                    backend.send(BridgeCommand::MediaNext);
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::MediaPrev => {
+                    backend.send(BridgeCommand::MediaPrev);
+                    self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::SetBrightness => {
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.05, 1.0);
@@ -1758,6 +1946,7 @@ impl DiosShell {
             render_incall_overlay(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
         }
 
+        let m3_scheme = self.m3_scheme();
         let bar_ctx = SystemBarContext {
             nav_mode: self.config.nav_mode,
             ime_visible: self.ime.visible,
@@ -1767,16 +1956,30 @@ impl DiosShell {
             pie_open: self.carbon_pie.open,
             pill_hover: false,
             pill_scrub_offset: self.pill_scrub_offset,
+            m3_scheme,
+            over_dark_wallpaper: self.config.theme.is_dark(),
         };
         if active_screen == ShellScreen::Lockscreen {
             render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
         } else {
             render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
         }
-        render_active_panel(canvas, &pal, &metrics, state, &self.panels, &mut self.hits);
+        render_active_panel(
+            canvas,
+            &pal,
+            &metrics,
+            state,
+            &self.panels,
+            &m3_scheme,
+            &mut self.hits,
+        );
         render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
         render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
-        render_magnetic_edge(canvas, &pal, &metrics, &self.magnetic_edge, &mut self.hits);
+        if self.magnetic_edge.expanded
+            || (!self.panels.is_visible() && self.config.nav_mode != NavMode::FullGesture)
+        {
+            render_magnetic_edge(canvas, &pal, &metrics, &self.magnetic_edge, &mut self.hits);
+        }
         render_dios_ime(
             canvas,
             &pal,
@@ -1786,7 +1989,9 @@ impl DiosShell {
             &mut self.hits,
         );
         render_wireframe_overlay(canvas, &pal, metrics.viewport, &self.wireframe);
-        render_edge_telemetry(canvas, &pal, metrics.viewport, state);
+        if !self.panels.is_visible() && self.config.nav_mode != NavMode::FullGesture {
+            render_edge_telemetry(canvas, &pal, metrics.viewport, state);
+        }
         render_hud(canvas, &pal, &metrics, &self.hud);
         self.render_touch_pointer(canvas, &pal);
     }
@@ -1844,7 +2049,7 @@ impl DiosShell {
         match key {
             SettingKey::Theme => self.config.theme = ThemeId::Gray100,
             SettingKey::MotionMode => self.config.motion_mode = MotionMode::Expressive,
-            SettingKey::NavMode => self.config.nav_mode = NavMode::TwoButtonHybrid,
+            SettingKey::NavMode => self.config.nav_mode = NavMode::FullGesture,
             SettingKey::HoneycombBottom => self.config.honeycomb_portrait_bottom = false,
             SettingKey::SoundProfile => {
                 self.config.sound_profile = SoundProfile::IbmSonic;
@@ -1867,7 +2072,7 @@ impl DiosShell {
     pub fn reset_all_settings(&mut self, backend: &mut dyn SystemBackend) {
         self.apply_device_mode(DeviceMode::Normal, backend);
         self.config.motion_mode = MotionMode::Expressive;
-        self.config.nav_mode = NavMode::TwoButtonHybrid;
+        self.config.nav_mode = NavMode::FullGesture;
         self.config.honeycomb_portrait_bottom = false;
         self.config.sound_profile = SoundProfile::IbmSonic;
         self.sonic.set_profile(SoundProfile::IbmSonic);
@@ -1954,6 +2159,7 @@ impl DiosShell {
             render_incall_overlay(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
         }
 
+        let m3_scheme = self.m3_scheme();
         let bar_ctx = SystemBarContext {
             nav_mode: self.config.nav_mode,
             ime_visible: self.ime.visible,
@@ -1963,21 +2169,31 @@ impl DiosShell {
             pie_open: self.carbon_pie.open,
             pill_hover: false,
             pill_scrub_offset: self.pill_scrub_offset,
+            m3_scheme,
+            over_dark_wallpaper: self.config.theme.is_dark(),
         };
         if state.locked {
             render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
         } else {
             render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
         }
-        render_active_panel(canvas, &pal, &metrics, state, &self.panels, &mut self.hits);
+        render_active_panel(
+            canvas,
+            &pal,
+            &metrics,
+            state,
+            &self.panels,
+            &m3_scheme,
+            &mut self.hits,
+        );
         render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
         render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
-        render_edge_telemetry(canvas, &pal, metrics.viewport, state);
+        if !self.panels.is_visible() && self.config.nav_mode != NavMode::FullGesture {
+            render_edge_telemetry(canvas, &pal, metrics.viewport, state);
+        }
         render_hud(canvas, &pal, &metrics, &self.hud);
 
-        let panel_open = self.panels.active != ActivePanel::None
-            || self.xray.is_visible()
-            || self.carbon_pie.open;
+        let panel_open = self.panels.is_visible() || self.xray.is_visible() || self.carbon_pie.open;
         let opaque_background = state.locked || panel_open || incall_fullscreen;
 
         OverlayCompositeState {
@@ -2227,6 +2443,7 @@ mod tests {
 
             // 2. Notification 3-Silos + Undo Cassette
             shell.toggle_notifications();
+            shell.panels.expanded_notif_ids.insert(2);
             shell.render(&mut canvas, &backend);
             let initial_notifs = backend.state().notifications.len();
             if let Some(drop_hit) = shell
@@ -2253,7 +2470,9 @@ mod tests {
 
             // 3. Inline Quick Settings + Nonius Scale
             shell.toggle_quick_settings();
+            shell.panels.qs_page = 1;
             shell.panels.inline_expand = Some(InlineExpand::Torch);
+            shell.panels.snap_all_springs(backend.state());
             shell.render(&mut canvas, &backend);
             assert!(
                 shell
@@ -2261,6 +2480,7 @@ mod tests {
                     .iter()
                     .any(|h| h.action == HitAction::SetTorchLevel)
             );
+            shell.panels.qs_page = 0;
             shell.panels.close(MotionMode::Reduced);
 
             // 4. Thumb CLI (>hz 90 & =128*2)
@@ -2304,5 +2524,123 @@ mod tests {
                     .any(|h| h.action == HitAction::ViewportToggleMonoFocus)
             );
         }
+    }
+
+    #[test]
+    fn p1_statusbar_cutout_shade_morph_and_notifications() {
+        use dios_tokens::{CornerRadii, M3ERadii, Pixel17Display};
+        use dios_widgets::DrawCmd;
+
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::default();
+        shell.set_logical_size(
+            Pixel17Display::LOGICAL_WIDTH_DP,
+            Pixel17Display::LOGICAL_HEIGHT_DP,
+        );
+        let mut canvas = Canvas::new(
+            Pixel17Display::LOGICAL_WIDTH_DP,
+            Pixel17Display::LOGICAL_HEIGHT_DP,
+        );
+
+        // 1. Statusbar cutout clearance: no top-bar text/icon enters [cx-24, cx+24]
+        let (cut_l, cut_r) = systembar::cutout_exclusion_range(Pixel17Display::LOGICAL_WIDTH_DP);
+        shell.render(&mut canvas, &backend);
+        for cmd in canvas.commands() {
+            match cmd {
+                DrawCmd::DrawText { rect, .. } if rect.y < Pixel17Display::STATUS_BAR_INSET_DP => {
+                    assert!(
+                        rect.x + rect.w <= cut_l + 6.0 || rect.x >= cut_r - 6.0,
+                        "statusbar text overlaps cutout: {rect:?}"
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        // 2. Shade pull-down continuous fraction (0 -> 1 -> 2) & Reduced motion zero overshoot
+        shell
+            .panels
+            .set_shade_fraction(1.0, false, MotionMode::Reduced);
+        assert_eq!(shell.panels.shade_fraction(), 1.0);
+        assert_eq!(shell.panels.active, ActivePanel::NotificationCenter);
+
+        shell
+            .panels
+            .set_shade_fraction(2.0, false, MotionMode::Expressive);
+        for _ in 0..180 {
+            shell.tick(1.0 / 120.0, &mut backend);
+        }
+        assert!((shell.panels.shade_fraction() - 2.0).abs() < 0.01);
+        assert_eq!(shell.panels.active, ActivePanel::QuickSettings);
+
+        // Reduced mode never overshoots when closing
+        shell
+            .panels
+            .set_shade_fraction(0.0, false, MotionMode::Reduced);
+        assert_eq!(shell.panels.shade_fraction(), 0.0);
+
+        // 3. QS tile corner-radius morphing (36dp inactive <-> 18dp active)
+        backend.send(BridgeCommand::SetWifi(false));
+        shell.panels.snap_all_springs(backend.state());
+        assert!((shell.panels.tile_corner_radius(0) - M3ERadii::QS_TILE_INACTIVE).abs() < 0.01);
+        backend.send(BridgeCommand::SetWifi(true));
+        shell.panels.snap_all_springs(backend.state());
+        assert!((shell.panels.tile_corner_radius(0) - M3ERadii::QS_TILE_ACTIVE).abs() < 0.01);
+
+        // 4. Live toggles on page 0 & page 1
+        shell.toggle_quick_settings();
+        shell.panels.snap_all_springs(backend.state());
+        shell.render(&mut canvas, &backend);
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::ToggleBatterySaver)
+        );
+        shell.panels.qs_page = 1;
+        shell.render(&mut canvas, &backend);
+        let dark_btn = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::ToggleDarkTheme)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(dark_btn.0, dark_btn.1, &mut backend);
+        assert!(!shell.config.theme.is_dark());
+        assert!(!backend.state().dark_theme);
+
+        // 5. Segmented notification radii, expand/collapse, swipe-to-dismiss & ClearSilent
+        assert_eq!(
+            CornerRadii::segmented(0, 3, M3ERadii::NOTIF_OUTER, M3ERadii::NOTIF_INNER).to_array(),
+            [28.0, 28.0, 4.0, 4.0]
+        );
+        shell
+            .panels
+            .set_shade_fraction(1.0, true, MotionMode::Reduced);
+        shell.render(&mut canvas, &backend);
+        let before_silent = backend.state().notifications.len();
+        let clear_silent_pos = shell
+            .hits
+            .iter()
+            .find(|h| h.action == HitAction::ClearSilentNotifications)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(clear_silent_pos.0, clear_silent_pos.1, &mut backend);
+        assert!(backend.state().notifications.len() < before_silent);
+        assert!(
+            backend
+                .state()
+                .notifications
+                .iter()
+                .all(|n| n.silo != NotificationSilo::Silent)
+        );
+
+        // Swipe-to-dismiss threshold
+        shell.panels.set_swipe_drag(2, 200.0);
+        assert!(shell.panels.release_swipe(2, 379.4, MotionMode::Reduced));
+        shell.panels.set_swipe_drag(3, 40.0);
+        assert!(!shell.panels.release_swipe(3, 379.4, MotionMode::Reduced));
     }
 }

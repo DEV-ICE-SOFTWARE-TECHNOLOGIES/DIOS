@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use dios_ipc::MockBackend;
+use dios_ipc::{MockBackend, SystemBackend};
 use dios_render::{DiosRenderer, generate_warm_amber_wallpaper};
 use dios_shell::{DiosShell, ShellConfig, ShellScreen, settings::SettingsDomain};
 use dios_tokens::{MotionMode, Pixel17Display, Pixel17DisplayMode, Rgba, ThemeId, ViewportPreset};
@@ -145,7 +145,10 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         mapped_at_creation: false,
     });
 
-    let mut render_to_png = |filename: &str, shell: &mut DiosShell, backend: &mut MockBackend| {
+    let render_to_png = |filename: &str,
+                         renderer: &mut DiosRenderer,
+                         shell: &mut DiosShell,
+                         backend: &mut MockBackend| {
         let mut canvas = Canvas::new(logical_w, logical_h);
         for _ in 0..45 {
             shell.tick(1.0 / 60.0, backend);
@@ -223,7 +226,7 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         shell.config.theme = theme;
         shell.set_logical_size(logical_w, logical_h);
         shell.screen = ShellScreen::Lockscreen;
-        render_to_png("lockscreen.png", &mut shell, &mut backend);
+        render_to_png("lockscreen.png", &mut renderer, &mut shell, &mut backend);
     }
 
     // 2. Quick Settings (over Homescreen with opaque backdrop & panel)
@@ -234,7 +237,7 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         shell.set_logical_size(logical_w, logical_h);
         shell.screen = ShellScreen::Homescreen;
         shell.toggle_quick_settings();
-        render_to_png("quicksettings.png", &mut shell, &mut backend);
+        render_to_png("quicksettings.png", &mut renderer, &mut shell, &mut backend);
     }
 
     // 3. Homescreen
@@ -244,7 +247,7 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         shell.config.theme = theme;
         shell.set_logical_size(logical_w, logical_h);
         shell.screen = ShellScreen::Homescreen;
-        render_to_png("homescreen.png", &mut shell, &mut backend);
+        render_to_png("homescreen.png", &mut renderer, &mut shell, &mut backend);
     }
 
     // 4. Settings (5-Domain Mixer)
@@ -254,10 +257,10 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         shell.config.theme = theme;
         shell.set_logical_size(logical_w, logical_h);
         shell.screen = ShellScreen::Settings;
-        render_to_png("settings.png", &mut shell, &mut backend);
+        render_to_png("settings.png", &mut renderer, &mut shell, &mut backend);
     }
 
-    // 5. P0 Showcase (Dual-Kawase 34dp Blur + SDF Morph + cosmic-text + RGBA Wallpaper/Icons)
+    // 5. P0 Showcase & P1 Pixel-17 Golden-Master exports (with real Warm-Amber wallpaper + Dual-Kawase blur)
     let wp_rgba = generate_warm_amber_wallpaper(540, 1170);
     renderer.set_wallpaper_rgba(&device, &queue, 540, 1170, &wp_rgba);
     let icon_ids = [
@@ -314,6 +317,98 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
             ),
         ),
     ];
+
+    // P1 Golden-Master Reference Renders (compare against 02/05/06/12)
+    {
+        // p1_statusbar_homescreen.png
+        let mut backend = MockBackend::pixel17_reference(true, false);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Homescreen;
+        render_to_png(
+            "p1_statusbar_homescreen.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        // p1_qs_collapsed_dark.png
+        let mut backend = MockBackend::pixel17_reference(true, false);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell
+            .panels
+            .notif_icon_textures
+            .insert("Messages".to_string(), icon_ids[0]);
+        shell
+            .panels
+            .notif_icon_textures
+            .insert("Now Playing".to_string(), icon_ids[3]);
+        shell
+            .panels
+            .set_shade_fraction(1.0, true, MotionMode::Reduced);
+        shell.panels.snap_all_springs(backend.state());
+        render_to_png(
+            "p1_qs_collapsed_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        // p1_qs_expanded_dark.png
+        let mut backend = MockBackend::pixel17_reference(true, false);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell
+            .panels
+            .set_shade_fraction(2.0, true, MotionMode::Reduced);
+        shell.panels.snap_all_springs(backend.state());
+        render_to_png(
+            "p1_qs_expanded_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        // p1_qs_expanded_light.png
+        let mut backend = MockBackend::pixel17_reference(false, false);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::White;
+        shell.set_logical_size(logical_w, logical_h);
+        shell
+            .panels
+            .set_shade_fraction(2.0, true, MotionMode::Reduced);
+        shell.panels.snap_all_springs(backend.state());
+        render_to_png(
+            "p1_qs_expanded_light.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
+    {
+        // p1_qs_expanded_media_dark.png (verifies active MediaSession card + active tile morph)
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell
+            .panels
+            .set_shade_fraction(2.0, true, MotionMode::Reduced);
+        shell.panels.snap_all_springs(backend.state());
+        render_to_png(
+            "p1_qs_expanded_media_dark.png",
+            &mut renderer,
+            &mut shell,
+            &mut backend,
+        );
+    }
 
     for (filename, is_dark) in [
         ("p0_showcase_dark.png", true),
@@ -675,6 +770,8 @@ impl ApplicationHandler for DesktopApp {
         surface.configure(&device, &config);
 
         let mut renderer = DiosRenderer::new(&device, format);
+        let wp_rgba = generate_warm_amber_wallpaper(540, 1170);
+        renderer.set_wallpaper_rgba(&device, &queue, 540, 1170, &wp_rgba);
         renderer.set_scale_factor(window.scale_factor() as f32);
         renderer.set_target_size(config.width, config.height);
         self.window = Some(window);

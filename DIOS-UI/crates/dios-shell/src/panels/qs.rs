@@ -1,0 +1,1011 @@
+//! Stock Pixel Android 17 Quick Settings:
+//! - Collapsed `2×2` Quick QS row (`185.9×72dp`)
+//! - Expanded M3E mixed grid (`3×2` dual-target `2×1` pills + `4×` `1×1` tiles)
+//! - Continuous WGSL corner-radius morphing (`36dp` pill <-> `18dp` active rounded rect)
+//! - Thick M3E brightness slider (`52.2dp`), pager dots, build string, Edit button
+//! - Compact Media Player card (only when `state.media.active`)
+//! - Footer circular Settings & accented Power buttons
+
+use dios_ipc::SystemState;
+use dios_tokens::{FontFace, M3ColorScheme, M3TypeScale, QsGeometry, Rect, truncate_to_width};
+use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
+
+use super::{InlineExpand, PanelsState, QS_TILE_COUNT, ShadePalette};
+use crate::{HitAction, HitRegion};
+
+#[derive(Clone, Copy)]
+struct TileSpec<'a> {
+    morph_idx: usize,
+    icon: CarbonIcon,
+    label: &'a str,
+    subtitle: Option<&'a str>,
+    active: bool,
+    unavailable: bool,
+    dual_target: bool,
+    action: HitAction,
+    expand_action: Option<HitAction>,
+}
+
+/// Returns active booleans for all 16 QS morph spring slots (pages 0 & 1).
+pub fn tile_active_flags(state: &SystemState) -> [bool; QS_TILE_COUNT] {
+    [
+        // Page 0
+        state.network.wifi_enabled,
+        state.network.bluetooth_enabled,
+        state.network.mobile_data_enabled,
+        state.quick_share_enabled,
+        state.dnd_enabled,
+        false, // Wallet
+        state.network.airplane_mode,
+        state.auto_rotate,
+        state.flashlight,
+        state.battery_saver,
+        // Page 1
+        state.dark_theme,
+        state.location_enabled,
+        state.network.hotspot_enabled,
+        state.network.nfc_enabled,
+        state.display_pro.extra_dim,
+        state.telemetry.refresh_hz >= 120,
+    ]
+}
+
+/// Renders the `2×2` Quick QS row at the top of the Collapsed Shade (`05_qs_collapsed.png`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_collapsed_qqs(
+    canvas: &mut Canvas,
+    x: f32,
+    y: f32,
+    w: f32,
+    state: &SystemState,
+    panels: &PanelsState,
+    sp: &ShadePalette,
+    hits: &mut Vec<HitRegion>,
+) {
+    let gap = QsGeometry::TILE_GAP_H_DP;
+    let tile_w = (w - gap) * 0.5;
+    let tile_h = QsGeometry::TILE_LARGE_HEIGHT_DP;
+
+    let wifi_sub = if state.network.wifi_enabled {
+        state.network.wifi_ssid.as_deref()
+    } else {
+        None
+    };
+    let mob_unavail = !state.network.mobile_data_enabled
+        && (state.network.sim_carrier.is_empty()
+            || state.network.sim_carrier.eq_ignore_ascii_case("no service")
+            || state.network.sim_carrier.eq_ignore_ascii_case("no sim"));
+    let mob_sub = if mob_unavail {
+        Some("Unavailable")
+    } else if state.network.mobile_data_enabled && !state.network.cellular_type.is_empty() {
+        Some(state.network.cellular_type.as_str())
+    } else {
+        None
+    };
+
+    let tiles = [
+        TileSpec {
+            morph_idx: 0,
+            icon: CarbonIcon::Wifi,
+            label: "Wi-Fi",
+            subtitle: wifi_sub,
+            active: state.network.wifi_enabled,
+            unavailable: false,
+            dual_target: true,
+            action: HitAction::ToggleWifi,
+            expand_action: Some(HitAction::ToggleInlineExpand(InlineExpand::Wifi)),
+        },
+        TileSpec {
+            morph_idx: 1,
+            icon: if state.network.bluetooth_enabled {
+                CarbonIcon::Bluetooth
+            } else {
+                CarbonIcon::BluetoothOff
+            },
+            label: "Bluetooth",
+            subtitle: if state.network.bluetooth_enabled {
+                Some("On")
+            } else {
+                None
+            },
+            active: state.network.bluetooth_enabled,
+            unavailable: false,
+            dual_target: true,
+            action: HitAction::ToggleBluetooth,
+            expand_action: Some(HitAction::ToggleInlineExpand(InlineExpand::Bluetooth)),
+        },
+        TileSpec {
+            morph_idx: 2,
+            icon: CarbonIcon::MobileData,
+            label: "Mobile data",
+            subtitle: mob_sub,
+            active: state.network.mobile_data_enabled,
+            unavailable: mob_unavail,
+            dual_target: false,
+            action: HitAction::ToggleMobileData,
+            expand_action: None,
+        },
+        TileSpec {
+            morph_idx: 3,
+            icon: CarbonIcon::QuickShare,
+            label: "Quick Share",
+            subtitle: if state.quick_share_enabled {
+                Some("Visible")
+            } else {
+                None
+            },
+            active: state.quick_share_enabled,
+            unavailable: false,
+            dual_target: false,
+            action: HitAction::ToggleQuickShare,
+            expand_action: None,
+        },
+    ];
+
+    for (idx, spec) in tiles.iter().enumerate() {
+        let col = idx % 2;
+        let row = idx / 2;
+        let rect = Rect::new(
+            x + col as f32 * (tile_w + gap),
+            y + row as f32 * (tile_h + gap),
+            tile_w,
+            tile_h,
+        );
+        render_large_tile(canvas, rect, spec, panels, sp, hits);
+    }
+}
+
+/// Renders the Expanded Quick Settings view (`06_qs_expanded.png` & `12_light_mode.png`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_expanded_qs(
+    canvas: &mut Canvas,
+    vp: Rect,
+    side: f32,
+    y_shift: f32,
+    w: f32,
+    state: &SystemState,
+    panels: &PanelsState,
+    scheme: &M3ColorScheme,
+    sp: &ShadePalette,
+    hits: &mut Vec<HitRegion>,
+) {
+    let x = vp.x + side;
+
+    // 1. M3E Brightness Slider (y = 150.1dp, h = 52.2dp)
+    let slider_rect = Rect::new(
+        x,
+        vp.y + 150.1 + y_shift,
+        w,
+        QsGeometry::BRIGHTNESS_SLIDER_HEIGHT_DP,
+    );
+    render_m3e_brightness_slider(canvas, slider_rect, state.brightness, sp, hits);
+
+    // 2. QS Tile Grid (y = 232.4dp, h = 312.0dp)
+    let grid_y = vp.y + 232.4 + y_shift;
+    let gap = QsGeometry::TILE_GAP_H_DP;
+    let large_w = (w - gap) * 0.5;
+    let small_w = (w - gap * 3.0) * 0.25;
+    let tile_h = QsGeometry::TILE_LARGE_HEIGHT_DP;
+
+    if panels.qs_page == 0 {
+        render_qs_page_0(
+            canvas, x, grid_y, large_w, small_w, tile_h, gap, state, panels, sp, hits,
+        );
+    } else {
+        render_qs_page_1(
+            canvas, x, grid_y, large_w, small_w, tile_h, gap, state, panels, sp, hits,
+        );
+    }
+
+    // 3. Pager strip: build label | page dots | edit button
+    let strip_y = grid_y + 4.0 * tile_h + 3.0 * gap;
+    render_pager_strip(canvas, x, strip_y, w, state, panels, sp, hits);
+
+    let mut next_y = strip_y + 56.0;
+
+    // 4. Optional inline torch level drawer (preserves task11 precision test & touch tuning)
+    if panels.inline_expand == Some(InlineExpand::Torch) {
+        let dr = Rect::new(x, next_y, w, 56.0);
+        canvas.fill_rounded_rect(dr, [24.0; 4], sp.card_bg);
+        canvas.draw_text(
+            Rect::new(dr.x + 18.0, dr.y + 8.0, 120.0, 16.0),
+            format!("Torch {}%", (state.torch_level * 100.0).round() as u32),
+            FontFace::PlexSansMedium,
+            12.0,
+            sp.text_primary,
+            TextAlign::Left,
+        );
+        let track = Rect::new(dr.x + 18.0, dr.y + 30.0, dr.w - 36.0, 14.0);
+        canvas.fill_pill(track, sp.slider_track);
+        canvas.fill_pill(
+            Rect::new(
+                track.x,
+                track.y,
+                (track.w * state.torch_level.clamp(0.05, 1.0)).max(14.0),
+                track.h,
+            ),
+            sp.slider_fill,
+        );
+        hits.push(HitRegion {
+            rect: Rect::new(dr.x + 12.0, dr.y + 20.0, dr.w - 24.0, 32.0),
+            action: HitAction::SetTorchLevel,
+        });
+        next_y += 68.0;
+    }
+
+    // 5. Compact Media Player slot (only rendered when an active MediaSession exists)
+    if state.media.active && next_y + 124.0 < vp.y + vp.h - 92.0 {
+        let media_rect = Rect::new(x, next_y, w, 124.0);
+        render_media_card(canvas, media_rect, state, scheme, sp, hits);
+    }
+
+    // 6. Footer Actions (y = 815.6dp, Settings + accented Power button)
+    let footer_y = vp.y + (vp.h - 75.8).max(next_y + 10.0) + y_shift;
+    let btn_sz = 44.0;
+    let power_x = vp.x + vp.w - side - btn_sz;
+    let settings_x = power_x - 10.0 - btn_sz;
+
+    let settings_rect = Rect::new(settings_x, footer_y, btn_sz, btn_sz);
+    canvas.fill_circle(
+        settings_rect.x + btn_sz * 0.5,
+        settings_rect.y + btn_sz * 0.5,
+        btn_sz * 0.5,
+        sp.tile_inactive_bg,
+    );
+    draw_icon(
+        canvas,
+        CarbonIcon::Gear,
+        settings_rect.x + 11.0,
+        settings_rect.y + 11.0,
+        22.0,
+        sp.text_primary,
+    );
+    hits.push(HitRegion {
+        rect: settings_rect,
+        action: HitAction::OpenSettings,
+    });
+
+    let power_rect = Rect::new(power_x, footer_y, btn_sz, btn_sz);
+    canvas.fill_circle(
+        power_rect.x + btn_sz * 0.5,
+        power_rect.y + btn_sz * 0.5,
+        btn_sz * 0.5,
+        sp.power_btn_bg,
+    );
+    draw_icon(
+        canvas,
+        CarbonIcon::Power,
+        power_rect.x + 11.0,
+        power_rect.y + 11.0,
+        22.0,
+        sp.power_btn_fg,
+    );
+    hits.push(HitRegion {
+        rect: power_rect,
+        action: HitAction::OpenPowerMenu,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_qs_page_0(
+    canvas: &mut Canvas,
+    x: f32,
+    y: f32,
+    large_w: f32,
+    small_w: f32,
+    tile_h: f32,
+    gap: f32,
+    state: &SystemState,
+    panels: &PanelsState,
+    sp: &ShadePalette,
+    hits: &mut Vec<HitRegion>,
+) {
+    let mob_unavail = !state.network.mobile_data_enabled
+        && (state.network.sim_carrier.is_empty()
+            || state.network.sim_carrier.eq_ignore_ascii_case("no service")
+            || state.network.sim_carrier.eq_ignore_ascii_case("no sim"));
+
+    let large_tiles = [
+        TileSpec {
+            morph_idx: 0,
+            icon: CarbonIcon::Wifi,
+            label: "Wi-Fi",
+            subtitle: if state.network.wifi_enabled {
+                state.network.wifi_ssid.as_deref()
+            } else {
+                None
+            },
+            active: state.network.wifi_enabled,
+            unavailable: false,
+            dual_target: true,
+            action: HitAction::ToggleWifi,
+            expand_action: Some(HitAction::ToggleInlineExpand(InlineExpand::Wifi)),
+        },
+        TileSpec {
+            morph_idx: 1,
+            icon: if state.network.bluetooth_enabled {
+                CarbonIcon::Bluetooth
+            } else {
+                CarbonIcon::BluetoothOff
+            },
+            label: "Bluetooth",
+            subtitle: if state.network.bluetooth_enabled {
+                Some("On")
+            } else {
+                None
+            },
+            active: state.network.bluetooth_enabled,
+            unavailable: false,
+            dual_target: true,
+            action: HitAction::ToggleBluetooth,
+            expand_action: Some(HitAction::ToggleInlineExpand(InlineExpand::Bluetooth)),
+        },
+        TileSpec {
+            morph_idx: 2,
+            icon: CarbonIcon::MobileData,
+            label: "Mobile data",
+            subtitle: if mob_unavail {
+                Some("Unavailable")
+            } else if state.network.mobile_data_enabled && !state.network.cellular_type.is_empty() {
+                Some(state.network.cellular_type.as_str())
+            } else {
+                None
+            },
+            active: state.network.mobile_data_enabled,
+            unavailable: mob_unavail,
+            dual_target: false,
+            action: HitAction::ToggleMobileData,
+            expand_action: None,
+        },
+        TileSpec {
+            morph_idx: 3,
+            icon: CarbonIcon::QuickShare,
+            label: "Quick Share",
+            subtitle: if state.quick_share_enabled {
+                Some("Visible")
+            } else {
+                None
+            },
+            active: state.quick_share_enabled,
+            unavailable: false,
+            dual_target: false,
+            action: HitAction::ToggleQuickShare,
+            expand_action: None,
+        },
+        TileSpec {
+            morph_idx: 4,
+            icon: CarbonIcon::DoNotDisturb,
+            label: "Modes",
+            subtitle: if state.dnd_enabled {
+                Some("Do Not Disturb")
+            } else {
+                None
+            },
+            active: state.dnd_enabled,
+            unavailable: false,
+            dual_target: true,
+            action: HitAction::ToggleDnd,
+            expand_action: None,
+        },
+        TileSpec {
+            morph_idx: 5,
+            icon: CarbonIcon::Wallet,
+            label: "Wallet",
+            subtitle: Some("Unavailable"),
+            active: false,
+            unavailable: true,
+            dual_target: false,
+            action: HitAction::NoOp,
+            expand_action: None,
+        },
+    ];
+
+    for (idx, spec) in large_tiles.iter().enumerate() {
+        let col = idx % 2;
+        let row = idx / 2;
+        let rect = Rect::new(
+            x + col as f32 * (large_w + gap),
+            y + row as f32 * (tile_h + gap),
+            large_w,
+            tile_h,
+        );
+        render_large_tile(canvas, rect, spec, panels, sp, hits);
+    }
+
+    // Bottom 1×1 row: Airplane, Auto-rotate, Flashlight, Battery Saver
+    let row3_y = y + 3.0 * (tile_h + gap);
+    let small_tiles = [
+        (
+            6,
+            CarbonIcon::Airplane,
+            state.network.airplane_mode,
+            false,
+            HitAction::ToggleAirplane,
+        ),
+        (
+            7,
+            CarbonIcon::AutoRotate,
+            state.auto_rotate,
+            false,
+            HitAction::ToggleAutoRotate,
+        ),
+        (
+            8,
+            CarbonIcon::TorchLamp,
+            state.flashlight,
+            false,
+            HitAction::ToggleFlashlight,
+        ),
+        (
+            9,
+            CarbonIcon::BatterySaver,
+            state.battery_saver,
+            state.battery.charging,
+            HitAction::ToggleBatterySaver,
+        ),
+    ];
+
+    for (idx, &(morph_idx, icon, active, unavail, action)) in small_tiles.iter().enumerate() {
+        let rect = Rect::new(x + idx as f32 * (small_w + gap), row3_y, small_w, tile_h);
+        render_small_tile(
+            canvas, rect, morph_idx, icon, active, unavail, action, panels, sp, hits,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_qs_page_1(
+    canvas: &mut Canvas,
+    x: f32,
+    y: f32,
+    large_w: f32,
+    small_w: f32,
+    tile_h: f32,
+    gap: f32,
+    state: &SystemState,
+    panels: &PanelsState,
+    sp: &ShadePalette,
+    hits: &mut Vec<HitRegion>,
+) {
+    let large_tiles = [
+        TileSpec {
+            morph_idx: 10,
+            icon: CarbonIcon::Contrast,
+            label: "Dark theme",
+            subtitle: Some(if state.dark_theme { "On" } else { "Off" }),
+            active: state.dark_theme,
+            unavailable: false,
+            dual_target: false,
+            action: HitAction::ToggleDarkTheme,
+            expand_action: None,
+        },
+        TileSpec {
+            morph_idx: 11,
+            icon: CarbonIcon::Location,
+            label: "Location",
+            subtitle: Some(if state.location_enabled { "On" } else { "Off" }),
+            active: state.location_enabled,
+            unavailable: false,
+            dual_target: false,
+            action: HitAction::ToggleLocation,
+            expand_action: None,
+        },
+        TileSpec {
+            morph_idx: 12,
+            icon: CarbonIcon::Hotspot,
+            label: "Hotspot",
+            subtitle: Some(if state.network.hotspot_enabled {
+                "Active"
+            } else {
+                "Off"
+            }),
+            active: state.network.hotspot_enabled,
+            unavailable: false,
+            dual_target: false,
+            action: HitAction::ToggleHotspot,
+            expand_action: None,
+        },
+        TileSpec {
+            morph_idx: 13,
+            icon: CarbonIcon::Nfc,
+            label: "NFC",
+            subtitle: Some(if state.network.nfc_enabled {
+                "On"
+            } else {
+                "Off"
+            }),
+            active: state.network.nfc_enabled,
+            unavailable: false,
+            dual_target: false,
+            action: HitAction::ToggleNfc,
+            expand_action: None,
+        },
+        TileSpec {
+            morph_idx: 14,
+            icon: CarbonIcon::Moon,
+            label: "Extra dim",
+            subtitle: Some(if state.display_pro.extra_dim {
+                "On"
+            } else {
+                "Off"
+            }),
+            active: state.display_pro.extra_dim,
+            unavailable: false,
+            dual_target: false,
+            action: HitAction::ToggleExtraDim,
+            expand_action: None,
+        },
+        TileSpec {
+            morph_idx: 15,
+            icon: CarbonIcon::Display,
+            label: "Refresh rate",
+            subtitle: Some(if state.telemetry.refresh_hz >= 120 {
+                "120 Hz"
+            } else {
+                "60 Hz"
+            }),
+            active: state.telemetry.refresh_hz >= 120,
+            unavailable: false,
+            dual_target: false,
+            action: HitAction::CycleRefreshRate,
+            expand_action: None,
+        },
+    ];
+
+    for (idx, spec) in large_tiles.iter().enumerate() {
+        let col = idx % 2;
+        let row = idx / 2;
+        let rect = Rect::new(
+            x + col as f32 * (large_w + gap),
+            y + row as f32 * (tile_h + gap),
+            large_w,
+            tile_h,
+        );
+        render_large_tile(canvas, rect, spec, panels, sp, hits);
+    }
+
+    let row3_y = y + 3.0 * (tile_h + gap);
+    let small_tiles = [
+        (
+            4,
+            CarbonIcon::Moon,
+            state.dnd_enabled,
+            false,
+            HitAction::ToggleDnd,
+        ),
+        (
+            8,
+            CarbonIcon::Flashlight,
+            panels.inline_expand == Some(InlineExpand::Torch),
+            false,
+            HitAction::ToggleInlineExpand(InlineExpand::Torch),
+        ),
+        (1, CarbonIcon::Lock, false, false, HitAction::LockDevice),
+        (
+            0,
+            CarbonIcon::Settings,
+            false,
+            false,
+            HitAction::OpenSettings,
+        ),
+    ];
+
+    for (idx, &(morph_idx, icon, active, unavail, action)) in small_tiles.iter().enumerate() {
+        let rect = Rect::new(x + idx as f32 * (small_w + gap), row3_y, small_w, tile_h);
+        render_small_tile(
+            canvas, rect, morph_idx, icon, active, unavail, action, panels, sp, hits,
+        );
+    }
+}
+
+fn render_large_tile(
+    canvas: &mut Canvas,
+    rect: Rect,
+    spec: &TileSpec<'_>,
+    panels: &PanelsState,
+    sp: &ShadePalette,
+    hits: &mut Vec<HitRegion>,
+) {
+    let radius = panels.tile_corner_radius(spec.morph_idx);
+    let (bg, fg, sub_fg) = if spec.unavailable {
+        (
+            sp.tile_unavailable_bg,
+            sp.tile_unavailable_fg,
+            sp.tile_unavailable_fg,
+        )
+    } else if spec.active {
+        (
+            sp.tile_active_bg,
+            sp.tile_active_fg,
+            sp.tile_active_fg.with_alpha(205),
+        )
+    } else {
+        (sp.tile_inactive_bg, sp.text_primary, sp.text_secondary)
+    };
+
+    canvas.fill_rounded_rect(rect, [radius; 4], bg);
+
+    let icon_sz = 26.0;
+    let icon_cx = if spec.dual_target {
+        let circle_d = QsGeometry::TILE_TOGGLE_TARGET_DP;
+        let circle_x = rect.x + 8.0;
+        let circle_y = rect.y + (rect.h - circle_d) * 0.5;
+        let circle_bg = if spec.active {
+            sp.tile_active_fg.with_alpha(38)
+        } else {
+            sp.tile_circle_bg
+        };
+        canvas.fill_circle(
+            circle_x + circle_d * 0.5,
+            circle_y + circle_d * 0.5,
+            circle_d * 0.5,
+            circle_bg,
+        );
+        hits.push(HitRegion {
+            rect: Rect::new(circle_x, circle_y, circle_d, circle_d),
+            action: spec.action,
+        });
+        circle_x + circle_d * 0.5
+    } else {
+        hits.push(HitRegion {
+            rect,
+            action: spec.action,
+        });
+        rect.x + 36.0
+    };
+
+    let icon_cy = rect.y + rect.h * 0.5;
+    draw_icon(
+        canvas,
+        spec.icon,
+        icon_cx - icon_sz * 0.5,
+        icon_cy - icon_sz * 0.5,
+        icon_sz,
+        fg,
+    );
+    // Cut horizontal minus bar inside filled DoNotDisturb circle
+    if spec.icon == CarbonIcon::DoNotDisturb {
+        let bar_bg = if spec.active {
+            sp.tile_active_bg
+        } else {
+            sp.tile_inactive_bg
+        };
+        canvas.fill_rounded_rect(
+            Rect::new(icon_cx - 5.5, icon_cy - 1.6, 11.0, 3.2),
+            [1.6; 4],
+            bar_bg,
+        );
+    }
+
+    if spec.dual_target {
+        let right_action = spec.expand_action.unwrap_or(spec.action);
+        hits.push(HitRegion {
+            rect: Rect::new(rect.x + 66.0, rect.y, rect.w - 66.0, rect.h),
+            action: right_action,
+        });
+    }
+
+    let text_x = rect.x + 70.0;
+    let text_w = (rect.w - 82.0).max(20.0);
+    if let Some(sub) = spec.subtitle {
+        canvas.draw_text(
+            Rect::new(text_x, rect.y + 18.0, text_w, 19.0),
+            truncate_to_width(
+                spec.label,
+                FontFace::PlexSansMedium,
+                M3TypeScale::QS_TILE_LABEL_SP,
+                text_w,
+            ),
+            FontFace::PlexSansMedium,
+            M3TypeScale::QS_TILE_LABEL_SP,
+            fg,
+            TextAlign::Left,
+        );
+        canvas.draw_text(
+            Rect::new(text_x, rect.y + 38.0, text_w, 17.0),
+            truncate_to_width(sub, FontFace::PlexSansRegular, 12.0, text_w),
+            FontFace::PlexSansRegular,
+            12.0,
+            sub_fg,
+            TextAlign::Left,
+        );
+    } else {
+        canvas.draw_text(
+            Rect::new(text_x, rect.y, text_w, rect.h),
+            truncate_to_width(
+                spec.label,
+                FontFace::PlexSansMedium,
+                M3TypeScale::QS_TILE_LABEL_SP,
+                text_w,
+            ),
+            FontFace::PlexSansMedium,
+            M3TypeScale::QS_TILE_LABEL_SP,
+            fg,
+            TextAlign::Left,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_small_tile(
+    canvas: &mut Canvas,
+    rect: Rect,
+    morph_idx: usize,
+    icon: CarbonIcon,
+    active: bool,
+    unavailable: bool,
+    action: HitAction,
+    panels: &PanelsState,
+    sp: &ShadePalette,
+    hits: &mut Vec<HitRegion>,
+) {
+    let radius = panels.tile_corner_radius(morph_idx);
+    let (bg, fg) = if unavailable {
+        (sp.tile_unavailable_bg, sp.tile_unavailable_fg)
+    } else if active {
+        (sp.tile_active_bg, sp.tile_active_fg)
+    } else {
+        (sp.tile_inactive_bg, sp.text_primary)
+    };
+    canvas.fill_rounded_rect(rect, [radius; 4], bg);
+    let isz = QsGeometry::TILE_SMALL_ICON_DP;
+    draw_icon(
+        canvas,
+        icon,
+        rect.x + (rect.w - isz) * 0.5,
+        rect.y + (rect.h - isz) * 0.5,
+        isz,
+        fg,
+    );
+    hits.push(HitRegion { rect, action });
+}
+
+fn render_m3e_brightness_slider(
+    canvas: &mut Canvas,
+    rect: Rect,
+    value: f32,
+    sp: &ShadePalette,
+    hits: &mut Vec<HitRegion>,
+) {
+    let v = value.clamp(0.05, 1.0);
+    let thumb_w = 4.0;
+    let gap = 5.0;
+    let total_gap = thumb_w + gap * 2.0;
+    let usable = (rect.w - total_gap).max(20.0);
+    let fill_w = (usable * v).clamp(16.0, usable - 16.0);
+    let thumb_x = rect.x + fill_w + gap;
+    let track_x = thumb_x + thumb_w + gap;
+    let track_w = (rect.x + rect.w - track_x).max(16.0);
+
+    // Left active fill track (pill left, tight inner radius right)
+    canvas.fill_rounded_rect(
+        Rect::new(rect.x, rect.y, fill_w, rect.h),
+        [14.0, 4.0, 4.0, 14.0],
+        sp.slider_fill,
+    );
+    // Vertical M3E thumb bar
+    canvas.fill_pill(
+        Rect::new(thumb_x, rect.y - 1.5, thumb_w, rect.h + 3.0),
+        sp.slider_fill,
+    );
+    // Right inactive track
+    canvas.fill_rounded_rect(
+        Rect::new(track_x, rect.y, track_w, rect.h),
+        [4.0, 14.0, 14.0, 4.0],
+        sp.slider_track,
+    );
+
+    // Right-aligned BrightnessAuto icon
+    let isz = 22.0;
+    draw_icon(
+        canvas,
+        CarbonIcon::BrightnessAuto,
+        rect.x + rect.w - isz - 14.0,
+        rect.y + (rect.h - isz) * 0.5,
+        isz,
+        sp.text_primary,
+    );
+
+    hits.push(HitRegion {
+        rect,
+        action: HitAction::SetBrightness,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_pager_strip(
+    canvas: &mut Canvas,
+    x: f32,
+    y: f32,
+    w: f32,
+    state: &SystemState,
+    panels: &PanelsState,
+    sp: &ShadePalette,
+    hits: &mut Vec<HitRegion>,
+) {
+    let strip_h = 48.0;
+    let build = if state.build_label.is_empty() {
+        "17 (CP4A.261205.010)"
+    } else {
+        state.build_label.as_str()
+    };
+    canvas.draw_text(
+        Rect::new(x, y, 220.0, strip_h),
+        build,
+        FontFace::PlexSansRegular,
+        12.5,
+        sp.text_secondary,
+        TextAlign::Left,
+    );
+
+    // Center page indicator pills
+    let cx = x + w * 0.5;
+    let cy = y + strip_h * 0.5;
+    let dot0_w = if panels.qs_page == 0 { 16.0 } else { 6.0 };
+    let dot1_w = if panels.qs_page == 1 { 16.0 } else { 6.0 };
+    let gap = 6.0;
+    let start_x = cx - (dot0_w + gap + dot1_w) * 0.5;
+    canvas.fill_pill(
+        Rect::new(start_x, cy - 3.0, dot0_w, 6.0),
+        if panels.qs_page == 0 {
+            sp.text_primary
+        } else {
+            sp.text_secondary.with_alpha(120)
+        },
+    );
+    canvas.fill_pill(
+        Rect::new(start_x + dot0_w + gap, cy - 3.0, dot1_w, 6.0),
+        if panels.qs_page == 1 {
+            sp.text_primary
+        } else {
+            sp.text_secondary.with_alpha(120)
+        },
+    );
+    hits.push(HitRegion {
+        rect: Rect::new(cx - 32.0, y, 64.0, strip_h),
+        action: HitAction::ToggleQsPage,
+    });
+
+    // Right edit-grid button
+    let edit_rect = Rect::new(x + w - 48.0, y, 48.0, strip_h);
+    draw_icon(
+        canvas,
+        CarbonIcon::EditGrid,
+        edit_rect.x + 13.0,
+        edit_rect.y + 13.0,
+        22.0,
+        sp.text_primary,
+    );
+    hits.push(HitRegion {
+        rect: edit_rect,
+        action: HitAction::OpenSettings,
+    });
+}
+
+fn render_media_card(
+    canvas: &mut Canvas,
+    rect: Rect,
+    state: &SystemState,
+    scheme: &M3ColorScheme,
+    sp: &ShadePalette,
+    hits: &mut Vec<HitRegion>,
+) {
+    let m = &state.media;
+    canvas.fill_rounded_rect(rect, [28.0; 4], sp.card_bg);
+
+    // Album art badge (rounded square)
+    let art_sz = 46.0;
+    let art_rect = Rect::new(rect.x + 16.0, rect.y + 16.0, art_sz, art_sz);
+    canvas.fill_rounded_rect(art_rect, [12.0; 4], scheme.primary_container);
+    draw_icon(
+        canvas,
+        CarbonIcon::Audio,
+        art_rect.x + 11.0,
+        art_rect.y + 11.0,
+        24.0,
+        scheme.on_primary_container,
+    );
+
+    // Output device pill chip top-right
+    let chip_w = 132.0;
+    let chip = Rect::new(rect.x + rect.w - chip_w - 14.0, rect.y + 16.0, chip_w, 26.0);
+    canvas.fill_pill(chip, sp.tile_circle_bg);
+    canvas.draw_text(
+        chip.inset(6.0),
+        truncate_to_width(
+            &m.output_device,
+            FontFace::PlexSansMedium,
+            10.5,
+            chip_w - 18.0,
+        ),
+        FontFace::PlexSansMedium,
+        10.5,
+        sp.text_primary,
+        TextAlign::Center,
+    );
+
+    // Track title & artist
+    let tx = rect.x + 74.0;
+    let tw = (rect.w - 156.0).max(80.0);
+    canvas.draw_text(
+        Rect::new(tx, rect.y + 18.0, tw, 22.0),
+        truncate_to_width(&m.title, FontFace::PlexSansMedium, 15.0, tw),
+        FontFace::PlexSansMedium,
+        15.0,
+        sp.text_primary,
+        TextAlign::Left,
+    );
+    canvas.draw_text(
+        Rect::new(tx, rect.y + 40.0, tw, 18.0),
+        truncate_to_width(&m.artist, FontFace::PlexSansRegular, 12.5, tw),
+        FontFace::PlexSansRegular,
+        12.5,
+        sp.text_secondary,
+        TextAlign::Left,
+    );
+
+    // Play/Pause squircle button
+    let pp_sz = 46.0;
+    let pp_rect = Rect::new(rect.x + rect.w - pp_sz - 16.0, rect.y + 52.0, pp_sz, pp_sz);
+    canvas.fill_squircle(pp_rect, 16.0, 0.85, sp.power_btn_bg);
+    draw_icon(
+        canvas,
+        if m.playing {
+            CarbonIcon::Pause
+        } else {
+            CarbonIcon::Play
+        },
+        pp_rect.x + 12.0,
+        pp_rect.y + 12.0,
+        22.0,
+        sp.power_btn_fg,
+    );
+    hits.push(HitRegion {
+        rect: pp_rect,
+        action: HitAction::MediaTogglePlayPause,
+    });
+
+    // Prev / Progress / Next row
+    let ctrl_y = rect.y + 82.0;
+    let prev_r = Rect::new(rect.x + 16.0, ctrl_y, 32.0, 32.0);
+    draw_icon(
+        canvas,
+        CarbonIcon::SkipPrev,
+        prev_r.x + 7.0,
+        prev_r.y + 7.0,
+        18.0,
+        sp.text_primary,
+    );
+    hits.push(HitRegion {
+        rect: prev_r,
+        action: HitAction::MediaPrev,
+    });
+
+    let bar_x = prev_r.x + 40.0;
+    let bar_w = (pp_rect.x - bar_x - 46.0).max(40.0);
+    let bar_y = ctrl_y + 14.0;
+    canvas.fill_pill(Rect::new(bar_x, bar_y, bar_w, 4.0), sp.slider_track);
+    canvas.fill_pill(
+        Rect::new(
+            bar_x,
+            bar_y,
+            (bar_w * m.progress.clamp(0.05, 1.0)).max(6.0),
+            4.0,
+        ),
+        sp.slider_fill,
+    );
+
+    let next_r = Rect::new(bar_x + bar_w + 8.0, ctrl_y, 32.0, 32.0);
+    draw_icon(
+        canvas,
+        CarbonIcon::SkipNext,
+        next_r.x + 7.0,
+        next_r.y + 7.0,
+        18.0,
+        sp.text_primary,
+    );
+    hits.push(HitRegion {
+        rect: next_r,
+        action: HitAction::MediaNext,
+    });
+}

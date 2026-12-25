@@ -1,14 +1,14 @@
 //! Modular Shell Layout trait & adaptive Honeycomb-Systembar layout with safe-area insets.
 
-use dios_tokens::{Breakpoint, Ibm2xGrid, Rect, SafeAreaInsets, ViewportPreset};
+use dios_tokens::{Breakpoint, Ibm2xGrid, Pixel17Display, Rect, SafeAreaInsets, ViewportPreset};
 use serde::{Deserialize, Serialize};
 
 use crate::ShellConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum NavMode {
-    #[default]
     TwoButtonHybrid,
+    #[default]
     FullGesture,
 }
 
@@ -76,7 +76,13 @@ impl ShellLayout for HoneycombLayout {
             (vw as f32, vh as f32)
         };
         let vp_rect = Rect::new(0.0, 0.0, w, h);
-        let safe_insets = SafeAreaInsets::for_viewport(viewport);
+        let safe_insets = if config.nav_mode == NavMode::FullGesture
+            && viewport == ViewportPreset::PhonePortrait
+        {
+            SafeAreaInsets::pixel17_gestural()
+        } else {
+            SafeAreaInsets::for_viewport(viewport)
+        };
         let grid = Ibm2xGrid::compute(w, h);
 
         let is_expanded = Breakpoint::from_width(w) == Breakpoint::Expanded;
@@ -110,8 +116,12 @@ impl ShellLayout for HoneycombLayout {
                 is_master_detail: is_expanded,
             }
         } else {
-            let status_h = safe_insets.top.max(44.0);
-            let nav_h = 52.0;
+            let status_h = Pixel17Display::STATUS_BAR_INSET_DP;
+            let nav_h = if config.nav_mode == NavMode::FullGesture {
+                Pixel17Display::NAV_BAR_HEIGHT_GESTURAL_DP
+            } else {
+                52.0
+            };
             let status_bar = Rect::new(0.0, 0.0, w, status_h);
             let nav_bar = Rect::new(0.0, h - nav_h, w, nav_h);
             let content_area = Rect::new(0.0, status_h, w, (h - status_h - nav_h).max(100.0));

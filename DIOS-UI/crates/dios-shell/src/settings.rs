@@ -539,11 +539,11 @@ pub fn collect_modified_entries(config: &ShellConfig, state: &SystemState) -> Ve
             current_val: config.motion_mode.label().to_string(),
         });
     }
-    if config.nav_mode != NavMode::TwoButtonHybrid {
+    if config.nav_mode != NavMode::FullGesture {
         out.push(ModifiedEntry {
             key: SettingKey::NavMode,
             label: "NAV MODE",
-            default_val: "2-BUTTON",
+            default_val: "GESTURES",
             current_val: config.nav_mode.label().to_string(),
         });
     }

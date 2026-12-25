@@ -58,6 +58,28 @@ pub enum CarbonIcon {
     Snooze,
     Send,
     Refresh,
+    // Pixel 17 / Material 3 Expressive P1 system icons
+    QuickShare,
+    Wallet,
+    BatterySaver,
+    DoNotDisturb,
+    EditGrid,
+    History,
+    NotifSettings,
+    BrightnessAuto,
+    ChevronUp,
+    BluetoothOff,
+    MobileData,
+    Location,
+    Gear,
+    Alarm,
+    Play,
+    Pause,
+    SkipPrev,
+    SkipNext,
+    Usb,
+    AutoRotate,
+    TorchLamp,
 }
 
 /// Emit an IBM Carbon vector icon mapped from the canonical 32x32 IBM grid into `(x, y, size)`.
@@ -478,6 +500,192 @@ pub fn draw_icon(canvas: &mut Canvas, icon: CarbonIcon, x: f32, y: f32, size: f3
                 true,
             );
             line(canvas, 9.0, 16.0, 27.0, 16.0);
+        }
+        CarbonIcon::QuickShare => {
+            canvas.stroke_circle(tx(16.0), ty(16.0), 11.0 * s, sw, color);
+            line(canvas, 10.0, 13.0, 22.0, 13.0);
+            poly(canvas, &[(18.5, 9.5), (22.0, 13.0), (18.5, 16.5)], false);
+            line(canvas, 22.0, 19.0, 10.0, 19.0);
+            poly(canvas, &[(13.5, 15.5), (10.0, 19.0), (13.5, 22.5)], false);
+        }
+        CarbonIcon::Wallet => {
+            rect(canvas, 5.0, 8.0, 22.0, 16.0);
+            line(canvas, 5.0, 12.5, 27.0, 12.5);
+            poly(
+                canvas,
+                &[(6.5, 8.0), (8.5, 5.5), (23.5, 5.5), (25.5, 8.0)],
+                false,
+            );
+            rect(canvas, 19.0, 16.5, 8.0, 5.0);
+        }
+        CarbonIcon::BatterySaver => {
+            rect(canvas, 5.0, 9.0, 20.0, 14.0);
+            rect(canvas, 25.0, 13.0, 3.0, 6.0);
+            line(canvas, 15.0, 12.0, 15.0, 20.0);
+            line(canvas, 11.0, 16.0, 19.0, 16.0);
+        }
+        CarbonIcon::DoNotDisturb => {
+            canvas.fill_circle(tx(16.0), ty(16.0), 11.5 * s, color);
+            // Cut bar is drawn by caller when needed; outline ring fallback uses stroke below.
+        }
+        CarbonIcon::EditGrid => {
+            canvas.fill_rect(Rect::new(tx(4.0), ty(4.0), 10.0 * s, 10.0 * s), color);
+            canvas.fill_rect(Rect::new(tx(18.0), ty(4.0), 10.0 * s, 10.0 * s), color);
+            canvas.fill_rect(Rect::new(tx(4.0), ty(18.0), 10.0 * s, 10.0 * s), color);
+            poly(
+                canvas,
+                &[(18.0, 27.0), (26.0, 19.0), (28.0, 21.0), (20.0, 29.0)],
+                true,
+            );
+        }
+        CarbonIcon::History => {
+            poly(
+                canvas,
+                &[
+                    (8.0, 10.0),
+                    (12.0, 6.0),
+                    (20.0, 6.0),
+                    (26.0, 11.0),
+                    (26.0, 21.0),
+                    (20.0, 26.0),
+                    (12.0, 26.0),
+                    (7.0, 21.0),
+                ],
+                false,
+            );
+            poly(canvas, &[(6.0, 6.0), (6.5, 11.5), (12.0, 11.0)], false);
+            line(canvas, 16.0, 10.5, 16.0, 16.5);
+            line(canvas, 16.0, 16.5, 21.0, 19.5);
+        }
+        CarbonIcon::NotifSettings => {
+            poly(
+                canvas,
+                &[
+                    (7.0, 22.0),
+                    (7.0, 13.0),
+                    (11.0, 7.5),
+                    (18.0, 7.5),
+                    (22.0, 13.0),
+                    (22.0, 22.0),
+                ],
+                true,
+            );
+            line(canvas, 4.5, 22.0, 24.5, 22.0);
+            line(canvas, 11.5, 25.5, 17.5, 25.5);
+            canvas.stroke_circle(tx(24.5), ty(9.5), 3.8 * s, sw, color);
+        }
+        CarbonIcon::BrightnessAuto => {
+            canvas.stroke_circle(tx(16.0), ty(16.0), 7.5 * s, sw, color);
+            for (vx, vy) in [
+                (16.0, 4.5),
+                (16.0, 27.5),
+                (4.5, 16.0),
+                (27.5, 16.0),
+                (7.8, 7.8),
+                (24.2, 24.2),
+                (24.2, 7.8),
+                (7.8, 24.2),
+            ] {
+                canvas.fill_circle(tx(vx), ty(vy), 1.8 * s, color);
+            }
+            // Right half fill representing auto-contrast sun
+            canvas.fill_rect(Rect::new(tx(16.0), ty(10.5), 5.5 * s, 11.0 * s), color);
+        }
+        CarbonIcon::ChevronUp => {
+            poly(canvas, &[(8.0, 20.0), (16.0, 12.0), (24.0, 20.0)], false);
+        }
+        CarbonIcon::BluetoothOff => {
+            line(canvas, 15.0, 5.0, 15.0, 13.0);
+            line(canvas, 15.0, 19.0, 15.0, 27.0);
+            poly(canvas, &[(15.0, 5.0), (22.0, 11.0), (17.5, 14.5)], false);
+            poly(canvas, &[(15.0, 27.0), (21.0, 21.5)], false);
+            line(canvas, 5.0, 5.0, 27.0, 27.0);
+        }
+        CarbonIcon::MobileData => {
+            line(canvas, 11.0, 24.0, 11.0, 8.0);
+            poly(canvas, &[(7.0, 12.0), (11.0, 8.0), (15.0, 12.0)], false);
+            line(canvas, 21.0, 8.0, 21.0, 24.0);
+            poly(canvas, &[(17.0, 20.0), (21.0, 24.0), (25.0, 20.0)], false);
+        }
+        CarbonIcon::Location => {
+            canvas.stroke_circle(tx(16.0), ty(12.5), 6.5 * s, sw, color);
+            canvas.fill_circle(tx(16.0), ty(12.5), 2.2 * s, color);
+            poly(canvas, &[(10.2, 16.2), (16.0, 27.5), (21.8, 16.2)], false);
+        }
+        CarbonIcon::Gear => {
+            canvas.stroke_circle(tx(16.0), ty(16.0), 8.5 * s, sw * 1.4, color);
+            canvas.stroke_circle(tx(16.0), ty(16.0), 3.2 * s, sw, color);
+            for (vx, vy) in [
+                (16.0, 4.5),
+                (16.0, 27.5),
+                (4.5, 16.0),
+                (27.5, 16.0),
+                (8.0, 8.0),
+                (24.0, 24.0),
+                (24.0, 8.0),
+                (8.0, 24.0),
+            ] {
+                canvas.fill_circle(tx(vx), ty(vy), 2.1 * s, color);
+            }
+        }
+        CarbonIcon::Alarm => {
+            canvas.stroke_circle(tx(16.0), ty(17.0), 9.0 * s, sw, color);
+            line(canvas, 6.0, 7.0, 10.0, 4.5);
+            line(canvas, 26.0, 7.0, 22.0, 4.5);
+            line(canvas, 16.0, 12.0, 16.0, 17.5);
+            line(canvas, 16.0, 17.5, 20.0, 20.0);
+        }
+        CarbonIcon::Play => {
+            poly(canvas, &[(10.0, 6.0), (25.0, 16.0), (10.0, 26.0)], true);
+        }
+        CarbonIcon::Pause => {
+            canvas.fill_rect(Rect::new(tx(9.0), ty(6.0), 5.0 * s, 20.0 * s), color);
+            canvas.fill_rect(Rect::new(tx(18.0), ty(6.0), 5.0 * s, 20.0 * s), color);
+        }
+        CarbonIcon::SkipPrev => {
+            canvas.fill_rect(Rect::new(tx(7.0), ty(8.0), 3.5 * s, 16.0 * s), color);
+            poly(canvas, &[(24.0, 8.0), (12.5, 16.0), (24.0, 24.0)], true);
+        }
+        CarbonIcon::SkipNext => {
+            poly(canvas, &[(8.0, 8.0), (19.5, 16.0), (8.0, 24.0)], true);
+            canvas.fill_rect(Rect::new(tx(21.5), ty(8.0), 3.5 * s, 16.0 * s), color);
+        }
+        CarbonIcon::Usb => {
+            canvas.stroke_circle(tx(16.0), ty(16.0), 10.0 * s, sw, color);
+            canvas.stroke_circle(tx(16.0), ty(16.0), 6.0 * s, sw, color);
+            canvas.fill_circle(tx(16.0), ty(16.0), 2.5 * s, color);
+        }
+        CarbonIcon::AutoRotate => {
+            // Two opposing vertical-horizontal curved arrows matching Pixel 17 Auto-rotate tile
+            poly(
+                canvas,
+                &[(9.0, 9.0), (14.5, 9.0), (14.5, 22.0), (8.0, 22.0)],
+                false,
+            );
+            poly(canvas, &[(11.5, 6.0), (8.0, 9.0), (11.5, 12.0)], false);
+            poly(
+                canvas,
+                &[(23.0, 23.0), (17.5, 23.0), (17.5, 10.0), (24.0, 10.0)],
+                false,
+            );
+            poly(canvas, &[(20.5, 26.0), (24.0, 23.0), (20.5, 20.0)], false);
+        }
+        CarbonIcon::TorchLamp => {
+            // Flashlight silhouette: flared reflector head + beam line + handle + switch dot
+            canvas.fill_rect(Rect::new(tx(10.0), ty(5.0), 12.0 * s, 3.0 * s), color);
+            poly(
+                canvas,
+                &[
+                    (10.0, 9.5),
+                    (22.0, 9.5),
+                    (19.5, 14.5),
+                    (19.5, 26.5),
+                    (12.5, 26.5),
+                    (12.5, 14.5),
+                ],
+                true,
+            );
+            canvas.fill_rect(Rect::new(tx(12.8), ty(14.5), 6.4 * s, 11.5 * s), color);
         }
     }
 }

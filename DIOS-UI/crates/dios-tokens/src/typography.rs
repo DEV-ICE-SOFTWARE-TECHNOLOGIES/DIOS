@@ -1,5 +1,6 @@
 //! Embedded typography tokens, `cosmic-text` measurement, and Pixel 17 / M3E type scales.
 
+use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 use cosmic_text::fontdb::{Database, Source};
@@ -127,12 +128,25 @@ pub fn line_height(px_size: f32) -> f32 {
     (px_size * 1.36).round()
 }
 
+type MeasureCacheMap = HashMap<(String, u8, u32), f32>;
+
+fn measure_cache() -> &'static Mutex<MeasureCacheMap> {
+    static CACHE: OnceLock<Mutex<MeasureCacheMap>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::with_capacity(512)))
+}
+
 /// Measure single-line UTF-8 advance width in logical pixels using `cosmic-text` shaping.
 pub fn measure_text(text: &str, face: FontFace, px_size: f32) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
     let px = px_size.max(6.0);
+    let key = (text.to_string(), face.id(), (px * 10.0).round() as u32);
+    if let Ok(cache) = measure_cache().lock()
+        && let Some(&cached) = cache.get(&key)
+    {
+        return cached;
+    }
     let lh = line_height(px).max(px);
     let Ok(mut fs) = measure_font_system().lock() else {
         return text.chars().count() as f32 * px * 0.55;
@@ -142,11 +156,18 @@ pub fn measure_text(text: &str, face: FontFace, px_size: f32) -> f32 {
     let attrs = Attrs::new().family(face.family()).weight(face.weight());
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(&mut fs, false);
-    buffer
+    let width = buffer
         .layout_runs()
         .next()
         .map(|run| run.line_w)
-        .unwrap_or(0.0)
+        .unwrap_or(0.0);
+    if let Ok(mut cache) = measure_cache().lock() {
+        if cache.len() >= 4096 {
+            cache.clear();
+        }
+        cache.insert(key, width);
+    }
+    width
 }
 
 /// Truncate text with `...` so it fits strictly within `max_width` logical pixels.
