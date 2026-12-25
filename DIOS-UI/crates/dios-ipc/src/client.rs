@@ -188,7 +188,10 @@ impl SystemBackend for SocketBackend {
     fn tick(&mut self, _dt_sec: f32) {
         while let Ok(event) = self.event_rx.try_recv() {
             match event {
-                BridgeEvent::StateSync(new_state) => {
+                BridgeEvent::StateSync(mut new_state) => {
+                    if new_state.locked && !new_state.keyguard.locked {
+                        new_state.keyguard.locked = true;
+                    }
                     self.state = *new_state;
                 }
                 BridgeEvent::TelemetryUpdate(tel) => {

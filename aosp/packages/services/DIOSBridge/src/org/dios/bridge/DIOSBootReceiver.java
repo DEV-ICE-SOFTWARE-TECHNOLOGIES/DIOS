@@ -16,7 +16,14 @@ public final class DIOSBootReceiver extends BroadcastReceiver {
         }
         String action = intent.getAction();
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
-                || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)) {
+                || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_USER_UNLOCKED.equals(action)) {
+            if (Intent.ACTION_USER_UNLOCKED.equals(action)) {
+                DIOSBridgeHub hub = DIOSBridgeHub.getIfCreated();
+                if (hub != null) {
+                    hub.onUserUnlocked();
+                }
+            }
             Intent svc = new Intent(context, DIOSBridgeService.class);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(svc);

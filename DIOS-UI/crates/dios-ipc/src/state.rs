@@ -546,11 +546,68 @@ impl Default for SensorHardwareState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CredentialType {
+    None,
+    #[default]
+    Pin,
+    Pattern,
+    Password,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KeyguardState {
+    pub locked: bool,
+    pub storage_unlocked: bool,
+    pub credential_type: CredentialType,
+    pub biometric_available: bool,
+    /// Remaining lockout duration in milliseconds (`0` when not throttled;
+    /// computed on Android from `LockPatternUtils.getLockoutEndTime - elapsedRealtime`).
+    pub lockout_until_ms: u64,
+    pub failed_attempts: u32,
+    pub emergency_only: bool,
+    pub media_on_lockscreen: bool,
+    pub dozing: bool,
+}
+
+impl Default for KeyguardState {
+    fn default() -> Self {
+        Self {
+            locked: false,
+            storage_unlocked: true,
+            credential_type: CredentialType::Pin,
+            biometric_available: false,
+            lockout_until_ms: 0,
+            failed_attempts: 0,
+            emergency_only: false,
+            media_on_lockscreen: true,
+            dozing: false,
+        }
+    }
+}
+
+impl KeyguardState {
+    pub fn is_locked_out(&self) -> bool {
+        self.lockout_until_ms > 0
+    }
+
+    pub fn lockout_remaining_secs(&self) -> u32 {
+        self.lockout_until_ms.div_ceil(1000) as u32
+    }
+
+    pub fn can_use_biometric(&self) -> bool {
+        self.biometric_available && self.storage_unlocked && !self.is_locked_out()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SystemState {
     pub time_label: String,
     pub date_label: String,
     pub locked: bool,
+    #[serde(default)]
+    pub keyguard: KeyguardState,
     pub brightness: f32,
     pub flashlight: bool,
     #[serde(default)]
@@ -597,12 +654,17 @@ pub struct SystemState {
 }
 
 impl SystemState {
+    pub fn is_locked(&self) -> bool {
+        self.locked || self.keyguard.locked
+    }
+
     /// Clean initial state while `dios-shell` is connecting to `DIOSBridge`.
     pub fn offline_default() -> Self {
         Self {
             time_label: "--:--".to_string(),
             date_label: "DIOS".to_string(),
             locked: false,
+            keyguard: KeyguardState::default(),
             brightness: 0.75,
             flashlight: false,
             torch_level: 0.65,
@@ -766,6 +828,13 @@ pub enum BridgeCommand {
     Unlock,
     VerifyPin(String),
     TriggerBiometric,
+    VerifyCredential {
+        credential_type: CredentialType,
+        secret: String,
+    },
+    NotifyKeyguardShown(bool),
+    RequestBiometricPrompt,
+    DismissKeyguard,
     DialNumber(String),
     AcceptCall,
     EndCall,

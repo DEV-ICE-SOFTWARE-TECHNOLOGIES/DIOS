@@ -21,6 +21,7 @@ import android.view.WindowManager;
 public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Choreographer.FrameCallback {
     private static final String TAG = "DIOSOverlaySurfaceHost";
     private static final int FLAG_INTERACTIVE_FULLSCREEN = 1 << 1;
+    private static final int FLAG_LOCKSCREEN = 1 << 2;
 
     private static final boolean NATIVE_LOADED;
 
@@ -166,6 +167,7 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
     }
 
     @SuppressLint("RtlHardcoded")
+    @SuppressWarnings("deprecation")
     private void updateWindowFlags(int flags) {
         if (flags == lastCompositeFlags || !attached || windowManager == null
                 || surfaceView == null || layoutParams == null) {
@@ -173,9 +175,13 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
         }
         lastCompositeFlags = flags;
         boolean interactiveFullscreen = (flags & FLAG_INTERACTIVE_FULLSCREEN) != 0;
+        boolean lockscreenActive = (flags & FLAG_LOCKSCREEN) != 0;
         int nextFlags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                 | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED;
+        if (lockscreenActive) {
+            nextFlags |= WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED;
+        }
         if (!interactiveFullscreen) {
             nextFlags |= WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
                     | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;

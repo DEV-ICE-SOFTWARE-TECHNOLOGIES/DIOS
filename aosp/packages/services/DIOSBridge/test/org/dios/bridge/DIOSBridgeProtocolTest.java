@@ -111,6 +111,21 @@ public final class DIOSBridgeProtocolTest {
 
         DIOSBridgeProtocol.ParsedCommand play = DIOSBridgeProtocol.parseCommand("\"MediaTogglePlayPause\"");
         assertTrue("MediaTogglePlayPause".equals(play.name), "MediaTogglePlayPause");
+
+        DIOSBridgeProtocol.ParsedCommand verifyCred = DIOSBridgeProtocol.parseCommand(
+                "{\"VerifyCredential\":{\"credential_type\":\"Pattern\",\"secret\":\"12369\"}}");
+        assertTrue("VerifyCredential".equals(verifyCred.name)
+                && "Pattern".equals(verifyCred.strArg)
+                && "12369".equals(verifyCred.textArg), "VerifyCredential");
+
+        DIOSBridgeProtocol.ParsedCommand shown = DIOSBridgeProtocol.parseCommand("{\"NotifyKeyguardShown\":true}");
+        assertTrue("NotifyKeyguardShown".equals(shown.name) && shown.boolArg, "NotifyKeyguardShown");
+
+        DIOSBridgeProtocol.ParsedCommand bio = DIOSBridgeProtocol.parseCommand("\"RequestBiometricPrompt\"");
+        assertTrue("RequestBiometricPrompt".equals(bio.name), "RequestBiometricPrompt");
+
+        DIOSBridgeProtocol.ParsedCommand dismiss = DIOSBridgeProtocol.parseCommand("\"DismissKeyguard\"");
+        assertTrue("DismissKeyguard".equals(dismiss.name), "DismissKeyguard");
     }
 
     private static void testEncodeBridgeEvents() throws IOException {
@@ -128,6 +143,10 @@ public final class DIOSBridgeProtocolTest {
         assertTrue(stateJson.contains("\"device_mode\":\"Normal\""), "device_mode field");
         assertTrue(stateJson.contains("\"build_label\":\"17 (CP4A.261205.010)\""), "build_label field");
         assertTrue(stateJson.contains("\"media\":{\"active\":true"), "media field");
+        assertTrue(stateJson.contains("\"keyguard\":{\"locked\":true"), "keyguard locked field");
+        assertTrue(stateJson.contains("\"storage_unlocked\":false"), "keyguard storage_unlocked field");
+        assertTrue(stateJson.contains("\"credential_type\":\"Pin\""), "keyguard credential_type field");
+        assertTrue(stateJson.contains("\"lockout_until_ms\":28000"), "keyguard lockout_until_ms field");
         assertTrue(stateJson.contains("\"silo\":\"Direct\""), "notif silo field");
         assertTrue(stateJson.contains("\"ongoing\":false"), "notif ongoing field");
 
@@ -163,6 +182,15 @@ public final class DIOSBridgeProtocolTest {
         s.media.artist = "DEV-ICE";
         s.media.playing = true;
         s.media.progress = 0.4f;
+        s.keyguard.locked = true;
+        s.keyguard.storageUnlocked = false;
+        s.keyguard.credentialType = "Pin";
+        s.keyguard.biometricAvailable = false;
+        s.keyguard.lockoutUntilMs = 28000L;
+        s.keyguard.failedAttempts = 5;
+        s.keyguard.emergencyOnly = true;
+        s.keyguard.mediaOnLockscreen = false;
+        s.keyguard.dozing = false;
 
         DIOSBridgeProtocol.AppRecord app = new DIOSBridgeProtocol.AppRecord();
         app.pkg = "org.dios.dialer";

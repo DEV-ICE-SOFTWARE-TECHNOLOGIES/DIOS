@@ -2,9 +2,10 @@
 
 use crate::state::{
     AppEntry, AppVolumeEntry, AudioProState, AudioState, BatteryState, BridgeCommand, BtAudioCodec,
-    BtDeviceEntry, CallLogEntry, CallPhase, CallState, ContactEntry, DeviceMode, DisplayProState,
-    HwCapabilities, MediaSessionState, NetworkState, NotificationItem, NotificationSilo,
-    PowerHardwareState, SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
+    BtDeviceEntry, CallLogEntry, CallPhase, CallState, ContactEntry, CredentialType, DeviceMode,
+    DisplayProState, HwCapabilities, KeyguardState, MediaSessionState, NetworkState,
+    NotificationItem, NotificationSilo, PowerHardwareState, SensorHardwareState, SystemState,
+    TelemetrySnapshot, WifiNetworkEntry,
 };
 
 pub trait SystemBackend {
@@ -18,7 +19,10 @@ pub struct MockBackend {
     state: SystemState,
     sim_clock: f32,
     call_accum: f32,
+    lockout_accum_ms: f32,
     mock_pin: String,
+    mock_pattern: String,
+    mock_password: String,
 }
 
 impl Default for MockBackend {
@@ -32,11 +36,25 @@ impl MockBackend {
         Self {
             sim_clock: 0.0,
             call_accum: 0.0,
+            lockout_accum_ms: 0.0,
             mock_pin: "1234".to_string(),
+            mock_pattern: "12369".to_string(),
+            mock_password: "dios17".to_string(),
             state: SystemState {
                 time_label: "2:01".to_string(),
                 date_label: "Fri, Dec 25".to_string(),
                 locked: false,
+                keyguard: KeyguardState {
+                    locked: false,
+                    storage_unlocked: true,
+                    credential_type: CredentialType::Pin,
+                    biometric_available: true,
+                    lockout_until_ms: 0,
+                    failed_attempts: 0,
+                    emergency_only: false,
+                    media_on_lockscreen: true,
+                    dozing: false,
+                },
                 brightness: 0.42,
                 flashlight: false,
                 torch_level: 0.65,
@@ -367,6 +385,7 @@ impl MockBackend {
     pub fn new_locked() -> Self {
         let mut backend = Self::new();
         backend.state.locked = true;
+        backend.state.keyguard.locked = true;
         backend
     }
 
@@ -375,6 +394,7 @@ impl MockBackend {
     pub fn pixel17_reference(is_dark: bool, include_media: bool) -> Self {
         let mut backend = Self::new();
         backend.state.dark_theme = is_dark;
+        backend.state.keyguard.media_on_lockscreen = include_media;
         backend.state.network.wifi_enabled = false;
         backend.state.network.wifi_ssid = None;
         backend.state.network.bluetooth_enabled = false;
@@ -394,6 +414,137 @@ impl MockBackend {
         backend.state.telemetry.mic_active = false;
         backend.state.telemetry.gps_active = false;
         backend
+    }
+
+    /// Reference snapshot tuned for 1:1 visual comparison against
+    /// `refs/pixel17-dump/screenshots/01_lockscreen.png`.
+    pub fn pixel17_lockscreen_reference(
+        is_dark: bool,
+        locked_out: bool,
+        fbe_locked: bool,
+        credential_type: CredentialType,
+        include_media: bool,
+    ) -> Self {
+        let mut backend = Self::new_locked();
+        backend.state.dark_theme = is_dark;
+        backend.state.time_label = "2:01".to_string();
+        backend.state.date_label = "Fri, Dec 25".to_string();
+        backend.state.battery = BatteryState {
+            percent: 35,
+            charging: true,
+            temp_c: 30.2,
+            wattage_w: 2.5,
+        };
+        backend.state.network.wifi_enabled = false;
+        backend.state.network.wifi_ssid = None;
+        backend.state.network.bluetooth_enabled = false;
+        backend.state.network.mobile_data_enabled = false;
+        backend.state.network.signal_bars = 0;
+        backend.state.network.sim_carrier = "No SIM — No service".to_string();
+        backend.state.network.cellular_type = String::new();
+        backend.state.flashlight = false;
+        backend.state.dnd_enabled = false;
+        backend.state.telemetry.cam_active = false;
+        backend.state.telemetry.mic_active = false;
+        backend.state.telemetry.gps_active = false;
+        backend.state.media.active = include_media && !fbe_locked;
+        backend.state.keyguard = KeyguardState {
+            locked: true,
+            storage_unlocked: !fbe_locked,
+            credential_type,
+            biometric_available: !fbe_locked && !locked_out,
+            lockout_until_ms: if locked_out { 28_000 } else { 0 },
+            failed_attempts: if locked_out { 5 } else { 0 },
+            emergency_only: fbe_locked,
+            media_on_lockscreen: include_media,
+            dozing: false,
+        };
+        backend.state.notifications = if fbe_locked {
+            Vec::new()
+        } else {
+            vec![
+                NotificationItem {
+                    id: 1,
+                    app_name: "Pixel Setup".to_string(),
+                    title: "App updates are ready".to_string(),
+                    body: "Connect to a network to continue".to_string(),
+                    timestamp: "10m".to_string(),
+                    actions: vec![],
+                    inline_reply: None,
+                    silo: NotificationSilo::Direct,
+                    group_key: None,
+                    ongoing: false,
+                    category: Some("setup".to_string()),
+                },
+                NotificationItem {
+                    id: 2,
+                    app_name: "Android System".to_string(),
+                    title: "USB debugging connected".to_string(),
+                    body: "Tap to turn off USB debugging".to_string(),
+                    timestamp: "9m".to_string(),
+                    actions: vec![],
+                    inline_reply: None,
+                    silo: NotificationSilo::Live,
+                    group_key: None,
+                    ongoing: true,
+                    category: Some("usb".to_string()),
+                },
+                NotificationItem {
+                    id: 3,
+                    app_name: "SIM Manager".to_string(),
+                    title: "No SIM inserted".to_string(),
+                    body: "Emergency calls only".to_string(),
+                    timestamp: "12m".to_string(),
+                    actions: vec![],
+                    inline_reply: None,
+                    silo: NotificationSilo::Silent,
+                    group_key: None,
+                    ongoing: true,
+                    category: Some("system".to_string()),
+                },
+                NotificationItem {
+                    id: 4,
+                    app_name: "Now Playing".to_string(),
+                    title: "Listening for music".to_string(),
+                    body: "Tap to view song history".to_string(),
+                    timestamp: "15m".to_string(),
+                    actions: vec![],
+                    inline_reply: None,
+                    silo: NotificationSilo::Silent,
+                    group_key: None,
+                    ongoing: false,
+                    category: Some("media".to_string()),
+                },
+            ]
+        };
+        backend
+    }
+
+    fn verify_credential(&mut self, credential_type: CredentialType, secret: &str) {
+        if self.state.keyguard.is_locked_out() {
+            return;
+        }
+        let matched = match credential_type {
+            CredentialType::None => true,
+            CredentialType::Pin => secret == self.mock_pin,
+            CredentialType::Pattern => secret == self.mock_pattern,
+            CredentialType::Password => secret == self.mock_password,
+        };
+        if matched {
+            self.state.locked = false;
+            self.state.keyguard.locked = false;
+            self.state.keyguard.storage_unlocked = true;
+            self.state.keyguard.failed_attempts = 0;
+            self.state.keyguard.lockout_until_ms = 0;
+            self.state.keyguard.emergency_only = false;
+            self.lockout_accum_ms = 0.0;
+        } else {
+            self.state.keyguard.failed_attempts += 1;
+            if self.state.keyguard.failed_attempts >= 5 {
+                self.state.keyguard.lockout_until_ms = 30_000;
+                self.lockout_accum_ms = 0.0;
+            }
+        }
     }
 }
 
@@ -627,17 +778,45 @@ impl SystemBackend for MockBackend {
             }
             BridgeCommand::Lock => {
                 self.state.locked = true;
+                self.state.keyguard.locked = true;
             }
             BridgeCommand::Unlock => {
                 self.state.locked = false;
+                self.state.keyguard.locked = false;
+                self.state.keyguard.failed_attempts = 0;
+                self.state.keyguard.lockout_until_ms = 0;
+                self.lockout_accum_ms = 0.0;
             }
             BridgeCommand::VerifyPin(pin) => {
-                if pin == self.mock_pin {
+                self.verify_credential(CredentialType::Pin, &pin);
+            }
+            BridgeCommand::VerifyCredential {
+                credential_type,
+                secret,
+            } => {
+                self.verify_credential(credential_type, &secret);
+            }
+            BridgeCommand::TriggerBiometric | BridgeCommand::RequestBiometricPrompt => {
+                if self.state.keyguard.can_use_biometric() {
                     self.state.locked = false;
+                    self.state.keyguard.locked = false;
+                    self.state.keyguard.failed_attempts = 0;
                 }
             }
-            BridgeCommand::TriggerBiometric => {
-                self.state.locked = false;
+            BridgeCommand::DismissKeyguard => {
+                if self.state.keyguard.credential_type == CredentialType::None {
+                    self.state.locked = false;
+                    self.state.keyguard.locked = false;
+                }
+            }
+            BridgeCommand::NotifyKeyguardShown(shown) => {
+                if shown {
+                    self.state.locked = true;
+                    self.state.keyguard.locked = true;
+                } else if self.state.keyguard.credential_type == CredentialType::None {
+                    self.state.locked = false;
+                    self.state.keyguard.locked = false;
+                }
             }
             BridgeCommand::DialNumber(num) => {
                 let trimmed = num.trim();
@@ -728,6 +907,18 @@ impl SystemBackend for MockBackend {
         let dt = dt_sec.max(0.0);
         self.sim_clock += dt;
         self.state.telemetry.cpu_percent = 12.0 + 4.5 * (self.sim_clock * 0.7).sin().abs();
+        if self.state.keyguard.lockout_until_ms > 0 {
+            self.lockout_accum_ms += dt * 1000.0;
+            let elapsed_ms = self.lockout_accum_ms.floor() as u64;
+            if elapsed_ms > 0 {
+                self.lockout_accum_ms -= elapsed_ms as f32;
+                self.state.keyguard.lockout_until_ms = self
+                    .state
+                    .keyguard
+                    .lockout_until_ms
+                    .saturating_sub(elapsed_ms);
+            }
+        }
         if self.state.call.phase == CallPhase::Active {
             self.call_accum += dt;
             while self.call_accum >= 1.0 {
@@ -847,5 +1038,123 @@ mod tests {
                 .iter()
                 .all(|n| n.silo != NotificationSilo::Silent)
         );
+    }
+
+    #[test]
+    fn p2_legacy_keyguard_serde_roundtrip_and_commands() {
+        let backend = MockBackend::new_locked();
+        let mut val: serde_json::Value =
+            serde_json::to_value(backend.state()).expect("state to value");
+        if let Some(obj) = val.as_object_mut() {
+            obj.remove("keyguard");
+        }
+        let legacy: SystemState = serde_json::from_value(val).expect("legacy json deserializes");
+        assert!(legacy.keyguard.storage_unlocked);
+        assert_eq!(legacy.keyguard.credential_type, CredentialType::Pin);
+        assert_eq!(legacy.keyguard.lockout_until_ms, 0);
+        assert!(legacy.keyguard.media_on_lockscreen);
+        assert!(legacy.is_locked());
+
+        for cmd in [
+            BridgeCommand::VerifyCredential {
+                credential_type: CredentialType::Pattern,
+                secret: "12369".to_string(),
+            },
+            BridgeCommand::NotifyKeyguardShown(true),
+            BridgeCommand::RequestBiometricPrompt,
+            BridgeCommand::DismissKeyguard,
+        ] {
+            let enc = serde_json::to_string(&cmd).expect("encode command");
+            let dec: BridgeCommand = serde_json::from_str(&enc).expect("decode command");
+            assert_eq!(dec, cmd);
+        }
+    }
+
+    #[test]
+    fn p2_lockout_fbe_pattern_password_and_dismiss() {
+        // 1. Lockout after 5 failed attempts blocks even the valid PIN until tick clears it.
+        let mut backend = MockBackend::new_locked();
+        for _ in 0..5 {
+            backend.send(BridgeCommand::VerifyPin("0000".to_string()));
+        }
+        assert!(backend.state().keyguard.is_locked_out());
+        assert_eq!(backend.state().keyguard.lockout_until_ms, 30_000);
+        assert_eq!(backend.state().keyguard.failed_attempts, 5);
+        assert!(!backend.state().keyguard.can_use_biometric());
+
+        backend.send(BridgeCommand::VerifyPin("1234".to_string()));
+        assert!(backend.state().is_locked());
+        backend.send(BridgeCommand::RequestBiometricPrompt);
+        assert!(backend.state().is_locked());
+
+        backend.tick(31.0);
+        assert!(!backend.state().keyguard.is_locked_out());
+        backend.send(BridgeCommand::VerifyPin("1234".to_string()));
+        assert!(!backend.state().is_locked());
+        assert_eq!(backend.state().keyguard.failed_attempts, 0);
+
+        // 2. BFU (FBE locked) rejects biometric until credential unlocks storage.
+        let mut bfu =
+            MockBackend::pixel17_lockscreen_reference(true, false, true, CredentialType::Pin, true);
+        assert!(!bfu.state().keyguard.storage_unlocked);
+        assert!(bfu.state().keyguard.emergency_only);
+        assert!(bfu.state().notifications.is_empty());
+        assert!(!bfu.state().media.active);
+        bfu.send(BridgeCommand::RequestBiometricPrompt);
+        assert!(bfu.state().is_locked());
+        bfu.send(BridgeCommand::VerifyCredential {
+            credential_type: CredentialType::Pin,
+            secret: "1234".to_string(),
+        });
+        assert!(!bfu.state().is_locked());
+        assert!(bfu.state().keyguard.storage_unlocked);
+        assert!(!bfu.state().keyguard.emergency_only);
+
+        // 3. Pattern & Password verification.
+        let mut pat = MockBackend::pixel17_lockscreen_reference(
+            true,
+            false,
+            false,
+            CredentialType::Pattern,
+            false,
+        );
+        pat.send(BridgeCommand::VerifyCredential {
+            credential_type: CredentialType::Pattern,
+            secret: "1234".to_string(),
+        });
+        assert!(pat.state().is_locked());
+        pat.send(BridgeCommand::VerifyCredential {
+            credential_type: CredentialType::Pattern,
+            secret: "12369".to_string(),
+        });
+        assert!(!pat.state().is_locked());
+
+        let mut pwd = MockBackend::pixel17_lockscreen_reference(
+            false,
+            false,
+            false,
+            CredentialType::Password,
+            false,
+        );
+        pwd.send(BridgeCommand::VerifyCredential {
+            credential_type: CredentialType::Password,
+            secret: "dios17".to_string(),
+        });
+        assert!(!pwd.state().is_locked());
+
+        // 4. DismissKeyguard unlocks None but refuses Pin.
+        let mut sec = MockBackend::new_locked();
+        sec.send(BridgeCommand::DismissKeyguard);
+        assert!(sec.state().is_locked());
+
+        let mut non_sec = MockBackend::pixel17_lockscreen_reference(
+            true,
+            false,
+            false,
+            CredentialType::None,
+            false,
+        );
+        non_sec.send(BridgeCommand::DismissKeyguard);
+        assert!(!non_sec.state().is_locked());
     }
 }

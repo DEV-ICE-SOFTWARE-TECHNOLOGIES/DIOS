@@ -17,11 +17,19 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
     private static volatile DIOSBridgeHub instance;
 
     public interface KeyguardController {
+        boolean verifyCredential(String credentialType, String secret);
+
         boolean requestPinUnlock(String pin);
 
         boolean requestBiometricUnlock();
 
         void requestLock();
+
+        boolean dismissKeyguard();
+
+        void notifyKeyguardShown(boolean shown);
+
+        void populateKeyguardRecord(DIOSBridgeProtocol.KeyguardRecord out);
     }
 
     private final DIOSStateCollector collector;
@@ -156,6 +164,18 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
         return keyguardLockedOverride;
     }
 
+    public boolean hasKeyguardController() {
+        return keyguardController != null;
+    }
+
+    public boolean verifyCredential(String credentialType, String secret) {
+        KeyguardController ctrl = keyguardController;
+        if (ctrl != null) {
+            return ctrl.verifyCredential(credentialType, secret);
+        }
+        return false;
+    }
+
     public boolean requestPinUnlock(String pin) {
         KeyguardController ctrl = keyguardController;
         if (ctrl != null) {
@@ -177,6 +197,33 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
         if (ctrl != null) {
             ctrl.requestLock();
         }
+    }
+
+    public boolean dismissKeyguard() {
+        KeyguardController ctrl = keyguardController;
+        if (ctrl != null) {
+            return ctrl.dismissKeyguard();
+        }
+        return false;
+    }
+
+    public void notifyKeyguardShown(boolean shown) {
+        KeyguardController ctrl = keyguardController;
+        if (ctrl != null) {
+            ctrl.notifyKeyguardShown(shown);
+        }
+    }
+
+    public void populateKeyguardRecord(DIOSBridgeProtocol.KeyguardRecord out) {
+        KeyguardController ctrl = keyguardController;
+        if (ctrl != null) {
+            ctrl.populateKeyguardRecord(out);
+        }
+    }
+
+    public void onUserUnlocked() {
+        Log.i(TAG, "ACTION_USER_UNLOCKED received; pushing CE StateSync");
+        pushStateSync();
     }
 
     public void onStatusBarCommand(String action) {

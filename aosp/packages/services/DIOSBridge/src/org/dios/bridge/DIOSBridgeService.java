@@ -32,7 +32,12 @@ public final class DIOSBridgeService extends Service {
     private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (hub != null) {
+            if (hub == null) {
+                return;
+            }
+            if (intent != null && Intent.ACTION_USER_UNLOCKED.equals(intent.getAction())) {
+                hub.onUserUnlocked();
+            } else {
                 hub.pushStateSync();
             }
         }
@@ -53,6 +58,7 @@ public final class DIOSBridgeService extends Service {
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_SCREEN_OFF);
         filter.addAction(Intent.ACTION_USER_PRESENT);
+        filter.addAction(Intent.ACTION_USER_UNLOCKED);
         filter.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION);
         filter.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION);
         filter.addAction(BluetoothAdapter.ACTION_STATE_CHANGED);

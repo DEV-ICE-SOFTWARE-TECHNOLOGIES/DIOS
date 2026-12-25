@@ -289,9 +289,13 @@ public final class DIOSCommandExecutor {
             case "ImeBackspace" -> DIOSInputMethodService.sendBackspace();
             case "ImeEnter" -> DIOSInputMethodService.sendEnter();
             case "ImeHide" -> DIOSInputMethodService.hideIme();
-            case "UnlockWithPin" -> hub.requestPinUnlock(cmd.strArg);
-            case "UnlockWithBiometric" -> hub.requestBiometricUnlock();
-            case "LockDevice" -> hub.requestLock();
+            case "VerifyCredential" -> hub.verifyCredential(cmd.strArg, cmd.textArg);
+            case "VerifyPin", "UnlockWithPin" -> hub.requestPinUnlock(cmd.strArg);
+            case "RequestBiometricPrompt", "TriggerBiometric", "UnlockWithBiometric" ->
+                    hub.requestBiometricUnlock();
+            case "DismissKeyguard", "Unlock" -> hub.dismissKeyguard();
+            case "NotifyKeyguardShown" -> hub.notifyKeyguardShown(cmd.boolArg);
+            case "Lock", "LockDevice" -> hub.requestLock();
             case "TriggerSonic" -> triggerSonic(cmd.harmonicHz, cmd.durationMs, cmd.gain, cmd.hapticKind);
             default -> Log.d(TAG, "Unhandled or no-op command: " + cmd.name);
         }

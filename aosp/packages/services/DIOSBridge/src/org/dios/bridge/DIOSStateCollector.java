@@ -36,6 +36,7 @@ import android.nfc.NfcAdapter;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.PowerManager;
+import android.os.UserManager;
 import android.provider.CallLog;
 import android.provider.ContactsContract;
 import android.provider.Settings;
@@ -164,9 +165,12 @@ public final class DIOSStateCollector {
         collectNetwork(s);
         collectAudio(s);
         collectApps(s);
-        collectContactsAndCalls(s);
 
-        s.notifications.addAll(notifications);
+        // FBE guard: never expose CE-only contacts, call log, notifications, or media while locked.
+        if (s.keyguard.storageUnlocked) {
+            collectContactsAndCalls(s);
+            s.notifications.addAll(notifications);
+        }
         s.recentApps.addAll(recentApps);
 
         s.call.phase = callSnapshot.phase;
@@ -214,34 +218,38 @@ public final class DIOSStateCollector {
             }
         } catch (Exception ignored) {
         }
-        try {
-            MediaSessionManager msm = context.getSystemService(MediaSessionManager.class);
-            if (msm != null) {
-                ComponentName nls = new ComponentName(context, DIOSNotificationService.class);
-                List<MediaController> controllers = msm.getActiveSessions(nls);
-                if (controllers != null && !controllers.isEmpty()) {
-                    MediaController mc = controllers.get(0);
-                    MediaMetadata meta = mc.getMetadata();
-                    PlaybackState pb = mc.getPlaybackState();
-                    s.media.active = true;
-                    if (meta != null) {
-                        CharSequence title = meta.getText(MediaMetadata.METADATA_KEY_TITLE);
-                        CharSequence artist = meta.getText(MediaMetadata.METADATA_KEY_ARTIST);
-                        s.media.title = title != null ? title.toString() : "";
-                        s.media.artist = artist != null ? artist.toString() : "";
-                        long dur = meta.getLong(MediaMetadata.METADATA_KEY_DURATION);
-                        if (dur > 0 && pb != null) {
-                            s.media.progress = Math.max(0.0f, Math.min(1.0f, pb.getPosition() / (float) dur));
+        if (s.keyguard.storageUnlocked) {
+            try {
+                MediaSessionManager msm = context.getSystemService(MediaSessionManager.class);
+                if (msm != null) {
+                    ComponentName nls = new ComponentName(context, DIOSNotificationService.class);
+                    List<MediaController> controllers = msm.getActiveSessions(nls);
+                    if (controllers != null && !controllers.isEmpty()) {
+                        MediaController mc = controllers.get(0);
+                        MediaMetadata meta = mc.getMetadata();
+                        PlaybackState pb = mc.getPlaybackState();
+                        s.media.active = true;
+                        if (meta != null) {
+                            CharSequence title = meta.getText(MediaMetadata.METADATA_KEY_TITLE);
+                            CharSequence artist = meta.getText(MediaMetadata.METADATA_KEY_ARTIST);
+                            s.media.title = title != null ? title.toString() : "";
+                            s.media.artist = artist != null ? artist.toString() : "";
+                            long dur = meta.getLong(MediaMetadata.METADATA_KEY_DURATION);
+                            if (dur > 0 && pb != null) {
+                                s.media.progress = Math.max(0.0f, Math.min(1.0f, pb.getPosition() / (float) dur));
+                            }
                         }
+                        s.media.appName = mc.getPackageName() != null ? mc.getPackageName() : "";
+                        s.media.playing = pb != null && pb.getState() == PlaybackState.STATE_PLAYING;
+                        s.media.outputDevice = s.hwCaps.btConnectedDevice != null
+                                ? s.hwCaps.btConnectedDevice
+                                : "Phone speaker";
                     }
-                    s.media.appName = mc.getPackageName() != null ? mc.getPackageName() : "";
-                    s.media.playing = pb != null && pb.getState() == PlaybackState.STATE_PLAYING;
-                    s.media.outputDevice = s.hwCaps.btConnectedDevice != null
-                            ? s.hwCaps.btConnectedDevice
-                            : "Phone speaker";
                 }
+            } catch (Exception ignored) {
             }
-        } catch (Exception ignored) {
+        } else {
+            s.media.active = false;
         }
     }
 
@@ -258,14 +266,44 @@ public final class DIOSStateCollector {
 
     private void collectKeyguardAndDisplay(DIOSBridgeProtocol.StateSnapshot s) {
         DIOSBridgeHub hub = DIOSBridgeHub.getIfCreated();
-        Boolean keyguardOverride = hub != null ? hub.getKeyguardLockedOverride() : null;
-        if (keyguardOverride != null) {
-            s.locked = keyguardOverride;
+        boolean storageUnlocked = true;
+        try {
+            UserManager um = context.getSystemService(UserManager.class);
+            storageUnlocked = um == null || um.isUserUnlocked();
+        } catch (Exception ignored) {
+        }
+        if (hub != null && hub.hasKeyguardController()) {
+            hub.populateKeyguardRecord(s.keyguard);
+            s.locked = s.keyguard.locked;
+        } else {
+            Boolean keyguardOverride = hub != null ? hub.getKeyguardLockedOverride() : null;
+            if (keyguardOverride != null) {
+                s.locked = keyguardOverride;
+            } else {
+                try {
+                    KeyguardManager km = context.getSystemService(KeyguardManager.class);
+                    s.locked = km != null && km.isKeyguardLocked();
+                } catch (Exception ignored) {
+                }
+            }
+            s.keyguard.locked = s.locked;
+            s.keyguard.storageUnlocked = storageUnlocked;
+            s.keyguard.emergencyOnly = !storageUnlocked;
+            s.keyguard.biometricAvailable = false;
+        }
+        s.locked = s.locked || s.keyguard.locked;
+        s.keyguard.locked = s.locked;
+        if (!s.keyguard.storageUnlocked) {
+            s.keyguard.emergencyOnly = true;
+            s.keyguard.mediaOnLockscreen = false;
         } else {
             try {
-                KeyguardManager km = context.getSystemService(KeyguardManager.class);
-                s.locked = km != null && km.isKeyguardLocked();
+                s.keyguard.mediaOnLockscreen = Settings.Secure.getInt(
+                        context.getContentResolver(),
+                        "lock_screen_show_notifications",
+                        1) == 1;
             } catch (Exception ignored) {
+                s.keyguard.mediaOnLockscreen = true;
             }
         }
         try {

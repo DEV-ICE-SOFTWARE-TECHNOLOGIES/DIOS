@@ -37,6 +37,18 @@ public final class DIOSBridgeProtocol {
         public String category;
     }
 
+    public static final class KeyguardRecord {
+        public boolean locked;
+        public boolean storageUnlocked = true;
+        public String credentialType = "Pin";
+        public boolean biometricAvailable;
+        public long lockoutUntilMs;
+        public int failedAttempts;
+        public boolean emergencyOnly;
+        public boolean mediaOnLockscreen = true;
+        public boolean dozing;
+    }
+
     public static final class MediaRecord {
         public boolean active;
         public String title = "";
@@ -224,6 +236,7 @@ public final class DIOSBridgeProtocol {
         public boolean darkTheme = true;
         public String buildLabel = "";
         public final MediaRecord media = new MediaRecord();
+        public final KeyguardRecord keyguard = new KeyguardRecord();
     }
 
     public static final class ParsedCommand {
@@ -363,6 +376,7 @@ public final class DIOSBridgeProtocol {
             case "SetLocationEnabled":
             case "SetQuickShare":
             case "SetDarkTheme":
+            case "NotifyKeyguardShown":
                 if (!(val instanceof Boolean b)) {
                     throw new IOException("Expected boolean for " + variant);
                 }
@@ -447,6 +461,18 @@ public final class DIOSBridgeProtocol {
                 }
                 cmd.longArg = idNum.longValue();
                 cmd.textArg = txt;
+                break;
+            case "VerifyCredential":
+                if (!(val instanceof Map<?, ?> obj)) {
+                    throw new IOException("Expected object for VerifyCredential");
+                }
+                Object credTypeObj = obj.get("credential_type");
+                Object secretObj = obj.get("secret");
+                if (!(credTypeObj instanceof String credTypeStr)) {
+                    throw new IOException("Invalid VerifyCredential credential_type");
+                }
+                cmd.strArg = credTypeStr;
+                cmd.textArg = secretObj instanceof String sec ? sec : "";
                 break;
             case "TriggerSonic":
                 if (!(val instanceof Map<?, ?> obj)) {
@@ -723,6 +749,18 @@ public final class DIOSBridgeProtocol {
         appendJsonString(sb, s.media.outputDevice);
         sb.append(",\"playing\":").append(s.media.playing)
                 .append(",\"progress\":").append(fmtFloat(s.media.progress))
+                .append('}');
+        sb.append(",\"keyguard\":{")
+                .append("\"locked\":").append(s.keyguard.locked)
+                .append(",\"storage_unlocked\":").append(s.keyguard.storageUnlocked)
+                .append(",\"credential_type\":");
+        appendJsonString(sb, s.keyguard.credentialType != null ? s.keyguard.credentialType : "Pin");
+        sb.append(",\"biometric_available\":").append(s.keyguard.biometricAvailable)
+                .append(",\"lockout_until_ms\":").append(Math.max(0L, s.keyguard.lockoutUntilMs))
+                .append(",\"failed_attempts\":").append(Math.max(0, s.keyguard.failedAttempts))
+                .append(",\"emergency_only\":").append(s.keyguard.emergencyOnly)
+                .append(",\"media_on_lockscreen\":").append(s.keyguard.mediaOnLockscreen)
+                .append(",\"dozing\":").append(s.keyguard.dozing)
                 .append('}');
         sb.append('}');
     }
