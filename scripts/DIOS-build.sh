@@ -401,6 +401,19 @@ resolve_system_img() {
   printf '%s\n' "$candidate"
 }
 
+resolve_simg2img() {
+  if command -v simg2img >/dev/null 2>&1; then
+    command -v simg2img
+    return 0
+  fi
+  local host_simg2img="$DIOS_ROOT/aosp-src/out/host/linux-x86/bin/simg2img"
+  if [[ -x "$host_simg2img" ]]; then
+    printf '%s\n' "$host_simg2img"
+    return 0
+  fi
+  return 1
+}
+
 is_sparse_image() {
   local img="$1"
   local magic
@@ -457,9 +470,10 @@ cmd_package() {
   mkdir -p "$out_dir"
 
   if is_sparse_image "$input_img"; then
-    command -v simg2img >/dev/null 2>&1 || die "simg2img is required to unsparse $input_img."
-    log "Converting Android sparse image via simg2img..."
-    simg2img "$input_img" "$raw_img"
+    local simg2img_bin
+    simg2img_bin="$(resolve_simg2img)" || die "simg2img is required to unsparse $input_img."
+    log "Converting Android sparse image via $simg2img_bin..."
+    "$simg2img_bin" "$input_img" "$raw_img"
   else
     log "Input image is already raw; copying..."
     cp -f "$input_img" "$raw_img"
@@ -516,9 +530,10 @@ cmd_dsu() {
   mkdir -p "$out_dir"
 
   if is_sparse_image "$input_img"; then
-    command -v simg2img >/dev/null 2>&1 || die "simg2img is required to unsparse $input_img."
-    log "Converting sparse image via simg2img..."
-    simg2img "$input_img" "$raw_img"
+    local simg2img_bin
+    simg2img_bin="$(resolve_simg2img)" || die "simg2img is required to unsparse $input_img."
+    log "Converting sparse image via $simg2img_bin..."
+    "$simg2img_bin" "$input_img" "$raw_img"
   else
     cp -f "$input_img" "$raw_img"
   fi
