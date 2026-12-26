@@ -90,12 +90,17 @@ fn render_pixel17_status_bar(
     } else {
         ctx.m3_scheme.on_surface
     };
+    let white_fg = fg == Rgba::rgb(255, 255, 255);
+    if white_fg {
+        canvas.fill_rect(rect, Rgba::from_rgba(0, 0, 0, 42));
+    }
 
     let (cutout_left, cutout_right) = cutout_exclusion_range(rect.w);
     let pad = 16.0;
     let cy = rect.y + rect.h * 0.52;
     let band_h = 22.0;
     let band_y = cy - band_h * 0.5;
+    let shadow_col = Rgba::from_rgba(0, 0, 0, 120);
 
     // Left zone: carrier text on Lockscreen (`01_lockscreen.png`), clock + notif icons otherwise
     let max_left_x = cutout_left - 6.0;
@@ -106,9 +111,21 @@ fn render_pixel17_status_bar(
             state.network.sim_carrier.trim()
         };
         let carrier_w = (max_left_x - (rect.x + pad)).max(40.0);
+        let label =
+            dios_tokens::truncate_to_width(carrier, FontFace::PlexSansMedium, 13.5, carrier_w);
+        if white_fg {
+            canvas.draw_text(
+                Rect::new(rect.x + pad, band_y + 1.0, carrier_w, band_h),
+                &label,
+                FontFace::PlexSansMedium,
+                13.5,
+                shadow_col,
+                TextAlign::Left,
+            );
+        }
         canvas.draw_text(
             Rect::new(rect.x + pad, band_y, carrier_w, band_h),
-            dios_tokens::truncate_to_width(carrier, FontFace::PlexSansMedium, 13.5, carrier_w),
+            label,
             FontFace::PlexSansMedium,
             13.5,
             fg,
@@ -117,6 +134,16 @@ fn render_pixel17_status_bar(
     } else {
         let clock_size = M3TypeScale::STATUS_BAR_CLOCK_SP;
         let clock_w = measure_text(&state.time_label, FontFace::PlexSansMedium, clock_size);
+        if white_fg {
+            canvas.draw_text(
+                Rect::new(rect.x + pad, band_y + 1.0, clock_w + 4.0, band_h),
+                &state.time_label,
+                FontFace::PlexSansMedium,
+                clock_size,
+                shadow_col,
+                TextAlign::Left,
+            );
+        }
         canvas.draw_text(
             Rect::new(rect.x + pad, band_y, clock_w + 4.0, band_h),
             &state.time_label,

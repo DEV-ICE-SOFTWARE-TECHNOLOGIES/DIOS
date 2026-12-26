@@ -623,6 +623,14 @@ impl DiosShell {
             && self.pending_screen.is_none()
         {
             self.screen = ShellScreen::Lockscreen;
+        } else if !backend.state().is_locked()
+            && self.screen == ShellScreen::Lockscreen
+            && self.pending_screen.is_none()
+        {
+            self.lockscreen.clear_credential();
+            self.lockscreen.pin_open = false;
+            self.lockscreen.emergency_notice = false;
+            self.screen = ShellScreen::Homescreen;
         }
         if self.deconstructor.tick(dt_sec)
             && let Some(next) = self.pending_screen.take()
@@ -3024,6 +3032,7 @@ impl DiosShell {
 
         let m3_scheme = self.m3_scheme();
         if is_locked {
+            self.screen = ShellScreen::Lockscreen;
             let xf0 = self
                 .deconstructor
                 .transform_for(0, metrics.content_area, vp);
@@ -4381,5 +4390,24 @@ mod tests {
         shell.handle_pointer_move(w as f32 * 0.5, 620.0, &mut backend);
         shell.handle_pointer_up(w as f32 * 0.5, 620.0, &mut backend);
         assert_eq!(shell.screen, ShellScreen::Homescreen);
+    }
+
+    #[test]
+    fn p66_tick_clears_stale_lockscreen_when_backend_unlocks() {
+        let mut backend = MockBackend::new(); // unlocked
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        shell.screen = ShellScreen::Lockscreen;
+        shell.lockscreen.pin_open = true;
+        shell.lockscreen.emergency_notice = true;
+        shell.pending_screen = None;
+
+        shell.tick(0.016, &mut backend);
+        assert_eq!(shell.screen, ShellScreen::Homescreen);
+        assert!(!shell.lockscreen.pin_open);
+        assert!(!shell.lockscreen.emergency_notice);
     }
 }

@@ -48,8 +48,15 @@ public final class DIOSCommandExecutor {
     }
 
     public void execute(DIOSBridgeProtocol.ParsedCommand cmd, DIOSBridgeHub hub) {
-        if (!"TriggerSonic".equals(cmd.name)) {
-            Log.i(TAG, "Executing command: " + cmd.name);
+        switch (cmd.name) {
+            case "TriggerSonic",
+                    "SetBrightness",
+                    "SetMediaVolume",
+                    "SetRingVolume",
+                    "SetNotificationVolume",
+                    "SetAlarmVolume",
+                    "SetCallVolume" -> Log.d(TAG, "Executing command: " + cmd.name);
+            default -> Log.i(TAG, "Executing command: " + cmd.name);
         }
         switch (cmd.name) {
             case "RequestStateSync" -> hub.pushStateSync();

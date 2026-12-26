@@ -107,30 +107,39 @@ public final class DIOSPlatformController extends DIOSPlatformHooks {
     @Override
     public boolean setBrightness(Context ctx, float value) {
         float clamped = Math.max(0.02f, Math.min(1.0f, value));
-        boolean wrote = false;
         try {
-            Settings.System.putInt(
+            int mode = Settings.System.getInt(
                     ctx.getContentResolver(),
                     Settings.System.SCREEN_BRIGHTNESS_MODE,
                     Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
-            Settings.System.putInt(
-                    ctx.getContentResolver(),
-                    Settings.System.SCREEN_BRIGHTNESS,
-                    Math.max(5, Math.min(255, Math.round(clamped * 255.0f))));
-            wrote = true;
+            if (mode == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC) {
+                Settings.System.putInt(
+                        ctx.getContentResolver(),
+                        Settings.System.SCREEN_BRIGHTNESS_MODE,
+                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            }
         } catch (Throwable t) {
-            Log.w(TAG, "setBrightness settings write failed", t);
+            Log.w(TAG, "setBrightness mode switch failed", t);
         }
         try {
             DisplayManager dm = ctx.getSystemService(DisplayManager.class);
             if (dm != null) {
                 dm.setBrightness(Display.DEFAULT_DISPLAY, clamped);
-                wrote = true;
+                return true;
             }
         } catch (Throwable t) {
             Log.w(TAG, "DisplayManager.setBrightness failed", t);
         }
-        return wrote;
+        try {
+            Settings.System.putInt(
+                    ctx.getContentResolver(),
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    Math.max(5, Math.min(255, Math.round(clamped * 255.0f))));
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "setBrightness settings fallback failed", t);
+            return false;
+        }
     }
 
     @Override
