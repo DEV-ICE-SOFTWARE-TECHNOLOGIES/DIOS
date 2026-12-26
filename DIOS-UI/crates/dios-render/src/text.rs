@@ -127,6 +127,9 @@ fn load_fallback_fonts(db: &mut Database) {
             "/usr/share/fonts/noto/NotoSans-Regular.ttf",
             "/usr/share/fonts/noto/NotoColorEmoji.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         ]
     };
 
@@ -503,7 +506,9 @@ mod tests {
             saw_mask,
             "expected rasterized monochrome glyphs for Umlauts"
         );
-        if Path::new("/usr/share/fonts/noto/NotoColorEmoji.ttf").is_file() {
+        if Path::new("/usr/share/fonts/noto/NotoColorEmoji.ttf").is_file()
+            || Path::new("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf").is_file()
+        {
             assert!(
                 saw_color,
                 "expected color emoji glyph when NotoColorEmoji.ttf is present"

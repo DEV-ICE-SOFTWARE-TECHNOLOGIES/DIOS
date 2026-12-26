@@ -112,8 +112,10 @@ impl Pixel17Display {
     pub const HOME_HANDLE_ANIM_EXTRA_WIDTH_DP: f32 = 20.0;
     pub const HOME_HANDLE_ANIM_SHRINK_WIDTH_DP: f32 = 16.0;
     pub const HOME_HANDLE_ANIM_EXTRA_HEIGHT_DP: f32 = 4.0;
-    /// TODO_VERIFY: visually ~2.5-3.0dp pill in dumps.
-    pub const HOME_HANDLE_THICKNESS_DP: f32 = 3.0;
+    /// Verified from `NavigationHandle.java`: `height = navigation_handle_radius * 2` (`2dp * 2`).
+    pub const HOME_HANDLE_THICKNESS_DP: f32 = 4.0;
+    /// Verified from `SystemUI/res/values/dimens.xml`: `navigation_handle_bottom`.
+    pub const HOME_HANDLE_BOTTOM_DP: f32 = 10.0;
 
     // Punch-hole cutout
     pub const CUTOUT_TOP_INSET_PX_420: u32 = 108;
@@ -240,8 +242,10 @@ impl M3ERadii {
     // Component-specific verified radii
     pub const QS_CORNER: f32 = 28.0;
     pub const QS_TILE_INACTIVE: f32 = 36.0;
-    /// TODO_VERIFY: Compose M3E morphing active target (~16-20dp).
-    pub const QS_TILE_ACTIVE: f32 = 18.0;
+    /// Verified from `SystemUI/res/values/shade_dimens.xml`: `common_tile_default_active_tile_corner_radius`.
+    pub const QS_TILE_ACTIVE: f32 = 24.0;
+    /// Verified from `SystemUI/res/values/shade_dimens.xml`: `common_tile_default_active_icon_corner_radius`.
+    pub const QS_TILE_ACTIVE_ICON: f32 = 16.0;
     pub const NOTIF_OUTER: f32 = 28.0;
     pub const NOTIF_INNER: f32 = 4.0;
     pub const NOTIF_SCRIM: f32 = 32.0;
@@ -251,9 +255,11 @@ impl M3ERadii {
     pub const VOLUME_SQUARE: f32 = 12.0;
     pub const POWER_MENU: f32 = 28.0;
     pub const FRAMEWORK_DIALOG: f32 = 28.0;
-    /// TODO_VERIFY: visually ~28dp in 04_folder_open.png.
+    /// Verified from `Launcher3/quickstep/.../TaskCornerRadius.java`: `Themes.getDialogCornerRadius(context)`.
+    pub const RECENTS_TASK: f32 = 28.0;
+    /// Pixel M3E blurred folder radius (`folder_blur_radius=34dp`); AOSP non-blurred `round_rect_folder.xml` uses `8dp`.
     pub const FOLDER: f32 = 28.0;
-    /// TODO_VERIFY: visually ~28dp in 03_app_drawer.png.
+    /// Verified from `ActivityAllAppsContainerView.java`: `Themes.getDialogCornerRadius(getContext())`.
     pub const DRAWER_SHEET_TOP: f32 = 28.0;
 }
 
@@ -461,7 +467,7 @@ mod tests {
             CornerRadii::uniform(M3ERadii::QS_TILE_ACTIVE),
             0.5,
         );
-        assert_eq!(mid.tl, 27.0);
+        assert_eq!(mid.tl, 30.0);
         assert_eq!(BlurTokens::SHADE_MAX_DP, 34.0);
         assert_eq!(BlurTokens::DEPTH_BLUR_ENHANCED_DP, 30.0);
     }

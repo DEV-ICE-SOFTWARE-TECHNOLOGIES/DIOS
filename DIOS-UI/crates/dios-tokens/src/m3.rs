@@ -58,10 +58,10 @@ impl ScrimTokens {
     pub const LOCKSCREEN_BEHIND_ALPHA: f32 = 0.20;
     pub const SHUTDOWN_BEHIND_ALPHA: f32 = 0.95;
     pub const NOTIFICATION_DIVIDER_ALPHA: f32 = 1.0;
-    /// TODO_VERIFY: fallback scrim alpha when window blur is unavailable.
-    pub const SHADE_SCRIM_ALPHA_NO_BLUR: f32 = 0.85;
-    /// TODO_VERIFY: backdrop scrim alpha behind GlobalActions power menu.
-    pub const POWER_MENU_SCRIM_ALPHA: f32 = 0.55;
+    /// Verified from `BlurPanelColors.kt`: opaque `shade_panel_fallback` (`system_accent2_800` / `200`).
+    pub const SHADE_SCRIM_ALPHA_NO_BLUR: f32 = 1.0;
+    /// Verified from `Theme.SystemUI.Dialog.GlobalActionsLite`: `android:backgroundDimAmount`.
+    pub const POWER_MENU_SCRIM_ALPHA: f32 = 0.60;
 }
 
 /// Direct pixel-sampled colors from the Warm-Amber Feather wallpaper reference screenshots.
@@ -370,7 +370,8 @@ impl M3ColorScheme {
         }
     }
 
-    /// Deterministically synthesize a full M3 tonal palette from a seed color and style.
+    /// Deterministically synthesize a full M3 tonal palette from a seed color and style,
+    /// using Android 17 `ColorSpec2025` phone surface tones and chroma multipliers.
     ///
     /// Guarantees monotonic `surface_container_lowest..highest` luminance order and
     /// WCAG AA (`>= 4.5:1`) contrast on primary/surface/error text pairings.
@@ -378,13 +379,14 @@ impl M3ColorScheme {
         let (hue, raw_sat, _) = rgb_to_hsl(seed.source_color);
         let base_sat = raw_sat.clamp(0.18, 0.85);
 
-        let (p_sat, s_sat, t_sat, n_sat, t_hue_shift) = match seed.style {
+        let (p_sat, s_sat, t_sat, n_sat, t_hue_shift, c_mult) = match seed.style {
             MonetStyle::TonalSpot => (
                 base_sat * 0.78,
                 base_sat * 0.32,
                 base_sat * 0.48,
                 0.08,
                 60.0,
+                [1.0_f32, 1.25, 1.4, 1.5, 1.7],
             ),
             MonetStyle::Vibrant => (
                 (base_sat * 1.15).min(0.92),
@@ -392,6 +394,7 @@ impl M3ColorScheme {
                 base_sat * 0.62,
                 0.10,
                 35.0,
+                [1.0_f32, 1.08, 1.15, 1.22, 1.29],
             ),
             MonetStyle::Expressive => (
                 base_sat * 0.88,
@@ -399,6 +402,7 @@ impl M3ColorScheme {
                 base_sat * 0.68,
                 0.12,
                 120.0,
+                [1.0_f32, 1.15, 1.3, 1.45, 1.6],
             ),
             MonetStyle::Neutral => (
                 base_sat * 0.25,
@@ -406,16 +410,24 @@ impl M3ColorScheme {
                 base_sat * 0.18,
                 0.04,
                 30.0,
+                [1.0_f32, 1.3, 1.6, 1.9, 2.2],
             ),
-            MonetStyle::Monochrome => (0.0, 0.0, 0.0, 0.0, 0.0),
+            MonetStyle::Monochrome => (0.0, 0.0, 0.0, 0.0, 0.0, [0.0; 5]),
         };
 
         let s_hue = hue;
         let t_hue = (hue + t_hue_shift).rem_euclid(360.0);
         let tone = |h: f32, s: f32, l: f32| hsl_to_rgb(h, s, l);
+        let surface_tone = |t: f32, mult: f32| {
+            hsl_to_rgb(
+                hue,
+                (n_sat * mult).clamp(0.0, 1.0),
+                lstar_to_hsl_lightness(t),
+            )
+        };
 
         if is_dark {
-            let bg = tone(hue, n_sat, 0.06);
+            let bg = surface_tone(4.0, c_mult[0]);
             let primary = ensure_contrast(tone(hue, p_sat, 0.80), tone(hue, p_sat, 0.18), 4.8);
             let on_primary = ensure_contrast(tone(hue, p_sat, 0.16), primary, 4.8);
             let primary_container = tone(hue, p_sat * 0.9, 0.24);
@@ -439,14 +451,14 @@ impl M3ColorScheme {
                 is_dark: true,
                 background: bg,
                 surface: bg,
-                surface_dim: tone(hue, n_sat, 0.05),
-                surface_bright: tone(hue, n_sat, 0.20),
-                surface_container_lowest: tone(hue, n_sat, 0.02),
-                surface_container_low: tone(hue, n_sat, 0.08),
-                surface_container: tone(hue, n_sat, 0.11),
-                surface_container_high: tone(hue, n_sat, 0.14),
-                surface_container_highest: tone(hue, n_sat, 0.18),
-                surface_variant: tone(hue, n_sat * 1.3, 0.18),
+                surface_dim: surface_tone(4.0, c_mult[0]),
+                surface_bright: surface_tone(18.0, c_mult[4]),
+                surface_container_lowest: Rgba::from_rgb_hex(0x000000),
+                surface_container_low: surface_tone(6.0, c_mult[1]),
+                surface_container: surface_tone(9.0, c_mult[2]),
+                surface_container_high: surface_tone(12.0, c_mult[3]),
+                surface_container_highest: surface_tone(15.0, c_mult[4]),
+                surface_variant: surface_tone(15.0, c_mult[4]),
                 on_surface,
                 on_surface_variant: ensure_contrast(tone(hue, n_sat * 1.3, 0.72), bg, 4.5),
                 primary,
@@ -471,20 +483,25 @@ impl M3ColorScheme {
                 control_activated: primary_container,
                 control_normal: tone(hue, n_sat * 1.3, 0.72),
                 accent1_500: tone(hue, p_sat, 0.50),
-                neutral1_900: tone(hue, n_sat, 0.10),
+                neutral1_900: surface_tone(10.0, c_mult[0]),
                 neutral1_100: tone(hue, n_sat, 0.89),
                 neutral1_10: tone(hue, n_sat, 0.99),
                 surface_effects: SurfaceEffects {
                     effect_0: primary_container.with_alpha(0x80),
-                    effect_0_fallback: tone(hue, n_sat * 1.2, 0.21),
-                    effect_1: tone(hue, n_sat, 0.08).with_alpha(0x8A),
+                    effect_0_fallback: surface_tone(18.0, c_mult[4]),
+                    effect_1: surface_tone(6.0, c_mult[1]).with_alpha(0x8A),
                     effect_2: primary.with_alpha(0x26),
                     effect_3: primary.with_alpha(0x1A),
                     effect_4: primary.with_alpha(0xD9),
                 },
             }
         } else {
-            let bg = tone(hue, n_sat, 0.98);
+            let (surf_t, dim_t) = if seed.style == MonetStyle::Vibrant {
+                (97.0, 85.0)
+            } else {
+                (98.0, 87.0)
+            };
+            let bg = surface_tone(surf_t, c_mult[0]);
             let primary = ensure_contrast(tone(hue, p_sat, 0.36), bg, 4.8);
             let on_primary = ensure_contrast(Rgba::from_rgb_hex(0xFFFFFF), primary, 4.8);
             let primary_container = tone(hue, p_sat, 0.88);
@@ -508,14 +525,14 @@ impl M3ColorScheme {
                 is_dark: false,
                 background: bg,
                 surface: bg,
-                surface_dim: tone(hue, n_sat, 0.86),
-                surface_bright: tone(hue, n_sat, 0.99),
-                surface_container_lowest: tone(hue, n_sat, 1.00),
-                surface_container_low: tone(hue, n_sat, 0.96),
-                surface_container: tone(hue, n_sat, 0.93),
-                surface_container_high: tone(hue, n_sat, 0.90),
-                surface_container_highest: tone(hue, n_sat, 0.87),
-                surface_variant: tone(hue, n_sat * 1.3, 0.87),
+                surface_dim: surface_tone(dim_t, c_mult[4]),
+                surface_bright: bg,
+                surface_container_lowest: Rgba::from_rgb_hex(0xFFFFFF),
+                surface_container_low: surface_tone(96.0, c_mult[1]),
+                surface_container: surface_tone(94.0, c_mult[2]),
+                surface_container_high: surface_tone(92.0, c_mult[3]),
+                surface_container_highest: surface_tone(90.0, c_mult[4]),
+                surface_variant: surface_tone(90.0, c_mult[4]),
                 on_surface,
                 on_surface_variant: ensure_contrast(tone(hue, n_sat * 1.3, 0.34), bg, 4.5),
                 primary,
@@ -540,7 +557,7 @@ impl M3ColorScheme {
                 control_activated: primary_container,
                 control_normal: tone(hue, n_sat * 1.3, 0.34),
                 accent1_500: tone(hue, p_sat, 0.48),
-                neutral1_900: tone(hue, n_sat, 0.10),
+                neutral1_900: surface_tone(10.0, c_mult[0]),
                 neutral1_100: tone(hue, n_sat, 0.89),
                 neutral1_10: tone(hue, n_sat, 0.99),
                 surface_effects: SurfaceEffects {
@@ -658,6 +675,22 @@ fn rgb_to_hsl(c: Rgba) -> (f32, f32, f32) {
         ((r - g) / d + 4.0) * 60.0
     };
     (h.rem_euclid(360.0), s.clamp(0.0, 1.0), l.clamp(0.0, 1.0))
+}
+
+fn lstar_to_hsl_lightness(tone: f32) -> f32 {
+    let t = tone.clamp(0.0, 100.0);
+    let y = if t > 8.0 {
+        let f = (t + 16.0) / 116.0;
+        f * f * f
+    } else {
+        t / 903.3
+    };
+    let srgb = if y <= 0.003_130_8 {
+        12.92 * y
+    } else {
+        1.055 * y.powf(1.0 / 2.4) - 0.055
+    };
+    srgb.clamp(0.0, 1.0)
 }
 
 fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Rgba {
@@ -832,6 +865,17 @@ mod tests {
                     let scheme = M3ColorScheme::from_seed(MonetSeed::new(seed, style), is_dark);
                     assert_surface_container_order(scheme, "seed");
                     assert_aa_contrast(scheme, "seed");
+                    if is_dark {
+                        assert_eq!(
+                            scheme.surface_container_lowest,
+                            Rgba::from_rgb_hex(0x000000)
+                        );
+                    } else {
+                        assert_eq!(
+                            scheme.surface_container_lowest,
+                            Rgba::from_rgb_hex(0xFFFFFF)
+                        );
+                    }
                 }
             }
         }

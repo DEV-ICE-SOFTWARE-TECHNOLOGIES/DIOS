@@ -5,7 +5,7 @@
 
 use dios_ipc::{RingerMode, SystemState};
 use dios_motion::{M3Spring, Spring1D};
-use dios_tokens::{BlurTokens, FontFace, M3ColorScheme, MotionMode, Rect, Rgba};
+use dios_tokens::{BlurTokens, FontFace, M3ColorScheme, MotionMode, Rect, Rgba, ScrimTokens};
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, TextureId, draw_icon};
 
 use crate::layouts::LayoutMetrics;
@@ -671,8 +671,16 @@ pub fn render_power_menu(
     let op = OverlayPalette::from_scheme(scheme);
     let vp = metrics.viewport;
 
-    // Dim scrim behind card (matches 09_power_menu.png)
-    canvas.fill_rect(vp, Rgba::from_rgba(0, 0, 0, (186.0 * t) as u8));
+    // Dim scrim behind card (Theme.SystemUI.Dialog.GlobalActionsLite: backgroundDimAmount=0.6)
+    canvas.fill_rect(
+        vp,
+        Rgba::from_rgba(
+            0,
+            0,
+            0,
+            (255.0 * ScrimTokens::POWER_MENU_SCRIM_ALPHA * t) as u8,
+        ),
+    );
     hits.push(HitRegion {
         rect: vp,
         action: HitAction::ClosePowerMenu,

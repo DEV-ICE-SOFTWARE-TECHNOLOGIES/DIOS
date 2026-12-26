@@ -6,8 +6,8 @@
 
 use dios_ipc::{AppEntry, RecentTaskInfo, SystemState};
 use dios_tokens::{
-    BlurTokens, FontFace, LauncherGeometry, M3ColorScheme, Palette, Rect, Rgba, measure_text,
-    truncate_to_width,
+    BlurTokens, FontFace, LauncherGeometry, M3ColorScheme, M3ERadii, Palette, Rect, Rgba,
+    measure_text, truncate_to_width,
 };
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
@@ -88,7 +88,7 @@ pub fn render_recents(
     let stride = card_w + gap;
     recents.card_stride = stride;
     let center_x = vp.x + (vp.w - card_w) * 0.5;
-    let card_r = 26.0;
+    let card_r = M3ERadii::RECENTS_TASK;
     let scroll = recents.scroll_spring.value;
 
     // Carousel: index 0 centered at scroll=0, older tasks extend to the LEFT (matches 07_recents.png)

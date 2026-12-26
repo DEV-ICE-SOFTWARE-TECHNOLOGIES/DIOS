@@ -354,6 +354,8 @@ cmd_build() {
     export CCACHE_SLOPPINESS="$ccache_slop"
     export CCACHE_COMPRESS=1
     export CCACHE_COMPRESSLEVEL=3
+  else
+    unset CCACHE_EXEC CCACHE_DIR CCACHE_SLOPPINESS CCACHE_COMPRESS CCACHE_COMPRESSLEVEL
   fi
 
   log "Building '${targets[*]}' for '$DIOS_LUNCH_TARGET' (args=${make_args[*]}, USE_CCACHE=$use_ccache_val, GOMEMLIMIT=$gomemlimit, GOGC=$gogc, java=$java_opts, dev=$dev_mode)..."

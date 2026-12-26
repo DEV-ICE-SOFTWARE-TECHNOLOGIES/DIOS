@@ -60,7 +60,11 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
         surfaceView.getHolder().addCallback(this);
         surfaceView.setOnTouchListener((v, ev) -> {
             if (nativeHandle != 0 && NATIVE_LOADED) {
-                nativeDispatchTouch(nativeHandle, ev.getActionMasked(), ev.getX(), ev.getY());
+                try {
+                    nativeDispatchTouch(nativeHandle, ev.getActionMasked(), ev.getX(), ev.getY());
+                } catch (Throwable t) {
+                    Log.e(TAG, "nativeDispatchTouch failed", t);
+                }
             }
             return (lastCompositeFlags & FLAG_INTERACTIVE_FULLSCREEN) != 0
                     || ev.getActionMasked() == MotionEvent.ACTION_DOWN;
@@ -103,7 +107,11 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
     public void detach() {
         Choreographer.getInstance().removeFrameCallback(this);
         if (nativeHandle != 0 && NATIVE_LOADED) {
-            nativeDestroyOverlay(nativeHandle);
+            try {
+                nativeDestroyOverlay(nativeHandle);
+            } catch (Throwable t) {
+                Log.e(TAG, "nativeDestroyOverlay failed in detach", t);
+            }
             nativeHandle = 0;
         }
         if (attached && windowManager != null && surfaceView != null) {
@@ -125,7 +133,12 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
         DisplayMetrics dm = context.getResources().getDisplayMetrics();
         int width = Math.max(1, holder.getSurfaceFrame().width());
         int height = Math.max(1, holder.getSurfaceFrame().height());
-        nativeHandle = nativeCreateOverlay(holder.getSurface(), width, height, dm.densityDpi);
+        try {
+            nativeHandle = nativeCreateOverlay(holder.getSurface(), width, height, dm.densityDpi);
+        } catch (Throwable t) {
+            Log.e(TAG, "nativeCreateOverlay failed", t);
+            nativeHandle = 0;
+        }
         if (nativeHandle != 0) {
             lastFrameNanos = System.nanoTime();
             Choreographer.getInstance().postFrameCallback(this);
@@ -136,8 +149,12 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
     public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
         if (nativeHandle != 0 && NATIVE_LOADED) {
             DisplayMetrics dm = context.getResources().getDisplayMetrics();
-            nativeResizeOverlay(
-                    nativeHandle, Math.max(1, width), Math.max(1, height), dm.densityDpi);
+            try {
+                nativeResizeOverlay(
+                        nativeHandle, Math.max(1, width), Math.max(1, height), dm.densityDpi);
+            } catch (Throwable t) {
+                Log.e(TAG, "nativeResizeOverlay failed", t);
+            }
         }
     }
 
@@ -145,7 +162,11 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
     public void surfaceDestroyed(SurfaceHolder holder) {
         Choreographer.getInstance().removeFrameCallback(this);
         if (nativeHandle != 0 && NATIVE_LOADED) {
-            nativeDestroyOverlay(nativeHandle);
+            try {
+                nativeDestroyOverlay(nativeHandle);
+            } catch (Throwable t) {
+                Log.e(TAG, "nativeDestroyOverlay failed in surfaceDestroyed", t);
+            }
             nativeHandle = 0;
         }
     }
@@ -160,7 +181,13 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
                 : Math.max(0.001f, Math.min(0.05f, (frameTimeNanos - lastFrameNanos) / 1e9f));
         lastFrameNanos = frameTimeNanos;
 
-        int flags = nativeRenderFrame(nativeHandle, dt);
+        int flags;
+        try {
+            flags = nativeRenderFrame(nativeHandle, dt);
+        } catch (Throwable t) {
+            Log.e(TAG, "nativeRenderFrame failed", t);
+            return;
+        }
         updateWindowFlags(flags);
 
         Choreographer.getInstance().postFrameCallback(this);

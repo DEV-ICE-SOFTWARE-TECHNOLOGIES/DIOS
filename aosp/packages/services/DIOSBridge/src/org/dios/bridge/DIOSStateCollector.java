@@ -15,6 +15,7 @@ import android.content.pm.LauncherActivityInfo;
 import android.content.pm.LauncherApps;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.hardware.Sensor;
@@ -223,9 +224,17 @@ public final class DIOSStateCollector {
         } catch (Exception ignored) {
         }
         try {
-            UiModeManager ui = context.getSystemService(UiModeManager.class);
-            if (ui != null) {
-                s.darkTheme = ui.getNightMode() == UiModeManager.MODE_NIGHT_YES;
+            int nightMask = context.getResources().getConfiguration().uiMode
+                    & Configuration.UI_MODE_NIGHT_MASK;
+            if (nightMask == Configuration.UI_MODE_NIGHT_YES) {
+                s.darkTheme = true;
+            } else if (nightMask == Configuration.UI_MODE_NIGHT_NO) {
+                s.darkTheme = false;
+            } else {
+                UiModeManager ui = context.getSystemService(UiModeManager.class);
+                if (ui != null) {
+                    s.darkTheme = ui.getNightMode() == UiModeManager.MODE_NIGHT_YES;
+                }
             }
         } catch (Exception ignored) {
         }
@@ -502,8 +511,14 @@ public final class DIOSStateCollector {
                     if (pkg == null || pkg.equals(context.getPackageName()) || !seen.add(pkg)) {
                         continue;
                     }
-                    CharSequence labelCs = info.getLabel();
-                    String label = labelCs != null ? labelCs.toString() : pkg;
+                    String label = pkg;
+                    try {
+                        CharSequence labelCs = info.getLabel();
+                        if (labelCs != null) {
+                            label = labelCs.toString();
+                        }
+                    } catch (Exception ignored) {
+                    }
                     list.add(buildAppRecord(pkg, label));
                 }
             }
@@ -520,8 +535,14 @@ public final class DIOSStateCollector {
                     if (pkg == null || pkg.equals(context.getPackageName()) || !seen.add(pkg)) {
                         continue;
                     }
-                    CharSequence labelCs = ri.loadLabel(pm);
-                    String label = labelCs != null ? labelCs.toString() : pkg;
+                    String label = pkg;
+                    try {
+                        CharSequence labelCs = ri.loadLabel(pm);
+                        if (labelCs != null) {
+                            label = labelCs.toString();
+                        }
+                    } catch (Exception ignored) {
+                    }
                     list.add(buildAppRecord(pkg, label));
                 }
             }
@@ -550,7 +571,7 @@ public final class DIOSStateCollector {
 
     private static int deterministicAppColor(String pkg) {
         int[] palette = {0x4285F4, 0x34A853, 0xEA4335, 0xFBBC04, 0x5E7CE2, 0x1A73E8, 0x3C4043};
-        int h = Math.abs(pkg.hashCode());
+        int h = pkg.hashCode() & 0x7FFF_FFFF;
         return palette[h % palette.length];
     }
 
@@ -581,16 +602,20 @@ public final class DIOSStateCollector {
             }
             s.launcher.recentTasks.add(rt);
         }
-        try {
-            WallpaperManager wm = WallpaperManager.getInstance(context);
-            if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                WallpaperColors colors = wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
-                if (colors != null) {
-                    Color primary = colors.getPrimaryColor();
-                    s.launcher.wallpaperSeedRgb = primary.toArgb() & 0x00FF_FFFF;
+        if (s.keyguard.storageUnlocked) {
+            try {
+                WallpaperManager wm = WallpaperManager.getInstance(context);
+                if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                    WallpaperColors colors = wm.getWallpaperColors(WallpaperManager.FLAG_SYSTEM);
+                    if (colors != null) {
+                        Color primary = colors.getPrimaryColor();
+                        if (primary != null) {
+                            s.launcher.wallpaperSeedRgb = primary.toArgb() & 0x00FF_FFFF;
+                        }
+                    }
                 }
+            } catch (Throwable ignored) {
             }
-        } catch (Exception ignored) {
         }
     }
 

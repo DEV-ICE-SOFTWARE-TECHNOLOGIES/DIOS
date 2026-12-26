@@ -13,6 +13,7 @@ import android.content.pm.ServiceInfo;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.util.Log;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit;
  * and listening to system broadcasts for live state synchronization.
  */
 public final class DIOSBridgeService extends Service {
+    private static final String TAG = "DIOSBridgeService";
     private static final String CHANNEL_ID = "dios_bridge_channel";
     private static final int FOREGROUND_ID = 1001;
 
@@ -128,13 +130,17 @@ public final class DIOSBridgeService extends Service {
                 .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
                 .setOngoing(true)
                 .build();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                    FOREGROUND_ID,
-                    notice,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(FOREGROUND_ID, notice);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                        FOREGROUND_ID,
+                        notice,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(FOREGROUND_ID, notice);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "startForegroundNotice failed (non-fatal)", t);
         }
     }
 }
