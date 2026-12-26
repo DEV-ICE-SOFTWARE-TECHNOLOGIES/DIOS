@@ -103,6 +103,17 @@ public final class DIOSStateCollector {
     public volatile boolean liveCaptionEnabled;
     public volatile DIOSBridgeProtocol.ScreenshotRecord lastScreenshot;
     private long nextScreenshotId = 1L;
+    private final java.util.concurrent.atomic.AtomicLong volumeOverlaySeq =
+            new java.util.concurrent.atomic.AtomicLong(0L);
+    private volatile boolean shellInForeground;
+
+    public void bumpVolumeOverlaySeq() {
+        volumeOverlaySeq.incrementAndGet();
+    }
+
+    public void setShellInForeground(boolean foreground) {
+        this.shellInForeground = foreground;
+    }
 
     public DIOSStateCollector(Context context) {
         this.context = context.getApplicationContext();
@@ -209,6 +220,8 @@ public final class DIOSStateCollector {
         collectHwCapabilitiesAndProState(s);
         collectPixel17P1State(s);
         s.lastScreenshot = lastScreenshot;
+        s.shellInForeground = shellInForeground;
+        s.volumeOverlaySeq = volumeOverlaySeq.get();
         return s;
     }
 
@@ -332,11 +345,16 @@ public final class DIOSStateCollector {
                 s.keyguard.mediaOnLockscreen = true;
             }
         }
-        try {
-            int rawBrightness = Settings.System.getInt(
-                    context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 192);
-            s.brightness = Math.max(0.05f, Math.min(1.0f, rawBrightness / 255.0f));
-        } catch (Exception ignored) {
+        float liveBrightness = DIOSPlatformHooks.get().getBrightness(context);
+        if (liveBrightness >= 0.0f && liveBrightness <= 1.0f && !Float.isNaN(liveBrightness)) {
+            s.brightness = Math.max(0.02f, Math.min(1.0f, liveBrightness));
+        } else {
+            try {
+                int rawBrightness = Settings.System.getInt(
+                        context.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 192);
+                s.brightness = Math.max(0.02f, Math.min(1.0f, rawBrightness / 255.0f));
+            } catch (Exception ignored) {
+            }
         }
         try {
             s.autoRotate = Settings.System.getInt(
@@ -514,7 +532,10 @@ public final class DIOSStateCollector {
                         continue;
                     }
                     String pkg = info.getComponentName().getPackageName();
-                    if (pkg == null || pkg.equals(context.getPackageName()) || !seen.add(pkg)) {
+                    if (pkg == null
+                            || pkg.equals(context.getPackageName())
+                            || "org.dios.shell".equals(pkg)
+                            || !seen.add(pkg)) {
                         continue;
                     }
                     String label = pkg;
@@ -544,7 +565,10 @@ public final class DIOSStateCollector {
                         continue;
                     }
                     String pkg = ri.activityInfo.packageName;
-                    if (pkg == null || pkg.equals(context.getPackageName()) || !seen.add(pkg)) {
+                    if (pkg == null
+                            || pkg.equals(context.getPackageName())
+                            || "org.dios.shell".equals(pkg)
+                            || !seen.add(pkg)) {
                         continue;
                     }
                     String label = pkg;
@@ -563,6 +587,26 @@ public final class DIOSStateCollector {
                     }
                     list.add(buildAppRecord(pkg, label, iconPath));
                 }
+            }
+            if (seen.add("org.dios.settings")) {
+                DIOSBridgeProtocol.AppRecord settingsApp = new DIOSBridgeProtocol.AppRecord();
+                settingsApp.pkg = "org.dios.settings";
+                settingsApp.label = "Settings";
+                settingsApp.iconKey = "org.dios.settings";
+                settingsApp.iconPath = null;
+                settingsApp.iconColor = 0x5E7CE2;
+                settingsApp.pinned = true;
+                list.add(settingsApp);
+            }
+            if (seen.add("org.dios.dialer")) {
+                DIOSBridgeProtocol.AppRecord phoneApp = new DIOSBridgeProtocol.AppRecord();
+                phoneApp.pkg = "org.dios.dialer";
+                phoneApp.label = "Phone";
+                phoneApp.iconKey = "org.dios.dialer";
+                phoneApp.iconPath = null;
+                phoneApp.iconColor = 0x1A73E8;
+                phoneApp.pinned = true;
+                list.add(phoneApp);
             }
             list.sort((a, b) -> a.label.compareToIgnoreCase(b.label));
             s.apps.addAll(list);

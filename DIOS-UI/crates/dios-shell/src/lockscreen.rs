@@ -207,6 +207,19 @@ pub fn render_lockscreen(
     } else {
         let clock_x = vp.x + 29.3;
         let clock_w = vp.w - 58.6;
+        let clock_shadow = if is_dark {
+            Rgba::from_rgba(0, 0, 0, 96)
+        } else {
+            Rgba::from_rgba(255, 250, 244, 120)
+        };
+        canvas.draw_text(
+            Rect::new(clock_x, vp.y + 67.0 + y_shift, clock_w, 26.0),
+            &state.date_label,
+            FontFace::PlexSansMedium,
+            17.0,
+            clock_shadow,
+            TextAlign::Left,
+        );
         canvas.draw_text(
             Rect::new(clock_x, vp.y + 66.0 + y_shift, clock_w, 26.0),
             &state.date_label,
@@ -222,11 +235,27 @@ pub fn render_lockscreen(
                 hh.to_string()
             };
             canvas.draw_text(
+                Rect::new(vp.x, vp.y + 134.0 + y_shift, vp.w, 112.0),
+                &hh_str,
+                FontFace::PlexSansLight,
+                118.0,
+                clock_shadow,
+                TextAlign::Center,
+            );
+            canvas.draw_text(
                 Rect::new(vp.x, vp.y + 132.0 + y_shift, vp.w, 112.0),
                 &hh_str,
                 FontFace::PlexSansLight,
                 118.0,
                 clock_color,
+                TextAlign::Center,
+            );
+            canvas.draw_text(
+                Rect::new(vp.x, vp.y + 238.0 + y_shift, vp.w, 112.0),
+                mm,
+                FontFace::PlexSansLight,
+                118.0,
+                clock_shadow,
                 TextAlign::Center,
             );
             canvas.draw_text(
@@ -238,6 +267,14 @@ pub fn render_lockscreen(
                 TextAlign::Center,
             );
         } else {
+            canvas.draw_text(
+                Rect::new(vp.x, vp.y + 172.0 + y_shift, vp.w, 112.0),
+                &state.time_label,
+                FontFace::PlexSansLight,
+                104.0,
+                clock_shadow,
+                TextAlign::Center,
+            );
             canvas.draw_text(
                 Rect::new(vp.x, vp.y + 170.0 + y_shift, vp.w, 112.0),
                 &state.time_label,
@@ -407,6 +444,8 @@ pub fn render_lockscreen(
         }
     } else if state.keyguard.emergency_only {
         "Emergency calls only".to_string()
+    } else if state.keyguard.credential_type == CredentialType::None {
+        format!("{}% · Swipe up to unlock", state.battery.percent)
     } else {
         format!("{}%", state.battery.percent)
     };

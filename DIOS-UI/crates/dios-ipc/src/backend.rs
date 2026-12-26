@@ -123,6 +123,7 @@ impl MockBackend {
                     alarm_volume: 0.80,
                     ringer_mode: RingerMode::Normal,
                     live_caption_enabled: false,
+                    volume_overlay_seq: 0,
                 },
                 notifications: vec![
                     NotificationItem {
@@ -500,6 +501,7 @@ impl MockBackend {
                     wallpaper_path: None,
                 },
                 last_screenshot: None,
+                shell_in_foreground: false,
             },
         }
     }
@@ -554,6 +556,7 @@ impl MockBackend {
             alarm_volume: 0.85,
             ringer_mode: RingerMode::Vibrate,
             live_caption_enabled: false,
+            volume_overlay_seq: 0,
         };
         backend
     }
@@ -1001,6 +1004,9 @@ impl SystemBackend for MockBackend {
     fn send(&mut self, cmd: BridgeCommand) {
         match cmd {
             BridgeCommand::RequestStateSync => {}
+            BridgeCommand::SetShellForeground(fg) => {
+                self.state.shell_in_foreground = fg;
+            }
             BridgeCommand::SetWifi(on) => {
                 self.state.network.wifi_enabled = on;
                 self.state.network.wifi_ssid = if on {

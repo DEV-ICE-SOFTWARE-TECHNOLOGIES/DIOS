@@ -310,6 +310,16 @@ pub fn render_volume_overlay(
         let cap_y = vp.y + (vp.h * 0.56 - cap_h * 0.5).clamp(min_y, max_y);
         let cap_rect = Rect::new(cap_x, cap_y, VOLUME_CAPSULE_W_DP, cap_h);
 
+        // Tap outside capsule dismisses the HUD; tapping capsule padding absorbs the tap.
+        hits.push(HitRegion {
+            rect: vp,
+            action: HitAction::VolumeClose,
+        });
+        hits.push(HitRegion {
+            rect: cap_rect,
+            action: HitAction::NoOp,
+        });
+
         canvas.backdrop_blur_layered(
             cap_rect,
             [VOLUME_CAPSULE_RADIUS_DP; 4],

@@ -102,6 +102,8 @@ pub struct AudioState {
     pub ringer_mode: RingerMode,
     #[serde(default)]
     pub live_caption_enabled: bool,
+    #[serde(default)]
+    pub volume_overlay_seq: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -778,6 +780,8 @@ pub struct SystemState {
     pub launcher: LauncherSnapshot,
     #[serde(default)]
     pub last_screenshot: Option<ScreenshotRecord>,
+    #[serde(default)]
+    pub shell_in_foreground: bool,
 }
 
 impl SystemState {
@@ -829,6 +833,7 @@ impl SystemState {
                 alarm_volume: default_alarm_volume(),
                 ringer_mode: RingerMode::Normal,
                 live_caption_enabled: false,
+                volume_overlay_seq: 0,
             },
             notifications: Vec::new(),
             call: CallState {
@@ -875,6 +880,7 @@ impl SystemState {
             media: MediaSessionState::default(),
             launcher: LauncherSnapshot::default(),
             last_screenshot: None,
+            shell_in_foreground: false,
         }
     }
 }
@@ -989,6 +995,7 @@ pub enum BridgeCommand {
         secret: String,
     },
     NotifyKeyguardShown(bool),
+    SetShellForeground(bool),
     RequestBiometricPrompt,
     DismissKeyguard,
     DialNumber(String),

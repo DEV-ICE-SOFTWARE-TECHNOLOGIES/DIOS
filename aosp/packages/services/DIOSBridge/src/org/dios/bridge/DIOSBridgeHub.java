@@ -250,6 +250,16 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
         pushStateSync();
     }
 
+    public void setShellForeground(boolean foreground) {
+        collector.setShellInForeground(foreground);
+        pushStateSync();
+    }
+
+    public void onVolumeButtonChanged() {
+        collector.bumpVolumeOverlaySeq();
+        pushStateSync();
+    }
+
     private DIOSBridgeProtocol.StateSnapshot buildSnapshot() {
         DIOSBridgeProtocol.CallSnapshot callCopy = new DIOSBridgeProtocol.CallSnapshot();
         synchronized (callSnapshot) {

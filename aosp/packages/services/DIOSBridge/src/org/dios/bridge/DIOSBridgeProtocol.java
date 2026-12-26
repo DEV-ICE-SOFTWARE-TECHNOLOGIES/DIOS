@@ -260,6 +260,7 @@ public final class DIOSBridgeProtocol {
         public float alarmVolume = 0.80f;
         public String ringerMode = "Normal";
         public boolean liveCaptionEnabled;
+        public long volumeOverlaySeq;
 
         public final List<NotificationRecord> notifications = new ArrayList<>();
         public final CallSnapshot call = new CallSnapshot();
@@ -284,6 +285,7 @@ public final class DIOSBridgeProtocol {
         public final KeyguardRecord keyguard = new KeyguardRecord();
         public final LauncherRecord launcher = new LauncherRecord();
         public ScreenshotRecord lastScreenshot;
+        public boolean shellInForeground;
     }
 
     public static final class ParsedCommand {
@@ -426,6 +428,7 @@ public final class DIOSBridgeProtocol {
             case "SetQuickShare":
             case "SetDarkTheme":
             case "NotifyKeyguardShown":
+            case "SetShellForeground":
             case "SetLiveCaption":
                 if (!(val instanceof Boolean b)) {
                     throw new IOException("Expected boolean for " + variant);
@@ -650,6 +653,7 @@ public final class DIOSBridgeProtocol {
                 .append(",\"ringer_mode\":");
         appendJsonString(sb, s.ringerMode != null ? s.ringerMode : "Normal");
         sb.append(",\"live_caption_enabled\":").append(s.liveCaptionEnabled)
+                .append(",\"volume_overlay_seq\":").append(Math.max(0L, s.volumeOverlaySeq))
                 .append('}');
 
         sb.append(",\"notifications\":[");
@@ -932,6 +936,7 @@ public final class DIOSBridgeProtocol {
                     .append(",\"height\":").append(Math.max(0, s.lastScreenshot.height))
                     .append('}');
         }
+        sb.append(",\"shell_in_foreground\":").append(s.shellInForeground);
         sb.append('}');
     }
 

@@ -88,10 +88,21 @@ impl<B: SystemBackend> AndroidShellRuntime<B> {
         if self.shell.ime.visible {
             self.shell.ime.visible = false;
             self.shell.launcher.folder_editing_title = false;
+        } else if self.shell.power_menu.is_visible() {
+            self.shell.power_menu.close(self.shell.config.motion_mode);
+        } else if self.shell.volume_overlay.is_visible() {
+            self.shell
+                .volume_overlay
+                .close(self.shell.config.motion_mode);
         } else if self.shell.launcher.is_folder_open() {
             self.shell
                 .launcher
                 .close_folder(self.shell.config.motion_mode);
+        } else if self.shell.screen == ShellScreen::AppDrawer {
+            self.shell
+                .launcher
+                .set_drawer_fraction(0.0, false, self.shell.config.motion_mode);
+            self.shell.navigate_to(ShellScreen::Homescreen);
         } else if self.shell.lockscreen.pin_open {
             self.shell.lockscreen.pin_open = false;
             self.shell.lockscreen.emergency_notice = false;
@@ -244,5 +255,15 @@ mod tests {
         rt.on_touch_down(200.0, 200.0);
         rt.on_touch_up(200.0, 200.0);
         rt.tick_and_render(0.016);
+
+        // Back from AppDrawer closes drawer back to Homescreen
+        rt.shell.screen = ShellScreen::AppDrawer;
+        rt.shell.pending_screen = None;
+        rt.shell.launcher.drawer_spring.snap(1.0);
+        rt.on_back_pressed();
+        assert_eq!(
+            rt.shell.pending_screen.unwrap_or(rt.shell.screen),
+            ShellScreen::Homescreen
+        );
     }
 }

@@ -353,6 +353,7 @@ public final class DIOSCommandExecutor {
                     hub.requestBiometricUnlock();
             case "DismissKeyguard", "Unlock" -> hub.dismissKeyguard();
             case "NotifyKeyguardShown" -> hub.notifyKeyguardShown(cmd.boolArg);
+            case "SetShellForeground" -> hub.setShellForeground(cmd.boolArg);
             case "Lock", "LockDevice" -> hub.requestLock();
             case "TriggerSonic" -> triggerSonic(cmd.harmonicHz, cmd.durationMs, cmd.gain, cmd.hapticKind);
             default -> Log.d(TAG, "Unhandled or no-op command: " + cmd.name);

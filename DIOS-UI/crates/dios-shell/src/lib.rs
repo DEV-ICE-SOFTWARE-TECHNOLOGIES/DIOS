@@ -24,7 +24,7 @@ use dialer::{DialerState, DialerTab, render_dialer, render_incall_overlay};
 use dios_ipc::{BridgeCommand, CallPhase, DeviceMode, NotificationSilo, SystemBackend};
 use dios_motion::{AuraBgState, TileDeconstructor, TouchPointerState, WireframeLaunchState};
 use dios_tokens::{M3ColorScheme, MonetPreset, MotionMode, Palette, Rect, ThemeId, ViewportPreset};
-use dios_widgets::{Canvas, NoniusScale};
+use dios_widgets::Canvas;
 use edge_telemetry::render_edge_telemetry;
 use ime::{ImeState, render_dios_ime};
 use launcher::{
@@ -379,6 +379,11 @@ pub struct DiosShell {
     shade_drag_last: Option<(f32, f32)>,
     notif_drag_id: Option<(u64, f32, f32, f32)>,
     launcher_gesture: LauncherGesture,
+    last_volume_overlay_seq: Option<u64>,
+    delegate_volume_hud: bool,
+    active_slider_drag: Option<(HitAction, Rect)>,
+    last_slider_sent: Option<f32>,
+    lockscreen_swipe_start: Option<(f32, f32)>,
 }
 
 impl Default for DiosShell {
@@ -428,7 +433,16 @@ impl DiosShell {
             shade_drag_last: None,
             notif_drag_id: None,
             launcher_gesture: LauncherGesture::None,
+            last_volume_overlay_seq: None,
+            delegate_volume_hud: false,
+            active_slider_drag: None,
+            last_slider_sent: None,
+            lockscreen_swipe_start: None,
         }
+    }
+
+    pub fn set_delegate_volume_hud(&mut self, delegate: bool) {
+        self.delegate_volume_hud = delegate;
     }
 
     pub fn set_layout(&mut self, layout: Box<dyn ShellLayout>) {
@@ -591,6 +605,19 @@ impl DiosShell {
         self.launcher.tick(dt_sec, self.config.motion_mode);
         self.recents.tick_with_mode(dt_sec, self.config.motion_mode);
         backend.tick(dt_sec);
+        let vol_seq = backend.state().audio.volume_overlay_seq;
+        match self.last_volume_overlay_seq {
+            None => {
+                self.last_volume_overlay_seq = Some(vol_seq);
+            }
+            Some(prev) if vol_seq > prev => {
+                self.last_volume_overlay_seq = Some(vol_seq);
+                if !self.delegate_volume_hud {
+                    self.open_volume_hud();
+                }
+            }
+            _ => {}
+        }
         if backend.state().is_locked()
             && !matches!(self.screen, ShellScreen::Lockscreen | ShellScreen::Aod)
             && self.pending_screen.is_none()
@@ -909,6 +936,18 @@ impl DiosShell {
             }
             LauncherGesture::DrawerScroll { prev_y, moved } => {
                 let dy = y - prev_y;
+                if self.launcher.drawer_scroll_y <= 1.0 && dy > 16.0 {
+                    let vp_h = self.layout_metrics().viewport.h.max(400.0);
+                    let frac = (1.0 - dy / (vp_h * 0.55)).clamp(0.0, 1.0);
+                    self.launcher.drawer_dragging = true;
+                    self.launcher
+                        .set_drawer_fraction(frac, true, self.config.motion_mode);
+                    self.launcher_gesture = LauncherGesture::DrawerPull {
+                        start_y: prev_y,
+                        start_frac: 1.0,
+                    };
+                    return;
+                }
                 if dy.abs() > 4.0 || moved {
                     let next = self.launcher.drawer_scroll_y - dy;
                     if next < 0.0 {
@@ -957,6 +996,24 @@ impl DiosShell {
             }
             LauncherGesture::None => {}
         }
+        if let Some((act, rect)) = self.active_slider_drag {
+            let v = match act {
+                HitAction::SetBrightness => ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0),
+                HitAction::SetVolume => ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0),
+                HitAction::SetTorchLevel => ((x - rect.x) / rect.w.max(1.0)).clamp(0.01, 1.0),
+                _ => 0.0,
+            };
+            if self.last_slider_sent.is_none_or(|p| (v - p).abs() >= 0.015) {
+                self.last_slider_sent = Some(v);
+                match act {
+                    HitAction::SetBrightness => backend.send(BridgeCommand::SetBrightness(v)),
+                    HitAction::SetVolume => backend.send(BridgeCommand::SetMediaVolume(v)),
+                    HitAction::SetTorchLevel => backend.send(BridgeCommand::SetTorchLevel(v)),
+                    _ => {}
+                }
+            }
+            return;
+        }
         if let Some((start_x, start_y, action)) = self.pointer_down {
             match action {
                 HitAction::NavPill => {
@@ -969,75 +1026,26 @@ impl DiosShell {
                             (1.0 - (y - region.rect.y) / region.rect.h.max(1.0)).clamp(0.0, 1.0);
                         self.volume_overlay.dragging_stream = Some(0);
                         self.volume_overlay.ttl_sec = 3.5;
-                        backend.send(BridgeCommand::SetMediaVolume(v));
+                        if self.last_slider_sent.is_none_or(|p| (v - p).abs() >= 0.02) {
+                            self.last_slider_sent = Some(v);
+                            backend.send(BridgeCommand::SetMediaVolume(v));
+                        }
                     }
                 }
                 HitAction::VolumeMixerDrag(stream_idx) => {
                     if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
                         let v = ((x - region.rect.x) / region.rect.w.max(1.0)).clamp(0.0, 1.0);
                         self.volume_overlay.dragging_stream = Some(stream_idx);
-                        match stream_idx {
-                            0 => backend.send(BridgeCommand::SetMediaVolume(v)),
-                            1 => backend.send(BridgeCommand::SetCallVolume(v)),
-                            2 => backend.send(BridgeCommand::SetRingVolume(v)),
-                            3 => backend.send(BridgeCommand::SetAlarmVolume(v)),
-                            _ => {}
-                        }
-                    }
-                }
-                HitAction::SetBrightness if self.panels.is_visible() => {
-                    if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
-                        let v = ((x - region.rect.x) / region.rect.w.max(1.0)).clamp(0.05, 1.0);
-                        backend.send(BridgeCommand::SetBrightness(v));
-                    }
-                }
-                HitAction::SetBrightness | HitAction::SetVolume | HitAction::SetTorchLevel => {
-                    if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
-                        let start_v =
-                            self.nonius_drag_start
-                                .map(|(_, _, sv)| sv)
-                                .unwrap_or(match action {
-                                    HitAction::SetBrightness => backend.state().brightness,
-                                    HitAction::SetVolume => backend.state().audio.media_volume,
-                                    HitAction::SetTorchLevel => backend.state().torch_level,
-                                    _ => 0.5,
-                                });
-                        let (v, micro) = NoniusScale::compute_drag_value(
-                            start_v,
-                            x - start_x,
-                            y - start_y,
-                            region.rect.w,
-                        );
-                        self.panels.nonius_micro_gear = if micro { Some(action) } else { None };
-                        let tag_suffix = if micro { " [1%]" } else { "" };
-                        match action {
-                            HitAction::SetBrightness => {
-                                let v = v.max(0.05);
-                                backend.send(BridgeCommand::SetBrightness(v));
-                                self.hud.show(
-                                    format!("BRIGHTNESS{tag_suffix}"),
-                                    format!("{:>3}%", (v * 100.0).round() as u32),
-                                    Some(v),
-                                );
+                        self.volume_overlay.ttl_sec = 3.5;
+                        if self.last_slider_sent.is_none_or(|p| (v - p).abs() >= 0.02) {
+                            self.last_slider_sent = Some(v);
+                            match stream_idx {
+                                0 => backend.send(BridgeCommand::SetMediaVolume(v)),
+                                1 => backend.send(BridgeCommand::SetCallVolume(v)),
+                                2 => backend.send(BridgeCommand::SetRingVolume(v)),
+                                3 => backend.send(BridgeCommand::SetAlarmVolume(v)),
+                                _ => {}
                             }
-                            HitAction::SetVolume => {
-                                backend.send(BridgeCommand::SetMediaVolume(v));
-                                self.hud.show(
-                                    format!("VOLUME{tag_suffix}"),
-                                    format!("{:>3}%", (v * 100.0).round() as u32),
-                                    Some(v),
-                                );
-                            }
-                            HitAction::SetTorchLevel => {
-                                let v = v.max(0.01);
-                                backend.send(BridgeCommand::SetTorchLevel(v));
-                                self.hud.show(
-                                    format!("TORCH{tag_suffix}"),
-                                    format!("{:>3}%", (v * 100.0).round() as u32),
-                                    Some(v),
-                                );
-                            }
-                            _ => {}
                         }
                     }
                 }
@@ -1071,6 +1079,9 @@ impl DiosShell {
         self.shade_drag_last = None;
         self.notif_drag_id = None;
         self.launcher_gesture = LauncherGesture::None;
+        self.active_slider_drag = None;
+        self.last_slider_sent = None;
+        self.lockscreen_swipe_start = None;
         self.settings_drag_prev_y = if self.screen == ShellScreen::Settings {
             Some(y)
         } else {
@@ -1083,12 +1094,25 @@ impl DiosShell {
         } else {
             ThumbSide::Right
         };
-        let matched = self
+        let top_inset = self
+            .layout_metrics()
+            .status_bar
+            .map(|r| r.y + r.h)
+            .unwrap_or(53.33);
+        let matched_region = self
             .hits
             .iter()
             .rev()
             .find(|r| r.rect.contains(x, y))
-            .map(|r| r.action);
+            .map(|r| (r.action, r.rect));
+        let matched = matched_region.map(|(a, _)| a);
+        if self.screen == ShellScreen::Lockscreen
+            && !self.lockscreen.pin_open
+            && !self.panels.is_visible()
+            && y > top_inset + 44.0
+        {
+            self.lockscreen_swipe_start = Some((x, y));
+        }
         if y <= 53.33 && !self.panels.is_visible() {
             self.shade_drag_start = Some((x, y, self.panels.shade_fraction()));
         } else if self.panels.is_visible()
@@ -1149,8 +1173,14 @@ impl DiosShell {
                 };
             }
         }
-        if let Some(action) = matched {
+        if let Some((action, rect)) = matched_region {
             self.pointer_down = Some((x, y, action));
+            if matches!(
+                action,
+                HitAction::SetBrightness | HitAction::SetVolume | HitAction::SetTorchLevel
+            ) {
+                self.active_slider_drag = Some((action, rect));
+            }
             self.nonius_drag_start = Some((x, y, 0.5));
         }
     }
@@ -1161,6 +1191,47 @@ impl DiosShell {
         self.nonius_drag_start = None;
         self.settings_drag_prev_y = None;
         self.volume_overlay.dragging_stream = None;
+        if let Some((act, rect)) = self.active_slider_drag.take() {
+            let v = match act {
+                HitAction::SetBrightness => ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0),
+                HitAction::SetVolume => ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0),
+                HitAction::SetTorchLevel => ((x - rect.x) / rect.w.max(1.0)).clamp(0.01, 1.0),
+                _ => 0.0,
+            };
+            match act {
+                HitAction::SetBrightness => backend.send(BridgeCommand::SetBrightness(v)),
+                HitAction::SetVolume => backend.send(BridgeCommand::SetMediaVolume(v)),
+                HitAction::SetTorchLevel => backend.send(BridgeCommand::SetTorchLevel(v)),
+                _ => {}
+            }
+            self.last_slider_sent = None;
+            self.pointer_down = None;
+            self.sonic.emit(SonicCue::SliderTick);
+            return;
+        }
+        self.last_slider_sent = None;
+        if let Some((sx, sy)) = self.lockscreen_swipe_start.take()
+            && self.screen == ShellScreen::Lockscreen
+            && !self.lockscreen.pin_open
+            && !self.panels.is_visible()
+            && sy - y > 56.0
+            && (x - sx).abs() < (sy - y) * 0.9
+        {
+            self.pointer_down = None;
+            if backend.state().keyguard.credential_type == dios_ipc::CredentialType::None {
+                self.lockscreen.clear_credential();
+                self.lockscreen.pin_open = false;
+                self.lockscreen.emergency_notice = false;
+                backend.send(BridgeCommand::DismissKeyguard);
+                self.sonic.emit(SonicCue::LockscreenUnlock);
+                self.navigate_to(ShellScreen::Homescreen);
+            } else {
+                self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
+                self.lockscreen.pin_open = true;
+                self.sonic.emit(SonicCue::PanelOpen);
+            }
+            return;
+        }
         if let Some((_sx, sy, _start_frac)) = self.shade_drag_start.take() {
             let was_dragging = self.panels.dragging_shade;
             self.shade_drag_last = None;
@@ -1295,26 +1366,6 @@ impl DiosShell {
             LauncherGesture::None => {}
         }
         if let Some((sx, sy, action)) = self.pointer_down {
-            if self.screen == ShellScreen::Lockscreen
-                && !self.lockscreen.pin_open
-                && !self.panels.is_visible()
-                && sy - y > 48.0
-                && (x - sx).abs() < 80.0
-            {
-                self.pointer_down = None;
-                if backend.state().keyguard.credential_type == dios_ipc::CredentialType::None {
-                    backend.send(BridgeCommand::DismissKeyguard);
-                    if !backend.state().is_locked() {
-                        self.sonic.emit(SonicCue::LockscreenUnlock);
-                        self.navigate_to(ShellScreen::Homescreen);
-                        return;
-                    }
-                }
-                self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
-                self.lockscreen.pin_open = true;
-                self.sonic.emit(SonicCue::PanelOpen);
-                return;
-            }
             if self.screen == ShellScreen::Lockscreen
                 && matches!(
                     action,
@@ -1671,34 +1722,19 @@ impl DiosShell {
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::SetBrightness => {
-                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.05, 1.0);
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0);
                     backend.send(BridgeCommand::SetBrightness(v));
                     self.sonic.emit(SonicCue::SliderTick);
-                    self.hud.show(
-                        "BRIGHTNESS",
-                        format!("{:>3}%", (v * 100.0).round() as u32),
-                        Some(v),
-                    );
                 }
                 HitAction::SetVolume => {
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
                     backend.send(BridgeCommand::SetMediaVolume(v));
                     self.sonic.emit(SonicCue::SliderTick);
-                    self.hud.show(
-                        "VOLUME",
-                        format!("{:>3}%", (v * 100.0).round() as u32),
-                        Some(v),
-                    );
                 }
                 HitAction::SetTorchLevel => {
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.01, 1.0);
                     backend.send(BridgeCommand::SetTorchLevel(v));
                     self.sonic.emit(SonicCue::SliderTick);
-                    self.hud.show(
-                        "TORCH",
-                        format!("{:>3}%", (v * 100.0).round() as u32),
-                        Some(v),
-                    );
                 }
                 HitAction::ToggleInlineExpand(target) => {
                     self.panels.inline_expand = if self.panels.inline_expand == Some(target) {
@@ -2132,10 +2168,19 @@ impl DiosShell {
                     }
                 }
                 HitAction::LockscreenOpenPin => {
-                    self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
-                    self.lockscreen.emergency_notice = false;
-                    self.lockscreen.pin_open = true;
-                    self.sonic.emit(SonicCue::PanelOpen);
+                    if backend.state().keyguard.credential_type == dios_ipc::CredentialType::None {
+                        self.lockscreen.clear_credential();
+                        self.lockscreen.pin_open = false;
+                        self.lockscreen.emergency_notice = false;
+                        backend.send(BridgeCommand::DismissKeyguard);
+                        self.sonic.emit(SonicCue::LockscreenUnlock);
+                        self.navigate_to(ShellScreen::Homescreen);
+                    } else {
+                        self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
+                        self.lockscreen.emergency_notice = false;
+                        self.lockscreen.pin_open = true;
+                        self.sonic.emit(SonicCue::PanelOpen);
+                    }
                 }
                 HitAction::LockscreenClosePin => {
                     self.lockscreen.pin_open = false;
@@ -2672,7 +2717,10 @@ impl DiosShell {
                     &m3_scheme,
                     &mut self.hits,
                 );
-                if self.launcher.drawer_fraction() < 0.02 && !self.launcher.drawer_dragging {
+                if self.launcher.drawer_fraction() < 0.02
+                    && !self.launcher.drawer_dragging
+                    && self.pending_screen.is_none()
+                {
                     self.launcher.drawer_spring.snap(1.0);
                 }
                 render_app_drawer(
@@ -2738,7 +2786,9 @@ impl DiosShell {
             is_lockscreen: active_screen == ShellScreen::Lockscreen,
         };
         if active_screen == ShellScreen::Lockscreen {
-            render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+            if !self.panels.is_visible() {
+                render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+            }
             if !self.lockscreen.pin_open {
                 render_active_panel(
                     canvas,
@@ -2752,7 +2802,9 @@ impl DiosShell {
             }
             return;
         }
-        render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+        if !self.panels.is_visible() {
+            render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+        }
         render_active_panel(
             canvas,
             &pal,
@@ -3006,8 +3058,10 @@ impl DiosShell {
                 over_dark_wallpaper: self.config.theme.is_dark(),
                 is_lockscreen: true,
             };
-            render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
             let panel_open = self.panels.is_visible() && !self.lockscreen.pin_open;
+            if !panel_open {
+                render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+            }
             if panel_open {
                 render_active_panel(
                     canvas,
@@ -3023,7 +3077,7 @@ impl DiosShell {
                 opaque_background: true,
                 interactive_fullscreen: true,
                 layers: OverlayLayerMask {
-                    statusbar: metrics.status_bar.is_some(),
+                    statusbar: !panel_open && metrics.status_bar.is_some(),
                     honeycomb_bar: false,
                     panels: panel_open,
                     incall: incall_active,
@@ -3051,7 +3105,11 @@ impl DiosShell {
             over_dark_wallpaper: self.config.theme.is_dark(),
             is_lockscreen: false,
         };
-        render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+        let show_system_bars =
+            !self.panels.is_visible() && !incall_active && !state.shell_in_foreground;
+        if show_system_bars {
+            render_system_bars(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
+        }
         render_active_panel(
             canvas,
             &pal,
@@ -3090,21 +3148,22 @@ impl DiosShell {
         }
         render_hud(canvas, &pal, &metrics, &self.hud);
 
-        let p4_blocking = self.power_menu.is_visible() || self.volume_overlay.mixer_open;
+        let p4_overlay = self.power_menu.is_visible()
+            || self.volume_overlay.is_visible()
+            || self.screenshot_hud.is_visible();
         let panel_open = self.panels.is_visible()
             || self.xray.is_visible()
             || self.carbon_pie.open
-            || self.volume_overlay.is_visible()
-            || self.power_menu.is_visible()
-            || self.screenshot_hud.is_visible();
-        let opaque_background = panel_open || incall_fullscreen;
+            || p4_overlay;
+        let opaque_background =
+            self.panels.is_visible() || self.xray.is_visible() || incall_fullscreen;
 
         OverlayCompositeState {
             opaque_background,
-            interactive_fullscreen: opaque_background || p4_blocking,
+            interactive_fullscreen: panel_open || incall_fullscreen,
             layers: OverlayLayerMask {
-                statusbar: metrics.status_bar.is_some(),
-                honeycomb_bar: metrics.nav_bar.h > 0.0,
+                statusbar: show_system_bars && metrics.status_bar.is_some(),
+                honeycomb_bar: show_system_bars && metrics.nav_bar.h > 0.0,
                 panels: panel_open,
                 incall: incall_active,
                 lockscreen: false,
@@ -4099,5 +4158,228 @@ mod tests {
         assert_eq!(battery_pill_text_color(85, true, false), dark_charge_fg);
         assert_eq!(battery_pill_text_color(35, false, true), light_fg);
         assert_eq!(battery_pill_text_color(35, false, false), dark_fg);
+    }
+
+    #[test]
+    fn p66_overlay_skips_duplicate_statusbar_and_keeps_volume_transparent() {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            ..ShellConfig::default()
+        });
+        let (w, h) = ViewportPreset::PhonePortrait.dimensions();
+        let mut canvas = Canvas::new(w as f32, h as f32);
+
+        // Foreground shell owns statusbar -> overlay skips it.
+        backend.send(BridgeCommand::SetShellForeground(true));
+        let comp_fg = shell.render_overlay(&mut canvas, &backend);
+        assert!(!comp_fg.layers.statusbar);
+        assert!(!comp_fg.opaque_background);
+
+        // Background 3rd-party app -> overlay draws statusbar.
+        backend.send(BridgeCommand::SetShellForeground(false));
+        let comp_bg = shell.render_overlay(&mut canvas, &backend);
+        assert!(comp_bg.layers.statusbar);
+
+        // Volume overlay stays transparent while remaining interactive, and tap-outside closes it.
+        shell.volume_overlay.show(MotionMode::Reduced, true);
+        let comp_vol = shell.render_overlay(&mut canvas, &backend);
+        assert!(!comp_vol.opaque_background);
+        assert!(comp_vol.interactive_fullscreen);
+        assert!(
+            shell
+                .hits
+                .iter()
+                .any(|r| r.action == HitAction::VolumeClose)
+        );
+        // Tap far left outside the right-docked capsule -> closes HUD.
+        shell.handle_click(40.0, 200.0, &mut backend);
+        assert!(!shell.volume_overlay.visible);
+    }
+
+    #[test]
+    fn p66_volume_overlay_seq_auto_opens_only_after_initial_sync() {
+        struct SeqBackend {
+            inner: MockBackend,
+            state: dios_ipc::SystemState,
+        }
+        impl SeqBackend {
+            fn new() -> Self {
+                let inner = MockBackend::new();
+                let state = inner.state().clone();
+                Self { inner, state }
+            }
+            fn bump(&mut self) {
+                self.state.audio.volume_overlay_seq += 1;
+            }
+        }
+        impl SystemBackend for SeqBackend {
+            fn state(&self) -> &dios_ipc::SystemState {
+                &self.state
+            }
+            fn send(&mut self, cmd: BridgeCommand) {
+                self.inner.send(cmd);
+                self.state.brightness = self.inner.state().brightness;
+            }
+            fn tick(&mut self, dt_sec: f32) {
+                self.inner.tick(dt_sec);
+            }
+        }
+
+        let mut backend = SeqBackend::new();
+        backend.bump(); // already 1 on initial connect
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        shell.tick(0.016, &mut backend);
+        assert!(!shell.volume_overlay.visible);
+
+        // Next hardware volume key press increments seq -> opens HUD.
+        backend.bump();
+        shell.tick(0.016, &mut backend);
+        assert!(shell.volume_overlay.visible);
+
+        // Delegated shell (DIOSShellActivity) ignores seq increments.
+        let mut delegated = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        delegated.set_delegate_volume_hud(true);
+        delegated.tick(0.016, &mut backend);
+        backend.bump();
+        delegated.tick(0.016, &mut backend);
+        assert!(!delegated.volume_overlay.visible);
+    }
+
+    #[test]
+    fn p66_lockscreen_none_credential_dismisses_on_tap_and_swipe_up() {
+        #[derive(Clone)]
+        struct RecBackend {
+            state: dios_ipc::SystemState,
+            sent: std::rc::Rc<std::cell::RefCell<Vec<BridgeCommand>>>,
+        }
+        impl SystemBackend for RecBackend {
+            fn state(&self) -> &dios_ipc::SystemState {
+                &self.state
+            }
+            fn send(&mut self, cmd: BridgeCommand) {
+                self.sent.borrow_mut().push(cmd);
+            }
+            fn tick(&mut self, _dt_sec: f32) {}
+        }
+
+        let mut state = MockBackend::new_locked().state().clone();
+        state.keyguard.credential_type = dios_ipc::CredentialType::None;
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut backend = RecBackend {
+            state,
+            sent: std::rc::Rc::clone(&sent),
+        };
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        shell.screen = ShellScreen::Lockscreen;
+        let (w, h) = ViewportPreset::PhonePortrait.dimensions();
+        let mut canvas = Canvas::new(w as f32, h as f32);
+        shell.render(&mut canvas, &backend);
+
+        // 1. Tap lock circle -> dismisses immediately (no PIN pad!).
+        let lock_pos = shell
+            .hits
+            .iter()
+            .find(|r| r.action == HitAction::LockscreenOpenPin)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(lock_pos.0, lock_pos.1, &mut backend);
+        assert!(!shell.lockscreen.pin_open);
+        assert!(
+            sent.borrow()
+                .iter()
+                .any(|c| matches!(c, BridgeCommand::DismissKeyguard))
+        );
+
+        // 2. Swipe up on empty lockscreen area -> also dismisses immediately (no PIN pad!).
+        sent.borrow_mut().clear();
+        shell.screen = ShellScreen::Lockscreen;
+        shell.pending_screen = None;
+        shell.handle_pointer_down(w as f32 * 0.5, h as f32 * 0.65);
+        shell.handle_pointer_up(w as f32 * 0.5, h as f32 * 0.35, &mut backend);
+        assert!(!shell.lockscreen.pin_open);
+        assert!(
+            sent.borrow()
+                .iter()
+                .any(|c| matches!(c, BridgeCommand::DismissKeyguard))
+        );
+    }
+
+    #[test]
+    fn p66_brightness_drag_uses_absolute_track_without_legacy_hud() {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        shell.toggle_quick_settings();
+        shell.tick(0.1, &mut backend);
+        let (w, h) = ViewportPreset::PhonePortrait.dimensions();
+        let mut canvas = Canvas::new(w as f32, h as f32);
+        shell.render(&mut canvas, &backend);
+
+        let slider_rect = shell
+            .hits
+            .iter()
+            .find(|r| r.action == HitAction::SetBrightness)
+            .unwrap()
+            .rect;
+        shell.handle_pointer_down(slider_rect.x + slider_rect.w * 0.2, slider_rect.center().1);
+        shell.handle_pointer_move(
+            slider_rect.x + slider_rect.w * 0.85,
+            slider_rect.center().1,
+            &mut backend,
+        );
+        shell.handle_pointer_up(
+            slider_rect.x + slider_rect.w * 0.85,
+            slider_rect.center().1,
+            &mut backend,
+        );
+        assert!(
+            (backend.state().brightness - 0.85).abs() < 0.03,
+            "expected ~0.85 brightness, got {}",
+            backend.state().brightness
+        );
+        assert!(
+            shell.hud.ttl_sec <= 0.0,
+            "legacy orange HUD must not appear when dragging brightness"
+        );
+    }
+
+    #[test]
+    fn p66_app_drawer_swipe_down_closes_to_homescreen() {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        shell.screen = ShellScreen::AppDrawer;
+        shell.launcher.drawer_spring.snap(1.0);
+        shell.launcher.drawer_scroll_y = 0.0;
+        let (w, h) = ViewportPreset::PhonePortrait.dimensions();
+        let mut canvas = Canvas::new(w as f32, h as f32);
+        shell.render(&mut canvas, &backend);
+
+        // Swipe down starting mid-screen (y = 320dp) while scrolled to top.
+        shell.handle_pointer_down(w as f32 * 0.5, 320.0);
+        shell.handle_pointer_move(w as f32 * 0.5, 360.0, &mut backend);
+        shell.handle_pointer_move(w as f32 * 0.5, 620.0, &mut backend);
+        shell.handle_pointer_up(w as f32 * 0.5, 620.0, &mut backend);
+        assert_eq!(shell.screen, ShellScreen::Homescreen);
     }
 }

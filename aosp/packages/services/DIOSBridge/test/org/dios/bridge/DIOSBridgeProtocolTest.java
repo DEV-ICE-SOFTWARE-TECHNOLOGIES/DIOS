@@ -121,6 +121,9 @@ public final class DIOSBridgeProtocolTest {
         DIOSBridgeProtocol.ParsedCommand shown = DIOSBridgeProtocol.parseCommand("{\"NotifyKeyguardShown\":true}");
         assertTrue("NotifyKeyguardShown".equals(shown.name) && shown.boolArg, "NotifyKeyguardShown");
 
+        DIOSBridgeProtocol.ParsedCommand fg = DIOSBridgeProtocol.parseCommand("{\"SetShellForeground\":true}");
+        assertTrue("SetShellForeground".equals(fg.name) && fg.boolArg, "SetShellForeground");
+
         DIOSBridgeProtocol.ParsedCommand bio = DIOSBridgeProtocol.parseCommand("\"RequestBiometricPrompt\"");
         assertTrue("RequestBiometricPrompt".equals(bio.name), "RequestBiometricPrompt");
 
@@ -219,6 +222,8 @@ public final class DIOSBridgeProtocolTest {
         assertTrue(stateJson.contains("\"ringer_mode\":\"Vibrate\""), "audio ringer_mode field");
         assertTrue(stateJson.contains("\"ring_volume\":0.700"), "audio ring_volume field");
         assertTrue(stateJson.contains("\"live_caption_enabled\":true"), "audio live_caption_enabled field");
+        assertTrue(stateJson.contains("\"volume_overlay_seq\":3"), "audio volume_overlay_seq field");
+        assertTrue(stateJson.contains("\"shell_in_foreground\":true"), "shell_in_foreground field");
         assertTrue(stateJson.contains("\"last_screenshot\":{\"id\":9"), "last_screenshot field");
         assertTrue(stateJson.contains("\"adaptive_brightness\":true"), "adaptive_brightness field");
         assertTrue(stateJson.contains("\"enhanced_hdr_brightness\":true"), "enhanced_hdr_brightness field");
@@ -308,6 +313,8 @@ public final class DIOSBridgeProtocolTest {
         s.alarmVolume = 0.85f;
         s.ringerMode = "Vibrate";
         s.liveCaptionEnabled = true;
+        s.volumeOverlaySeq = 3L;
+        s.shellInForeground = true;
         s.lastScreenshot = new DIOSBridgeProtocol.ScreenshotRecord();
         s.lastScreenshot.id = 9L;
         s.lastScreenshot.path = "/sdcard/Pictures/Screenshots/DIOS_0009.png";

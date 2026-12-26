@@ -4,11 +4,16 @@ import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothManager;
 import android.content.Context;
+import android.hardware.display.DisplayManager;
+import android.media.AudioManager;
+import android.media.IVolumeController;
 import android.net.ConnectivityManager;
 import android.net.TetheringManager;
 import android.nfc.NfcAdapter;
+import android.provider.Settings;
 import android.telephony.TelephonyManager;
 import android.util.Log;
+import android.view.Display;
 
 import java.lang.reflect.Method;
 import java.util.List;
@@ -23,6 +28,109 @@ public final class DIOSPlatformController extends DIOSPlatformHooks {
     public static void install() {
         setInstance(new DIOSPlatformController());
         Log.i(TAG, "Installed privileged DIOSPlatformController");
+    }
+
+    public static void registerVolumeController(Context ctx, DIOSBridgeHub hub) {
+        try {
+            AudioManager am = ctx.getSystemService(AudioManager.class);
+            if (am == null || hub == null) {
+                return;
+            }
+            am.setVolumeController(new IVolumeController.Stub() {
+                @Override
+                public void displaySafeVolumeWarning(int flags) {
+                    hub.onVolumeButtonChanged();
+                }
+
+                @Override
+                public void volumeChanged(int streamType, int flags) {
+                    if ((flags & AudioManager.FLAG_SHOW_UI) != 0) {
+                        hub.onVolumeButtonChanged();
+                    }
+                }
+
+                @Override
+                public void masterMuteChanged(int flags) {
+                    if ((flags & AudioManager.FLAG_SHOW_UI) != 0) {
+                        hub.onVolumeButtonChanged();
+                    }
+                }
+
+                @Override
+                public void setLayoutDirection(int layoutDirection) {
+                }
+
+                @Override
+                public void dismiss() {
+                }
+
+                @Override
+                public void setA11yMode(int mode) {
+                }
+
+                @Override
+                public void displayCsdWarning(int warning, int displayDurationMs) {
+                }
+            });
+            Log.i(TAG, "Registered IVolumeController for hardware volume keys");
+        } catch (Throwable t) {
+            Log.w(TAG, "registerVolumeController failed", t);
+        }
+    }
+
+    public static void unregisterVolumeController(Context ctx) {
+        try {
+            AudioManager am = ctx.getSystemService(AudioManager.class);
+            if (am != null) {
+                am.setVolumeController(null);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @Override
+    public float getBrightness(Context ctx) {
+        try {
+            DisplayManager dm = ctx.getSystemService(DisplayManager.class);
+            if (dm != null) {
+                float v = dm.getBrightness(Display.DEFAULT_DISPLAY);
+                if (!Float.isNaN(v) && v >= 0.0f && v <= 1.0f) {
+                    return v;
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "getBrightness failed", t);
+        }
+        return -1.0f;
+    }
+
+    @Override
+    public boolean setBrightness(Context ctx, float value) {
+        float clamped = Math.max(0.02f, Math.min(1.0f, value));
+        boolean wrote = false;
+        try {
+            Settings.System.putInt(
+                    ctx.getContentResolver(),
+                    Settings.System.SCREEN_BRIGHTNESS_MODE,
+                    Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+            Settings.System.putInt(
+                    ctx.getContentResolver(),
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    Math.max(5, Math.min(255, Math.round(clamped * 255.0f))));
+            wrote = true;
+        } catch (Throwable t) {
+            Log.w(TAG, "setBrightness settings write failed", t);
+        }
+        try {
+            DisplayManager dm = ctx.getSystemService(DisplayManager.class);
+            if (dm != null) {
+                dm.setBrightness(Display.DEFAULT_DISPLAY, clamped);
+                wrote = true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "DisplayManager.setBrightness failed", t);
+        }
+        return wrote;
     }
 
     @Override

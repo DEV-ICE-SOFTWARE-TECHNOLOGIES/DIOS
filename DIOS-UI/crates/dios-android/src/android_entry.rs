@@ -35,6 +35,7 @@ pub fn android_main(app: AndroidApp) {
     info!("DIOSShell android_main starting");
 
     let mut runtime = AndroidShellRuntime::<SocketBackend>::connect_default();
+    runtime.shell.set_delegate_volume_hud(true);
     let mut gpu: Option<GpuState> = None;
     let mut resumed = false;
     let mut running = true;
@@ -51,9 +52,15 @@ pub fn android_main(app: AndroidApp) {
             PollEvent::Main(main_ev) => match main_ev {
                 MainEvent::Resume { .. } => {
                     resumed = true;
+                    runtime
+                        .backend
+                        .send(dios_ipc::BridgeCommand::SetShellForeground(true));
                 }
                 MainEvent::Pause => {
                     resumed = false;
+                    runtime
+                        .backend
+                        .send(dios_ipc::BridgeCommand::SetShellForeground(false));
                 }
                 MainEvent::InitWindow { .. } => {
                     if let Some(window) = app.native_window() {
@@ -107,6 +114,9 @@ pub fn android_main(app: AndroidApp) {
                     }
                 }
                 MainEvent::Destroy => {
+                    runtime
+                        .backend
+                        .send(dios_ipc::BridgeCommand::SetShellForeground(false));
                     gpu = None;
                     running = false;
                 }

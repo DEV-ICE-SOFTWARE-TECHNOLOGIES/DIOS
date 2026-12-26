@@ -202,6 +202,22 @@ public class DIOSPlatformHooks {
         return false;
     }
 
+    public float getBrightness(Context ctx) {
+        try {
+            DisplayManager dm = ctx.getSystemService(DisplayManager.class);
+            if (dm != null) {
+                Object res = DisplayManager.class
+                        .getMethod("getBrightness", int.class)
+                        .invoke(dm, Display.DEFAULT_DISPLAY);
+                if (res instanceof Float f && !Float.isNaN(f) && f >= 0.0f && f <= 1.0f) {
+                    return f;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return -1.0f;
+    }
+
     public boolean setBrightness(Context ctx, float value) {
         try {
             int raw = Math.max(8, Math.min(255, Math.round(value * 255.0f)));

@@ -39,6 +39,15 @@ public final class DIOSBridgeService extends Service {
             }
             if (intent != null && Intent.ACTION_USER_UNLOCKED.equals(intent.getAction())) {
                 hub.onUserUnlocked();
+            } else if (intent != null
+                    && "android.media.VOLUME_CHANGED_ACTION".equals(intent.getAction())) {
+                int cur = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1);
+                int prev = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1);
+                if (cur >= 0 && prev >= 0 && cur != prev) {
+                    hub.onVolumeButtonChanged();
+                } else {
+                    hub.pushStateSync();
+                }
             } else {
                 hub.pushStateSync();
             }

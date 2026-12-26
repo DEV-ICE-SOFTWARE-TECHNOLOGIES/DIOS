@@ -28,6 +28,7 @@ public final class DIOSSystemUIService extends Service {
             DIOSPlatformController.install();
             DIOSBridgeHub hub = DIOSBridgeHub.getOrCreate(this);
             hub.startServer();
+            DIOSPlatformController.registerVolumeController(this, hub);
 
             statusBarBridge = new DIOSStatusBarBridge(hub);
             statusBarBridge.register();
@@ -54,6 +55,7 @@ public final class DIOSSystemUIService extends Service {
 
     @Override
     public void onDestroy() {
+        DIOSPlatformController.unregisterVolumeController(this);
         if (overlayHost != null) {
             overlayHost.detach();
             overlayHost = null;
