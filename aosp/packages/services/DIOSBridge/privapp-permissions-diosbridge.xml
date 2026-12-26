@@ -19,5 +19,6 @@
         <permission name="android.permission.DEVICE_POWER" />
         <permission name="android.permission.REBOOT" />
         <permission name="android.permission.SHUTDOWN" />
+        <permission name="android.permission.READ_WALLPAPER_INTERNAL" />
     </privapp-permissions>
 </permissions>

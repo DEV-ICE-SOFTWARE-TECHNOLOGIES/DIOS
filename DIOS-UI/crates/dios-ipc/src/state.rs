@@ -209,6 +209,8 @@ pub struct AppEntry {
     #[serde(default)]
     pub icon_key: Option<String>,
     #[serde(default)]
+    pub icon_path: Option<String>,
+    #[serde(default)]
     pub icon_color: Option<u32>,
     #[serde(default)]
     pub badge_count: u32,
@@ -257,6 +259,8 @@ pub struct LauncherSnapshot {
     pub folders: Vec<FolderEntry>,
     pub recent_tasks: Vec<RecentTaskInfo>,
     pub wallpaper_seed_rgb: Option<u32>,
+    #[serde(default)]
+    pub wallpaper_path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

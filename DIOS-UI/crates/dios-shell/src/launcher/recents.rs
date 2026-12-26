@@ -115,6 +115,7 @@ pub fn render_recents(
                 label: task.label.clone(),
                 pinned: false,
                 icon_key: task.snapshot_key.clone(),
+                icon_path: None,
                 icon_color: task.accent_color,
                 badge_count: 0,
             });
@@ -137,7 +138,15 @@ pub fn render_recents(
                 Rgba::from_rgba(255, 255, 255, (dismiss_alpha * 255.0) as u8),
             );
         } else {
-            draw_mock_task_preview(canvas, card, card_r, task, scheme, dismiss_alpha);
+            draw_mock_task_preview(
+                canvas,
+                card,
+                card_r,
+                &app_meta,
+                &launcher.app_icon_textures,
+                scheme,
+                dismiss_alpha,
+            );
         }
 
         // Highlight outline if Select mode is active on the centered task
@@ -279,17 +288,18 @@ fn draw_mock_task_preview(
     canvas: &mut Canvas,
     card: Rect,
     card_r: f32,
-    task: &RecentTaskInfo,
+    app: &AppEntry,
+    textures: &std::collections::HashMap<String, dios_widgets::TextureId>,
     scheme: &M3ColorScheme,
     alpha: f32,
 ) {
     let base_bg = if scheme.is_dark {
-        Rgba::from_rgb_hex(0x16110B)
+        Rgba::from_rgb_hex(0x1B1612)
     } else {
         Rgba::from_rgb_hex(0xFBF6F0)
     };
     let sheet_bg = if scheme.is_dark {
-        Rgba::from_rgb_hex(0x221A12)
+        Rgba::from_rgb_hex(0x27201A)
     } else {
         Rgba::from_rgb_hex(0xEFE5DA)
     };
@@ -298,165 +308,40 @@ fn draw_mock_task_preview(
 
     canvas.fill_rounded_rect(card, [card_r; 4], base_bg.with_alpha_f32(alpha));
 
-    let lower_label = task.label.to_ascii_lowercase();
-    if lower_label.contains("message") {
-        // Stylized Google Messages Welcome card matching 07_recents.png
-        canvas.draw_text(
-            Rect::new(card.x + 16.0, card.y + 52.0, card.w - 32.0, 22.0),
-            "Google Messages",
-            FontFace::PlexSansMedium,
-            13.0,
-            fg,
-            TextAlign::Center,
-        );
-        canvas.draw_text(
-            Rect::new(card.x + 16.0, card.y + 92.0, card.w - 32.0, 38.0),
-            "Welcome!",
-            FontFace::PlexSansMedium,
-            26.0,
-            fg,
-            TextAlign::Center,
-        );
-        canvas.draw_text(
-            Rect::new(card.x + 28.0, card.y + 132.0, card.w - 56.0, 20.0),
-            "Sign into your Google account",
-            FontFace::PlexSansRegular,
-            12.0,
-            fg_muted,
-            TextAlign::Center,
-        );
-        canvas.draw_text(
-            Rect::new(card.x + 28.0, card.y + 148.0, card.w - 56.0, 20.0),
-            "to get the very best of Messages",
-            FontFace::PlexSansRegular,
-            12.0,
-            fg_muted,
-            TextAlign::Center,
-        );
-        let feat = Rect::new(card.x + 16.0, card.y + 196.0, card.w - 32.0, 128.0);
-        canvas.fill_rounded_rect(
-            feat,
-            [28.0; 4],
-            Rgba::from_rgb_hex(if scheme.is_dark { 0x1D160E } else { 0xF3EAE0 })
-                .with_alpha_f32(alpha),
-        );
-        canvas.fill_circle(
-            feat.x + 34.0,
-            feat.y + 42.0,
-            8.0,
-            Rgba::from_rgb_hex(0x4285F4).with_alpha_f32(alpha),
-        );
-        canvas.draw_text(
-            Rect::new(feat.x + 56.0, feat.y + 28.0, feat.w - 70.0, 20.0),
-            "Smart replies & RCS chat",
-            FontFace::PlexSansRegular,
-            11.5,
-            fg,
-            TextAlign::Left,
-        );
-        canvas.draw_text(
-            Rect::new(feat.x + 56.0, feat.y + 46.0, feat.w - 70.0, 18.0),
-            "(Available in select regions)",
-            FontFace::PlexSansRegular,
-            10.5,
-            fg_muted,
-            TextAlign::Left,
-        );
-        canvas.stroke_rounded_rect(
-            Rect::new(feat.x + 26.0, feat.y + 78.0, 16.0, 12.0),
-            [2.0; 4],
-            1.4,
-            fg_muted,
-        );
-        canvas.draw_text(
-            Rect::new(feat.x + 56.0, feat.y + 74.0, feat.w - 70.0, 20.0),
-            "Sync chats across devices",
-            FontFace::PlexSansRegular,
-            11.5,
-            fg,
-            TextAlign::Left,
-        );
+    // Clean, neutral Material 3 app preview card (no fake promo/account banners).
+    let icon_sz = 48.0;
+    let icon_r = Rect::new(
+        card.x + (card.w - icon_sz) * 0.5,
+        card.y + 84.0,
+        icon_sz,
+        icon_sz,
+    );
+    draw_adaptive_app_icon(canvas, icon_r, app, textures, scheme);
+    canvas.draw_text(
+        Rect::new(card.x + 20.0, card.y + 142.0, card.w - 40.0, 24.0),
+        truncate_to_width(&app.label, FontFace::PlexSansMedium, 15.0, card.w - 40.0),
+        FontFace::PlexSansMedium,
+        15.0,
+        fg.with_alpha_f32(alpha * 0.88),
+        TextAlign::Center,
+    );
 
-        let bottom = Rect::new(card.x, card.y + card.h - 118.0, card.w, 118.0);
+    for i in 0..4 {
+        let box_y = card.y + 186.0 + i as f32 * 84.0;
+        if box_y + 66.0 > card.y + card.h - 24.0 {
+            break;
+        }
+        let box_r = Rect::new(card.x + 18.0, box_y, card.w - 36.0, 68.0);
+        canvas.fill_rounded_rect(box_r, [18.0; 4], sheet_bg.with_alpha_f32(alpha));
         canvas.fill_rounded_rect(
-            bottom,
-            [24.0, 24.0, card_r, card_r],
-            sheet_bg.with_alpha_f32(alpha),
+            Rect::new(box_r.x + 16.0, box_r.y + 20.0, box_r.w * 0.46, 10.0),
+            [5.0; 4],
+            fg.with_alpha_f32(alpha * 0.28),
         );
-        let btn = Rect::new(bottom.x + 68.0, bottom.y + 22.0, bottom.w - 136.0, 32.0);
-        canvas.fill_rounded_rect(btn, [16.0; 4], scheme.primary.with_alpha_f32(alpha));
-        canvas.draw_text(
-            btn,
-            "Sign In",
-            FontFace::PlexSansMedium,
-            12.0,
-            scheme.on_primary.with_alpha_f32(alpha),
-            TextAlign::Center,
+        canvas.fill_rounded_rect(
+            Rect::new(box_r.x + 16.0, box_r.y + 40.0, box_r.w * 0.72, 8.0),
+            [4.0; 4],
+            fg_muted.with_alpha_f32(alpha * 0.22),
         );
-        canvas.draw_text(
-            Rect::new(bottom.x + 24.0, bottom.y + 66.0, bottom.w - 48.0, 20.0),
-            "Use Messages without an account",
-            FontFace::PlexSansMedium,
-            10.5,
-            scheme.primary.with_alpha_f32(alpha),
-            TextAlign::Center,
-        );
-    } else if lower_label.contains("phone") || lower_label.contains("dialer") {
-        // Stylized Phone preview card
-        let bar = Rect::new(card.x + 16.0, card.y + 64.0, card.w - 32.0, 34.0);
-        canvas.fill_rounded_rect(bar, [17.0; 4], sheet_bg.with_alpha_f32(alpha));
-        canvas.draw_text(
-            Rect::new(bar.x + 16.0, bar.y, bar.w - 32.0, bar.h),
-            "Search contacts",
-            FontFace::PlexSansRegular,
-            11.5,
-            fg_muted,
-            TextAlign::Left,
-        );
-        for i in 0..5 {
-            let row = Rect::new(
-                card.x + 16.0,
-                card.y + 124.0 + i as f32 * 56.0,
-                card.w - 32.0,
-                44.0,
-            );
-            canvas.fill_circle(
-                row.x + 18.0,
-                row.y + 22.0,
-                14.0,
-                scheme.primary_container.with_alpha_f32(alpha),
-            );
-            canvas.fill_rounded_rect(
-                Rect::new(row.x + 42.0, row.y + 10.0, row.w * 0.52, 9.0),
-                [4.5; 4],
-                fg.with_alpha_f32(alpha * 0.4),
-            );
-            canvas.fill_rounded_rect(
-                Rect::new(row.x + 42.0, row.y + 25.0, row.w * 0.34, 7.0),
-                [3.5; 4],
-                fg_muted.with_alpha_f32(alpha * 0.35),
-            );
-        }
-        let fab = Rect::new(card.x + card.w - 58.0, card.y + card.h - 108.0, 42.0, 42.0);
-        canvas.fill_rounded_rect(fab, [14.0; 4], scheme.primary.with_alpha_f32(alpha));
-    } else {
-        // Generic clean M3 app preview card
-        let hdr = Rect::new(card.x + 18.0, card.y + 68.0, card.w * 0.55, 22.0);
-        canvas.fill_rounded_rect(hdr, [11.0; 4], fg.with_alpha_f32(alpha * 0.28));
-        for i in 0..4 {
-            let box_y = card.y + 114.0 + i as f32 * 82.0;
-            let box_r = Rect::new(card.x + 18.0, box_y, card.w - 36.0, 68.0);
-            canvas.fill_rounded_rect(box_r, [18.0; 4], sheet_bg.with_alpha_f32(alpha));
-            canvas.fill_rounded_rect(
-                Rect::new(box_r.x + 16.0, box_r.y + 18.0, box_r.w * 0.48, 10.0),
-                [5.0; 4],
-                fg.with_alpha_f32(alpha * 0.38),
-            );
-            canvas.fill_rounded_rect(
-                Rect::new(box_r.x + 16.0, box_r.y + 38.0, box_r.w * 0.72, 8.0),
-                [4.0; 4],
-                fg_muted.with_alpha_f32(alpha * 0.32),
-            );
-        }
     }
 }

@@ -160,6 +160,24 @@ pub fn render_lockscreen(
         let clock_size = 82.0;
         let measured_clock_w =
             measure_text(&state.time_label, FontFace::PlexSansLight, clock_size) * 1.12;
+        let clock_shadow = if is_dark {
+            Rgba::from_rgba(0, 0, 0, 96)
+        } else {
+            Rgba::from_rgba(255, 250, 244, 120)
+        };
+        canvas.draw_text(
+            Rect::new(
+                clock_x,
+                clock_y + 1.5,
+                measured_clock_w.max(150.0) + 12.0,
+                96.0,
+            ),
+            &state.time_label,
+            FontFace::PlexSansLight,
+            clock_size,
+            clock_shadow,
+            TextAlign::Left,
+        );
         canvas.draw_text(
             Rect::new(clock_x, clock_y, measured_clock_w.max(150.0) + 12.0, 96.0),
             &state.time_label,
@@ -170,6 +188,14 @@ pub fn render_lockscreen(
         );
         let date_x = (clock_x + measured_clock_w + 18.0).max(vp.x + 206.0);
         let date_y = vp.y + 105.0 + y_shift;
+        canvas.draw_text(
+            Rect::new(date_x, date_y + 1.0, (vp.w - date_x - side).max(80.0), 26.0),
+            &state.date_label,
+            FontFace::PlexSansMedium,
+            17.0,
+            clock_shadow,
+            TextAlign::Left,
+        );
         canvas.draw_text(
             Rect::new(date_x, date_y, (vp.w - date_x - side).max(80.0), 26.0),
             &state.date_label,

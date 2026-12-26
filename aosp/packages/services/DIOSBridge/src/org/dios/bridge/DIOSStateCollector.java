@@ -18,6 +18,7 @@ import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
 import android.hardware.camera2.CameraCharacteristics;
@@ -52,7 +53,6 @@ import android.telephony.TelephonyManager;
 import android.view.Display;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.FileReader;
 import java.io.IOException;
 import java.io.InputStream;
@@ -74,14 +74,19 @@ import java.util.Set;
  */
 public final class DIOSStateCollector {
     private final Context context;
+    private final DIOSAssetCache assetCache;
     private volatile boolean torchEnabled;
     private volatile float torchLevel = 0.65f;
     private String torchCameraId;
     private volatile boolean steplessTorchSupported;
     private volatile boolean dimmedLedSupported;
-    private long prevCpuTotal;
-    private long prevCpuIdle;
-    private boolean procSwapsUnavailable;
+    private volatile boolean diosdCapsProbed;
+    private volatile boolean diosdDcDimming;
+    private volatile boolean diosdChargeLimit;
+    private volatile boolean diosdSlowCharge;
+    private volatile boolean diosdBypassCharging;
+    private volatile boolean diosdHbmPeakBrightness;
+    private volatile boolean lastZramEnabled;
 
     public final DIOSBridgeProtocol.DisplayProRecord displayProState =
             new DIOSBridgeProtocol.DisplayProRecord();
@@ -101,6 +106,7 @@ public final class DIOSStateCollector {
 
     public DIOSStateCollector(Context context) {
         this.context = context.getApplicationContext();
+        this.assetCache = new DIOSAssetCache(this.context);
         registerTorchCallback();
     }
 
@@ -519,7 +525,13 @@ public final class DIOSStateCollector {
                         }
                     } catch (Exception ignored) {
                     }
-                    list.add(buildAppRecord(pkg, label));
+                    String iconPath = null;
+                    try {
+                        Drawable iconDrawable = info.getBadgedIcon(0);
+                        iconPath = assetCache.cacheAppIcon(pkg, iconDrawable);
+                    } catch (Throwable ignored) {
+                    }
+                    list.add(buildAppRecord(pkg, label, iconPath));
                 }
             }
             if (list.isEmpty()) {
@@ -543,7 +555,13 @@ public final class DIOSStateCollector {
                         }
                     } catch (Exception ignored) {
                     }
-                    list.add(buildAppRecord(pkg, label));
+                    String iconPath = null;
+                    try {
+                        Drawable iconDrawable = ri.loadIcon(pm);
+                        iconPath = assetCache.cacheAppIcon(pkg, iconDrawable);
+                    } catch (Throwable ignored) {
+                    }
+                    list.add(buildAppRecord(pkg, label, iconPath));
                 }
             }
             list.sort((a, b) -> a.label.compareToIgnoreCase(b.label));
@@ -552,11 +570,16 @@ public final class DIOSStateCollector {
         }
     }
 
-    private static DIOSBridgeProtocol.AppRecord buildAppRecord(String pkg, String label) {
+    private static DIOSBridgeProtocol.AppRecord buildAppRecord(
+            String pkg,
+            String label,
+            String iconPath
+    ) {
         DIOSBridgeProtocol.AppRecord app = new DIOSBridgeProtocol.AppRecord();
         app.pkg = pkg;
         app.label = label;
         app.iconKey = pkg;
+        app.iconPath = iconPath;
         app.iconColor = deterministicAppColor(pkg);
         String lower = label.toLowerCase(Locale.US);
         app.pinned = lower.contains("phone")
@@ -579,12 +602,46 @@ public final class DIOSStateCollector {
             DIOSBridgeProtocol.StateSnapshot s,
             List<String> recentApps
     ) {
+        Set<String> hotseatSet = new HashSet<>();
         for (DIOSBridgeProtocol.AppRecord app : s.apps) {
-            if (app.pinned && s.launcher.hotseatApps.size() < 4) {
+            if (app.pinned && s.launcher.hotseatApps.size() < 4 && hotseatSet.add(app.pkg)) {
                 s.launcher.hotseatApps.add(app.pkg);
-            } else if (s.launcher.predictedApps.size() < 4) {
+            }
+        }
+        // Fill remaining dock slots from installed apps so the Hotseat is never empty.
+        for (DIOSBridgeProtocol.AppRecord app : s.apps) {
+            if (s.launcher.hotseatApps.size() >= 4) {
+                break;
+            }
+            if (hotseatSet.add(app.pkg)) {
+                s.launcher.hotseatApps.add(app.pkg);
+            }
+        }
+        for (DIOSBridgeProtocol.AppRecord app : s.apps) {
+            if (s.launcher.predictedApps.size() >= 4) {
+                break;
+            }
+            if (!hotseatSet.contains(app.pkg)) {
                 s.launcher.predictedApps.add(app.pkg);
             }
+        }
+        // Lay out up to 32 real non-hotseat installed apps across Page 0 (4x4) and Page 1 (4x4).
+        int wsIdx = 0;
+        for (DIOSBridgeProtocol.AppRecord app : s.apps) {
+            if (hotseatSet.contains(app.pkg)) {
+                continue;
+            }
+            if (wsIdx >= 32) {
+                break;
+            }
+            DIOSBridgeProtocol.WorkspaceItemRecord wi = new DIOSBridgeProtocol.WorkspaceItemRecord();
+            wi.page = wsIdx / 16;
+            int slot = wsIdx % 16;
+            wi.row = slot / 4;
+            wi.col = slot % 4;
+            wi.appPkg = app.pkg;
+            s.launcher.workspaceItems.add(wi);
+            wsIdx++;
         }
         int tid = 1;
         for (String pkg : recentApps) {
@@ -603,6 +660,7 @@ public final class DIOSStateCollector {
             s.launcher.recentTasks.add(rt);
         }
         if (s.keyguard.storageUnlocked) {
+            s.launcher.wallpaperPath = assetCache.cacheSystemWallpaper(context);
             try {
                 WallpaperManager wm = WallpaperManager.getInstance(context);
                 if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
@@ -675,13 +733,13 @@ public final class DIOSStateCollector {
         }
     }
 
-    private float readCpuPercent() {
-        // Query diosd over /dev/socket/diosd to avoid SELinux proc_stat denials on platform_app.
+    private String queryDiosd(String jsonRequest) {
+        // Communicate strictly with diosd over /dev/socket/diosd to avoid SELinux proc/sysfs denials.
         try (LocalSocket sock = new LocalSocket()) {
             sock.connect(new LocalSocketAddress(
                     "/dev/socket/diosd", LocalSocketAddress.Namespace.FILESYSTEM));
             sock.setSoTimeout(250);
-            byte[] req = "{\"cmd\":\"GetTelemetry\"}".getBytes(StandardCharsets.UTF_8);
+            byte[] req = jsonRequest.getBytes(StandardCharsets.UTF_8);
             byte[] hdr = new byte[]{
                     (byte) ((req.length >>> 24) & 0xFF),
                     (byte) ((req.length >>> 16) & 0xFF),
@@ -707,26 +765,60 @@ public final class DIOSStateCollector {
                         if (n < 0) break;
                         off += n;
                     }
-                    String json = new String(body, 0, off, StandardCharsets.UTF_8);
-                    int idx = json.indexOf("\"cpu_percent\":");
-                    if (idx >= 0) {
-                        int start = idx + "\"cpu_percent\":".length();
-                        int end = start;
-                        while (end < json.length()) {
-                            char c = json.charAt(end);
-                            if ((c >= '0' && c <= '9') || c == '.') {
-                                end++;
-                            } else {
-                                break;
-                            }
-                        }
-                        if (end > start) {
-                            return Float.parseFloat(json.substring(start, end));
-                        }
-                    }
+                    return new String(body, 0, off, StandardCharsets.UTF_8);
                 }
             }
         } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static float parseJsonFloat(String json, String field, float fallback) {
+        String key = "\"" + field + "\":";
+        int idx = json.indexOf(key);
+        if (idx < 0) {
+            return fallback;
+        }
+        int start = idx + key.length();
+        int end = start;
+        while (end < json.length()) {
+            char c = json.charAt(end);
+            if ((c >= '0' && c <= '9') || c == '.') {
+                end++;
+            } else {
+                break;
+            }
+        }
+        if (end > start) {
+            try {
+                return Float.parseFloat(json.substring(start, end));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return fallback;
+    }
+
+    private static boolean parseJsonBool(String json, String field, boolean fallback) {
+        String key = "\"" + field + "\":";
+        int idx = json.indexOf(key);
+        if (idx < 0) {
+            return fallback;
+        }
+        int start = idx + key.length();
+        if (json.startsWith("true", start)) {
+            return true;
+        }
+        if (json.startsWith("false", start)) {
+            return false;
+        }
+        return fallback;
+    }
+
+    private float readCpuPercent() {
+        String json = queryDiosd("{\"cmd\":\"GetTelemetry\"}");
+        if (json != null) {
+            lastZramEnabled = parseJsonBool(json, "zram_enabled", lastZramEnabled);
+            return parseJsonFloat(json, "cpu_percent", 0.0f);
         }
         return 0.0f;
     }
@@ -779,20 +871,7 @@ public final class DIOSStateCollector {
     }
 
     private boolean readZramEnabled() {
-        if (procSwapsUnavailable) {
-            return false;
-        }
-        try (BufferedReader br = new BufferedReader(new FileReader("/proc/swaps"))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                if (line.contains("zram")) {
-                    return true;
-                }
-            }
-        } catch (IOException | SecurityException ignored) {
-            procSwapsUnavailable = true;
-        }
-        return false;
+        return lastZramEnabled;
     }
 
     private void collectHwCapabilitiesAndProState(DIOSBridgeProtocol.StateSnapshot s) {
@@ -867,20 +946,22 @@ public final class DIOSStateCollector {
         } catch (Exception ignored) {
         }
 
-        caps.dcDimming = anyFileExists(
-                "/sys/class/drm/card0-DSI-1/dimming",
-                "/sys/class/backlight/panel0-backlight/dc_dimming");
-        caps.chargeLimit = anyFileExists(
-                "/sys/devices/platform/google,charger/charge_stop_level",
-                "/sys/class/power_supply/battery/charge_control_limit",
-                "/sys/class/power_supply/battery/capacity");
-        caps.slowCharge = anyFileExists(
-                "/sys/class/power_supply/battery/constant_charge_current_max",
-                "/sys/class/power_supply/usb/current_max");
-        caps.bypassCharging = anyFileExists(
-                "/sys/devices/platform/google,charger/charge_disable",
-                "/sys/class/power_supply/battery/input_suspend",
-                "/sys/class/power_supply/dc");
+        if (!diosdCapsProbed) {
+            String json = queryDiosd("{\"cmd\":\"GetHwCapabilities\"}");
+            if (json != null && json.contains("\"HwCapabilities\"")) {
+                diosdDcDimming = parseJsonBool(json, "dc_dimming", false);
+                diosdChargeLimit = parseJsonBool(json, "charge_limit", false);
+                diosdSlowCharge = parseJsonBool(json, "slow_charge", false);
+                diosdBypassCharging = parseJsonBool(json, "bypass_charging", false);
+                diosdHbmPeakBrightness = parseJsonBool(json, "hbm_peak_brightness", false);
+                diosdCapsProbed = true;
+            }
+        }
+        caps.dcDimming = diosdDcDimming;
+        caps.chargeLimit = diosdChargeLimit;
+        caps.slowCharge = diosdSlowCharge;
+        caps.bypassCharging = diosdBypassCharging;
+        caps.hbmPeakBrightness = diosdHbmPeakBrightness;
 
         synchronized (displayProState) {
             s.displayPro.colorProfile = displayProState.colorProfile;
@@ -921,18 +1002,6 @@ public final class DIOSStateCollector {
             s.sensorsHw.pocketGuard = sensorsHwState.pocketGuard;
             s.sensorsHw.hapticStrength = sensorsHwState.hapticStrength;
         }
-    }
-
-    private static boolean anyFileExists(String... paths) {
-        for (String p : paths) {
-            try {
-                if (new File(p).exists()) {
-                    return true;
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return false;
     }
 
     private static String nonNull(String s) {

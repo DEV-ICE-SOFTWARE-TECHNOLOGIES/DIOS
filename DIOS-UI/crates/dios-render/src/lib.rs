@@ -939,22 +939,50 @@ impl DiosRenderer {
                     }
                     let dx = x1 - x0;
                     let dy = y1 - y0;
-                    let len = (dx * dx + dy * dy).sqrt().max(0.001);
-                    let nx = (-dy / len) * (stroke_w * 0.5);
-                    let ny = (dx / len) * (stroke_w * 0.5);
+                    let len = (dx * dx + dy * dy).sqrt();
+                    let (ux, uy) = if len > 0.001 {
+                        (dx / len, dy / len)
+                    } else {
+                        (1.0, 0.0)
+                    };
+                    let nx = -uy;
+                    let ny = ux;
+                    let mx = (x0 + x1) * 0.5;
+                    let my = (y0 + y1) * 0.5;
+                    let half_len = len * 0.5;
+                    let radius = (stroke_w * 0.5).max(0.4);
+                    let pad = 1.5 / scale;
+                    let ext_x = half_len + radius + pad;
+                    let ext_y = radius + pad;
 
-                    let p0 = Self::transform_point(x0 + nx, y0 + ny, *scope);
-                    let p1 = Self::transform_point(x1 + nx, y1 + ny, *scope);
-                    let p2 = Self::transform_point(x1 - nx, y1 - ny, *scope);
-                    let p3 = Self::transform_point(x0 - nx, y0 - ny, *scope);
+                    let p0 = Self::transform_point(
+                        mx - ux * ext_x - nx * ext_y,
+                        my - uy * ext_x - ny * ext_y,
+                        *scope,
+                    );
+                    let p1 = Self::transform_point(
+                        mx + ux * ext_x - nx * ext_y,
+                        my + uy * ext_x - ny * ext_y,
+                        *scope,
+                    );
+                    let p2 = Self::transform_point(
+                        mx + ux * ext_x + nx * ext_y,
+                        my + uy * ext_x + ny * ext_y,
+                        *scope,
+                    );
+                    let p3 = Self::transform_point(
+                        mx - ux * ext_x + nx * ext_y,
+                        my - uy * ext_x + ny * ext_y,
+                        *scope,
+                    );
                     let col = color.to_linear_f32_array();
-                    let params = [0.0, 0.0, 0.0, 0.0];
+                    let params = [11.0, half_len, radius, 0.0];
                     let radii = [0.0; 4];
 
                     let v0 = UiVertex {
                         pos: p0,
                         uv: [0.0, 0.0],
-                        local: [0.0, 0.0],
+                        local: [-ext_x, -ext_y],
                         color: col,
                         params,
                         radii,
@@ -962,7 +990,7 @@ impl DiosRenderer {
                     let v1 = UiVertex {
                         pos: p1,
                         uv: [0.0, 0.0],
-                        local: [0.0, 0.0],
+                        local: [ext_x, -ext_y],
                         color: col,
                         params,
                         radii,
@@ -970,7 +998,7 @@ impl DiosRenderer {
                     let v2 = UiVertex {
                         pos: p2,
                         uv: [0.0, 0.0],
-                        local: [0.0, 0.0],
+                        local: [ext_x, ext_y],
                         color: col,
                         params,
                         radii,
@@ -978,7 +1006,7 @@ impl DiosRenderer {
                     let v3 = UiVertex {
                         pos: p3,
                         uv: [0.0, 0.0],
-                        local: [0.0, 0.0],
+                        local: [-ext_x, ext_y],
                         color: col,
                         params,
                         radii,

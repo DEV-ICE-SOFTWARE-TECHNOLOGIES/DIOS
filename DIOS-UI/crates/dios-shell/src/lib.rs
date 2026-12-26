@@ -42,7 +42,7 @@ use panels::{
 use settings::{SettingKey, SettingsCategory, SettingsDomain, SettingsState, render_settings};
 use sonic::{SonicCue, SonicEngine, SoundProfile};
 use systembar::{SystemBarContext, render_system_bars, render_top_status_bar_only};
-use viewport::{AppViewportState, render_app_viewport, render_wireframe_overlay};
+use viewport::{AppViewportState, render_app_viewport};
 use xray::{XrayState, render_xray_flap};
 
 #[derive(Debug, Clone)]
@@ -79,7 +79,7 @@ impl Default for ShellConfig {
             honeycomb_portrait_bottom: false,
             nav_mode: NavMode::FullGesture,
             sound_profile: SoundProfile::IbmSonic,
-            touch_pointer_enabled: true,
+            touch_pointer_enabled: false,
             screensaver_active: false,
             monet_preset: MonetPreset::WarmAmberFeather,
         }
@@ -832,6 +832,7 @@ impl DiosShell {
         self.launcher.close_folder(self.config.motion_mode);
         self.launcher
             .set_drawer_fraction(0.0, false, self.config.motion_mode);
+        let _ = rect;
         backend.send(BridgeCommand::LaunchApp(pkg.clone()));
         self.sonic.emit(SonicCue::PillTap);
         match pkg.as_str() {
@@ -840,8 +841,6 @@ impl DiosShell {
             }
             "org.dios.settings" | "com.android.settings" => self.navigate_to(ShellScreen::Settings),
             _ => {
-                self.wireframe
-                    .trigger_open(rect, label.to_uppercase(), self.config.motion_mode);
                 self.app_viewport.active_package = pkg;
                 self.app_viewport.active_label = label.to_uppercase();
                 self.app_viewport.split_secondary_package = None;
@@ -1866,12 +1865,6 @@ impl DiosShell {
                     }
                 }
                 HitAction::ViewportClose => {
-                    let vp = self.layout_metrics().viewport;
-                    self.wireframe.trigger_close(
-                        Rect::new(vp.w * 0.4, vp.h * 0.4, 120.0, 66.0),
-                        self.app_viewport.active_label.clone(),
-                        self.config.motion_mode,
-                    );
                     self.app_viewport.split_secondary_package = None;
                     self.navigate_to(ShellScreen::Homescreen);
                 }
@@ -2806,7 +2799,6 @@ impl DiosShell {
             &self.ime,
             &mut self.hits,
         );
-        render_wireframe_overlay(canvas, &pal, metrics.viewport, &self.wireframe);
         if !self.panels.is_visible() && self.config.nav_mode != NavMode::FullGesture {
             render_edge_telemetry(canvas, &pal, metrics.viewport, state);
         }
@@ -3706,7 +3698,7 @@ mod tests {
         shell.set_logical_size(lw, lh);
         let mut canvas = Canvas::new(lw, lh);
 
-        // 1. Homescreen renders zero BackdropBlurRegion so overlays can blur cleanly.
+        // 1. Clean Homescreen renders zero BackdropBlurRegion, zero fake Weather/QSB widgets, and real apps/folder.
         shell.screen = ShellScreen::Homescreen;
         shell.render(&mut canvas, &backend);
         assert!(
@@ -3716,12 +3708,18 @@ mod tests {
                 .any(|c| matches!(c, DrawCmd::BackdropBlurRegion { .. })),
             "Homescreen must not emit BackdropBlurRegion"
         );
-        assert!(canvas.commands().iter().any(|c| matches!(
+        assert!(!canvas.commands().iter().any(|c| matches!(
             c,
-            DrawCmd::DrawText { text, .. } if text.contains("Fri, Dec 25")
+            DrawCmd::DrawText { text, .. } if text == "Reload" || text == "Location unavailable"
         )));
         assert!(
-            shell
+            !shell
+                .hits
+                .iter()
+                .any(|h| h.action == HitAction::ReloadWeather)
+        );
+        assert!(
+            !shell
                 .hits
                 .iter()
                 .any(|h| h.action == HitAction::OpenDrawerSearch)
@@ -3981,8 +3979,13 @@ mod tests {
         shell.settings.compact_detail_open = false;
         let mut canvas = Canvas::new(411.43, 891.43);
 
-        // 1. Homepage renders all 11 Stock Android 17 categories.
+        // 1. Homepage renders all 11 real categories and zero setup/account dummy cards.
         shell.render(&mut canvas, &backend);
+        assert!(!canvas.commands().iter().any(|c| matches!(
+            c,
+            dios_widgets::DrawCmd::DrawText { text, .. }
+                if text == "Finish setting up" || text == "Google services"
+        )));
         for cat in SettingsCategory::ALL {
             assert!(
                 shell
@@ -4081,5 +4084,20 @@ mod tests {
                 .any(|h| h.action == HitAction::CycleChargeLimit)
         );
         let _ = gsi_backend;
+    }
+
+    #[test]
+    fn p65_battery_pill_text_contrast() {
+        use crate::systembar::battery_pill_text_color;
+        let dark_fg = dios_tokens::Rgba::rgb(20, 16, 12);
+        let dark_charge_fg = dios_tokens::Rgba::rgb(14, 22, 14);
+        let light_fg = dios_tokens::Rgba::rgb(255, 255, 255);
+
+        assert_eq!(battery_pill_text_color(100, false, true), dark_fg);
+        assert_eq!(battery_pill_text_color(100, false, false), light_fg);
+        assert_eq!(battery_pill_text_color(85, true, true), dark_charge_fg);
+        assert_eq!(battery_pill_text_color(85, true, false), dark_charge_fg);
+        assert_eq!(battery_pill_text_color(35, false, true), light_fg);
+        assert_eq!(battery_pill_text_color(35, false, false), dark_fg);
     }
 }

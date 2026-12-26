@@ -307,6 +307,27 @@ fn draw_dnd_outline_icon(canvas: &mut Canvas, cx: f32, cy: f32, r: f32, fg: Rgba
     canvas.fill_rect(Rect::new(cx - r * 0.55, cy - 0.7, r * 1.1, 1.4), fg);
 }
 
+/// Computes legible text color for the centered digits inside the Pixel 17 battery pill.
+pub fn battery_pill_text_color(percent: u8, charging: bool, dark_bg: bool) -> Rgba {
+    let pct = percent.min(100);
+    if pct >= 55 {
+        if charging {
+            // Bright green charging fill (`#3DDC84`) needs dark text for contrast.
+            Rgba::rgb(14, 22, 14)
+        } else if dark_bg {
+            // White fill on dark statusbar needs dark digits.
+            Rgba::rgb(20, 16, 12)
+        } else {
+            // Dark `on_surface` fill on light statusbar needs light digits.
+            Rgba::rgb(255, 255, 255)
+        }
+    } else if dark_bg {
+        Rgba::rgb(255, 255, 255)
+    } else {
+        Rgba::rgb(20, 16, 12)
+    }
+}
+
 /// Draws the Pixel 17 horizontal battery pill aligned to `right_x`, returning total occupied width.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_pixel17_battery_pill(
@@ -323,7 +344,9 @@ pub fn draw_pixel17_battery_pill(
     let bolt_space = if charging { 8.5 } else { 0.0 };
     let nub_w = if charging { 0.0 } else { 1.8 };
     let nub_gap = if charging { 0.0 } else { 1.2 };
-    let (pill_w, pill_h, radius) = if show_percent_inside {
+    let (pill_w, pill_h, radius) = if show_percent_inside && pct == 100 {
+        (29.0, 14.5, 4.0)
+    } else if show_percent_inside {
         (26.0, 14.5, 4.0)
     } else {
         (22.5, 11.5, 3.2)
@@ -384,16 +407,13 @@ pub fn draw_pixel17_battery_pill(
     }
 
     if show_percent_inside {
-        let text_col = if dark_bg {
-            Rgba::rgb(255, 255, 255)
-        } else {
-            Rgba::rgb(20, 16, 12)
-        };
+        let text_col = battery_pill_text_color(pct, charging, dark_bg);
+        let font_sz = if pct == 100 { 9.0 } else { 9.5 };
         canvas.draw_text(
             Rect::new(pill_x, pill_y - 0.5, pill_w, pill_h + 1.0),
             format!("{pct}"),
             FontFace::PlexSansMedium,
-            9.5,
+            font_sz,
             text_col,
             TextAlign::Center,
         );

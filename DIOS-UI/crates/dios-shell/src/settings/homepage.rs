@@ -1,7 +1,7 @@
-//! Stock Android 17 Settings Homepage (`10_settings_main.png` 1:1 parity).
+//! Stock Android 17 Settings Homepage (clean OS baseline without setup/account dummy cards).
 
 use dios_ipc::SystemState;
-use dios_tokens::{FontFace, Rect, Rgba};
+use dios_tokens::{FontFace, Rect, truncate_to_width};
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
 use super::widgets::{GROUP_GAP_DP, group_corner_radii};
@@ -31,7 +31,7 @@ pub fn render_homepage(
             settings.scroll_offset
         };
 
-    // 1. Search pill (`Search Settings`, 56dp height, 28dp radius, #000000 fill in dark mode)
+    // 1. Search pill (`Search Settings`, 56dp height, 28dp radius)
     let search_r = Rect::new(area.x + pad, y, content_w, 56.0);
     canvas.fill_rounded_rect(search_r, [28.0; 4], sp.search_bg);
     canvas.stroke_rounded_rect(search_r, [28.0; 4], 1.0, sp.search_border);
@@ -55,87 +55,9 @@ pub fn render_homepage(
         rect: search_r,
         action: HitAction::SettingsFocusSearch,
     });
-    y += 56.0 + 14.0;
+    y += 56.0 + 16.0;
 
-    // 2. Warm-Amber Suggestion Card (`Finish setting up`)
-    let sugg_r = Rect::new(area.x + pad, y, content_w, 72.0);
-    canvas.fill_rounded_rect(sugg_r, [28.0; 4], sp.accent);
-    let sugg_icon_bg = if sp.is_dark {
-        Rgba::from_rgb_hex(0x4A3A28)
-    } else {
-        sp.on_accent.with_alpha(40)
-    };
-    let sugg_icon_fg = if sp.is_dark {
-        sp.text_primary
-    } else {
-        sp.on_accent
-    };
-    canvas.fill_rounded_rect(
-        Rect::new(sugg_r.x + 16.0, sugg_r.y + 16.0, 40.0, 40.0),
-        [20.0; 4],
-        sugg_icon_bg,
-    );
-    draw_icon(
-        canvas,
-        CarbonIcon::Wrench,
-        sugg_r.x + 26.0,
-        sugg_r.y + 26.0,
-        20.0,
-        sugg_icon_fg,
-    );
-    canvas.draw_text(
-        Rect::new(sugg_r.x + 70.0, sugg_r.y + 16.0, content_w - 86.0, 22.0),
-        "Finish setting up",
-        FontFace::PlexSansMedium,
-        16.0,
-        sp.on_accent,
-        TextAlign::Left,
-    );
-    canvas.draw_text(
-        Rect::new(sugg_r.x + 70.0, sugg_r.y + 39.0, content_w - 86.0, 18.0),
-        "Copy data from another device",
-        FontFace::PlexSansRegular,
-        13.0,
-        sp.on_accent.with_alpha(200),
-        TextAlign::Left,
-    );
-    y += 72.0 + 14.0;
-
-    // 3. Google services single card (`10_settings_main.png` Group 0)
-    let g_r = Rect::new(area.x + pad, y, content_w, 72.0);
-    canvas.fill_rounded_rect(g_r, [24.0; 4], sp.card_bg);
-    canvas.fill_rounded_rect(
-        Rect::new(g_r.x + 16.0, g_r.y + 16.0, 40.0, 40.0),
-        [20.0; 4],
-        Rgba::from_rgb_hex(0x9BB6FF),
-    );
-    canvas.draw_text(
-        Rect::new(g_r.x + 16.0, g_r.y + 23.0, 40.0, 26.0),
-        "G",
-        FontFace::PlexSansMedium,
-        21.0,
-        Rgba::from_rgb_hex(0x142B6E),
-        TextAlign::Center,
-    );
-    canvas.draw_text(
-        Rect::new(g_r.x + 70.0, g_r.y + 16.0, content_w - 86.0, 22.0),
-        "Google services",
-        FontFace::PlexSansRegular,
-        16.0,
-        sp.text_primary,
-        TextAlign::Left,
-    );
-    canvas.draw_text(
-        Rect::new(g_r.x + 70.0, g_r.y + 39.0, content_w - 86.0, 18.0),
-        "Sign in to your Google Account",
-        FontFace::PlexSansRegular,
-        13.0,
-        sp.text_secondary,
-        TextAlign::Left,
-    );
-    y += 72.0 + 14.0;
-
-    // 4. Canonical Android 17 grouped category cards (`24/4/2dp`, colorful 40dp circular badges)
+    // 2. Real system category groups (`24/4/2dp`, colorful 40dp circular badges)
     let groups: &[&[SettingsCategory]] = &[
         &[
             SettingsCategory::NetworkInternet,
@@ -157,6 +79,7 @@ pub fn render_homepage(
     ];
 
     let row_h = 72.0;
+    let text_w = (content_w - 86.0).max(80.0);
     for group in groups {
         let total = group.len();
         for (idx, &cat) in group.iter().enumerate() {
@@ -173,17 +96,10 @@ pub fn render_homepage(
             let ic_r = Rect::new(r.x + 16.0, r.y + 16.0, 40.0, 40.0);
             canvas.fill_rounded_rect(ic_r, [20.0; 4], circle_bg);
             draw_icon(canvas, icon, ic_r.x + 10.0, ic_r.y + 10.0, 20.0, icon_fg);
-            if cat == SettingsCategory::Modes {
-                canvas.fill_rounded_rect(
-                    Rect::new(ic_r.x + 15.0, ic_r.y + 18.8, 10.0, 2.4),
-                    [1.2; 4],
-                    circle_bg,
-                );
-            }
 
             canvas.draw_text(
-                Rect::new(r.x + 70.0, r.y + 16.0, content_w - 86.0, 22.0),
-                cat.title(),
+                Rect::new(r.x + 70.0, r.y + 16.0, text_w, 22.0),
+                truncate_to_width(cat.title(), FontFace::PlexSansRegular, 16.0, text_w),
                 FontFace::PlexSansRegular,
                 16.0,
                 sp.text_primary,
@@ -191,8 +107,8 @@ pub fn render_homepage(
             );
             let sub = cat.subtitle(state, config);
             canvas.draw_text(
-                Rect::new(r.x + 70.0, r.y + 39.0, content_w - 86.0, 18.0),
-                sub,
+                Rect::new(r.x + 70.0, r.y + 39.0, text_w, 18.0),
+                truncate_to_width(&sub, FontFace::PlexSansRegular, 13.0, text_w),
                 FontFace::PlexSansRegular,
                 13.0,
                 sp.text_secondary,

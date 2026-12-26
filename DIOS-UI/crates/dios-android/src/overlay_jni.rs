@@ -4,7 +4,7 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use dios_ipc::SocketBackend;
+use dios_ipc::{SocketBackend, SystemBackend};
 use dios_render::DiosRenderer;
 use log::{error, info, warn};
 use raw_window_handle::{
@@ -13,6 +13,7 @@ use raw_window_handle::{
 
 use crate::AndroidShellRuntime;
 use crate::asurface_control::ASurfaceOverlayHierarchy;
+use crate::texture_loader::android_sync::AndroidAssetSync;
 
 #[repr(C)]
 struct ANativeWindow {
@@ -32,6 +33,7 @@ struct OverlayHostState {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: DiosRenderer,
+    asset_sync: AndroidAssetSync,
     hierarchy: ASurfaceOverlayHierarchy,
     window: *mut ANativeWindow,
 }
@@ -125,6 +127,14 @@ impl OverlayHostState {
         runtime.update_surface_metrics(width.max(1), height.max(1), density_dpi.max(120));
         renderer.set_scale_factor(runtime.density_scale);
         renderer.set_target_size(width.max(1), height.max(1));
+        let mut asset_sync = AndroidAssetSync::new();
+        asset_sync.sync(
+            &device,
+            &queue,
+            &mut renderer,
+            &mut runtime.shell,
+            runtime.backend.state(),
+        );
 
         Ok(Self {
             runtime,
@@ -133,6 +143,7 @@ impl OverlayHostState {
             queue,
             config,
             renderer,
+            asset_sync,
             hierarchy,
             window,
         })
@@ -163,6 +174,13 @@ impl OverlayHostState {
             .runtime
             .shell
             .render_overlay(&mut self.runtime.canvas, &self.runtime.backend);
+        self.asset_sync.sync(
+            &self.device,
+            &self.queue,
+            &mut self.renderer,
+            &mut self.runtime.shell,
+            self.runtime.backend.state(),
+        );
         self.hierarchy.apply_layer_mask(composite.layers);
 
         match self.surface.get_current_texture() {

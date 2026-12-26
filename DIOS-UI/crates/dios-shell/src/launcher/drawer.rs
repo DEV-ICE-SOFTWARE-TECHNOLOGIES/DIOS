@@ -10,7 +10,7 @@ use dios_tokens::{
 };
 use dios_widgets::{Canvas, TextAlign};
 
-use super::icons::{draw_adaptive_app_icon, draw_qsb_pill};
+use super::icons::{draw_adaptive_app_icon, draw_os_search_pill};
 use super::{LauncherPalette, LauncherState, eval_thumb_calc, launcher_scale};
 use crate::layouts::LayoutMetrics;
 use crate::{HitAction, HitRegion};
@@ -107,12 +107,11 @@ pub fn render_app_drawer(
         search_w,
         search_h,
     );
-    draw_qsb_pill(
+    draw_os_search_pill(
         canvas,
         search_rect,
         search_query,
         "Search apps",
-        false,
         lp.drawer_search_bg.with_alpha_f32(frac),
         &lp,
         HitAction::FocusAppSearch,

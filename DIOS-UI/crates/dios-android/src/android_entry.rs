@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use android_activity::input::{InputEvent, KeyAction, Keycode, MotionAction};
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
-use dios_ipc::SocketBackend;
+use dios_ipc::{SocketBackend, SystemBackend};
 use dios_render::DiosRenderer;
 use dios_tokens::Ibm2xGrid;
 use log::{error, info, warn};
@@ -14,6 +14,7 @@ use raw_window_handle::{
 };
 
 use crate::AndroidShellRuntime;
+use crate::texture_loader::android_sync::AndroidAssetSync;
 
 struct GpuState {
     surface: wgpu::Surface<'static>,
@@ -21,6 +22,7 @@ struct GpuState {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: DiosRenderer,
+    asset_sync: AndroidAssetSync,
 }
 
 #[unsafe(no_mangle)]
@@ -66,6 +68,13 @@ pub fn android_main(app: AndroidApp) {
                             Ok(mut state) => {
                                 state.renderer.set_scale_factor(runtime.density_scale);
                                 state.renderer.set_target_size(width, height);
+                                state.asset_sync.sync(
+                                    &state.device,
+                                    &state.queue,
+                                    &mut state.renderer,
+                                    &mut runtime.shell,
+                                    runtime.backend.state(),
+                                );
                                 gpu = Some(state);
                                 info!("wgpu surface initialized ({width}x{height} @ {density}dpi)");
                             }
@@ -119,6 +128,13 @@ pub fn android_main(app: AndroidApp) {
             last_frame = now;
             runtime.shell.fps = runtime.shell.fps * 0.9 + (1.0 / dt) * 0.1;
             runtime.tick_socket_and_render(dt);
+            g.asset_sync.sync(
+                &g.device,
+                &g.queue,
+                &mut g.renderer,
+                &mut runtime.shell,
+                runtime.backend.state(),
+            );
 
             match g.surface.get_current_texture() {
                 Ok(frame) => {
@@ -280,5 +296,6 @@ fn init_gpu(
         queue,
         config,
         renderer,
+        asset_sync: AndroidAssetSync::new(),
     })
 }

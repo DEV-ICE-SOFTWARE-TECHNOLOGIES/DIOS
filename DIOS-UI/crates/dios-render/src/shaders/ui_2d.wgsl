@@ -148,6 +148,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let tint_a = in.color.a;
         rgb = in.color.rgb * tint_a + img_sample.rgb * (1.0 - tint_a);
         alpha = mask;
+    } else if (mode == 11) {
+        // Anti-aliased SDF capsule segment (half_w = half_len, half_h = stroke_radius)
+        let qx = abs(in.local.x) - half_w;
+        let dist = length(vec2<f32>(max(qx, 0.0), in.local.y)) - half_h;
+        alpha *= 1.0 - smoothstep(-aa, aa, dist);
     }
 
     if (alpha <= 0.002) {

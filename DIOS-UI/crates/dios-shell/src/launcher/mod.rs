@@ -44,6 +44,7 @@ pub struct LauncherState {
     pub folder_editing_title: bool,
     pub folder_title_draft: String,
     pub weather_reloading: bool,
+    pub show_legacy_homescreen_widgets: bool,
     pub app_icon_textures: HashMap<String, TextureId>,
     pub snapshot_textures: HashMap<String, TextureId>,
 }
@@ -68,6 +69,7 @@ impl Default for LauncherState {
             folder_editing_title: false,
             folder_title_draft: String::new(),
             weather_reloading: false,
+            show_legacy_homescreen_widgets: false,
             app_icon_textures: HashMap::new(),
             snapshot_textures: HashMap::new(),
         }

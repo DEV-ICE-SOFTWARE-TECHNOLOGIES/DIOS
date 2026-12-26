@@ -210,8 +210,11 @@ public final class DIOSBridgeProtocolTest {
         assertTrue(stateJson.contains("\"silo\":\"Direct\""), "notif silo field");
         assertTrue(stateJson.contains("\"ongoing\":false"), "notif ongoing field");
         assertTrue(stateJson.contains("\"icon_key\":\"org.dios.dialer\""), "app icon_key field");
+        assertTrue(stateJson.contains("\"icon_path\":\"/cache/dios_assets/icons/org.dios.dialer.rgba\""), "app icon_path field");
         assertTrue(stateJson.contains("\"badge_count\":1"), "app badge_count field");
         assertTrue(stateJson.contains("\"launcher\":{"), "launcher field");
+        assertTrue(stateJson.contains("\"workspace_items\":[{\"page\":0,\"col\":0,\"row\":0,\"kind\":{\"App\":\"org.dios.dialer\"}}]"), "launcher workspace_items field");
+        assertTrue(stateJson.contains("\"wallpaper_path\":\"/cache/dios_assets/wallpaper_1.rgba\""), "launcher wallpaper_path field");
         assertTrue(stateJson.contains("\"recent_tasks\":[{\"task_id\":101"), "launcher recent_tasks field");
         assertTrue(stateJson.contains("\"ringer_mode\":\"Vibrate\""), "audio ringer_mode field");
         assertTrue(stateJson.contains("\"ring_volume\":0.700"), "audio ring_volume field");
@@ -267,13 +270,21 @@ public final class DIOSBridgeProtocolTest {
         app.label = "Dialer";
         app.pinned = true;
         app.iconKey = "org.dios.dialer";
+        app.iconPath = "/cache/dios_assets/icons/org.dios.dialer.rgba";
         app.iconColor = 0x1A73E8;
         app.badgeCount = 1;
         s.apps.add(app);
 
         s.launcher.hotseatApps.add("org.dios.dialer");
         s.launcher.predictedApps.add("org.dios.dialer");
+        DIOSBridgeProtocol.WorkspaceItemRecord wi = new DIOSBridgeProtocol.WorkspaceItemRecord();
+        wi.page = 0;
+        wi.col = 0;
+        wi.row = 0;
+        wi.appPkg = "org.dios.dialer";
+        s.launcher.workspaceItems.add(wi);
         s.launcher.wallpaperSeedRgb = 0xA67542;
+        s.launcher.wallpaperPath = "/cache/dios_assets/wallpaper_1.rgba";
         DIOSBridgeProtocol.RecentTaskRecord rt = new DIOSBridgeProtocol.RecentTaskRecord();
         rt.taskId = 101;
         rt.pkg = "org.dios.dialer";

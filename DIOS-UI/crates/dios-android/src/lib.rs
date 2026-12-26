@@ -5,6 +5,7 @@
 //! unit-tested on the host alongside the `aarch64-linux-android` NDK build.
 
 pub mod asurface_control;
+pub mod texture_loader;
 
 #[cfg(target_os = "android")]
 mod android_entry;

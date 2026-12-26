@@ -1,6 +1,6 @@
 //! Reusable M3E Settings widgets matching `10_settings_main.png` & `11_settings_sub.png`.
 
-use dios_tokens::{FontFace, Rect};
+use dios_tokens::{FontFace, Rect, truncate_to_width};
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
 use super::SettingsPalette;
@@ -167,7 +167,11 @@ pub fn draw_setting_row(
 ) {
     canvas.fill_rounded_rect(rect, radii, sp.card_bg);
 
-    let right_reserve = if switch_checked.is_some() { 94.0 } else { 20.0 };
+    let right_reserve = if switch_checked.is_some() {
+        116.0
+    } else {
+        20.0
+    };
     let text_x = rect.x + 20.0;
     let text_w = (rect.w - 20.0 - right_reserve).max(80.0);
 
@@ -175,7 +179,7 @@ pub fn draw_setting_row(
         let mid = rect.y + rect.h * 0.5;
         canvas.draw_text(
             Rect::new(text_x, mid - 19.0, text_w, 22.0),
-            title,
+            truncate_to_width(title, FontFace::PlexSansRegular, 16.0, text_w),
             FontFace::PlexSansRegular,
             16.0,
             sp.text_primary,
@@ -183,7 +187,7 @@ pub fn draw_setting_row(
         );
         canvas.draw_text(
             Rect::new(text_x, mid + 2.0, text_w, 18.0),
-            sub,
+            truncate_to_width(sub, FontFace::PlexSansRegular, 13.0, text_w),
             FontFace::PlexSansRegular,
             13.0,
             sp.text_secondary,
@@ -192,7 +196,7 @@ pub fn draw_setting_row(
     } else {
         canvas.draw_text(
             Rect::new(text_x, rect.y + rect.h * 0.5 - 11.0, text_w, 22.0),
-            title,
+            truncate_to_width(title, FontFace::PlexSansRegular, 16.0, text_w),
             FontFace::PlexSansRegular,
             16.0,
             sp.text_primary,

@@ -251,8 +251,8 @@ impl TextureStore {
     }
 }
 
-/// Generate a smooth procedural Warm-Amber Feather-inspired RGBA8 wallpaper for
-/// desktop simulator & P0 Dual-Kawase blur verification.
+/// Generate a calm, organic mineral-amber & deep-obsidian silk fallback wallpaper
+/// for desktop renders and Android boots where no system wallpaper is available.
 pub fn generate_warm_amber_wallpaper(width: u32, height: u32) -> Vec<u8> {
     let w = width.max(1) as usize;
     let h = height.max(1) as usize;
@@ -261,29 +261,38 @@ pub fn generate_warm_amber_wallpaper(width: u32, height: u32) -> Vec<u8> {
         let ny = y as f32 / (h.max(2) - 1) as f32;
         for x in 0..w {
             let nx = x as f32 / (w.max(2) - 1) as f32;
-            // Flowing layered amber/bronze/espresso feather ribbons
-            let wave1 = (nx * 4.5 + ny * 3.1 + (ny * 6.0).sin() * 0.45).sin() * 0.5 + 0.5;
-            let wave2 = (nx * 7.2 - ny * 4.8 + (nx * 5.0).cos() * 0.35).cos() * 0.5 + 0.5;
-            let glow_d = ((nx - 0.62).powi(2) * 1.4 + (ny - 0.34).powi(2) * 0.9).sqrt();
-            let glow = (1.0 - glow_d * 1.35).clamp(0.0, 1.0).powi(2);
+            // Broad, serene silk folds with warm mineral-amber lighting
+            let fold1 = (nx * 2.1 + ny * 1.45 + (ny * 2.4).sin() * 0.28).sin() * 0.5 + 0.5;
+            let fold2 = (nx * 1.35 - ny * 2.25 + (nx * 2.0).cos() * 0.24).cos() * 0.5 + 0.5;
+            let sweep = (1.0 - ((nx - 0.68) * 1.15).powi(2) - ((ny - 0.28) * 0.92).powi(2))
+                .clamp(0.0, 1.0)
+                .powf(2.1);
+            let low_glow = (1.0 - ((nx - 0.22) * 1.1).powi(2) - ((ny - 0.78) * 1.0).powi(2))
+                .clamp(0.0, 1.0)
+                .powf(2.4);
+            let vignette =
+                (1.0 - ((nx - 0.5).powi(2) * 0.55 + (ny - 0.45).powi(2) * 0.45)).clamp(0.55, 1.0);
 
-            let base_r = 32.0 + 185.0 * glow + 58.0 * wave1 * (1.0 - ny * 0.45);
-            let base_g = 22.0 + 118.0 * glow + 34.0 * wave1 + 18.0 * wave2;
-            let base_b = 16.0 + 52.0 * glow + 16.0 * wave2;
+            let base_r =
+                (22.0 + 96.0 * sweep + 44.0 * low_glow + 26.0 * fold1 + 12.0 * fold2) * vignette;
+            let base_g =
+                (19.0 + 68.0 * sweep + 28.0 * low_glow + 18.0 * fold1 + 10.0 * fold2) * vignette;
+            let base_b =
+                (20.0 + 44.0 * sweep + 20.0 * low_glow + 14.0 * fold2 + 8.0 * fold1) * vignette;
 
-            // Fine subtle diagonal stripe highlights so Dual-Kawase blur smoothing is obvious
-            let ridge = ((nx * 24.0 + ny * 18.0 + wave1 * 2.5).sin().abs()).powf(8.0);
-            let r = (base_r + ridge * 64.0).clamp(0.0, 255.0) as u8;
-            let g = (base_g + ridge * 46.0).clamp(0.0, 255.0) as u8;
-            let b = (base_b + ridge * 28.0).clamp(0.0, 255.0) as u8;
-            out.extend_from_slice(&[r, g, b, 255]);
+            out.extend_from_slice(&[
+                base_r.clamp(0.0, 255.0) as u8,
+                base_g.clamp(0.0, 255.0) as u8,
+                base_b.clamp(0.0, 255.0) as u8,
+                255,
+            ]);
         }
     }
     out
 }
 
-/// Generate a soft light-mode warm sand/ivory/amber feather wallpaper for
-/// Light-Mode Pixel 17 contrast verification.
+/// Generate a calm, soft light-mode warm sand/ivory mineral silk fallback wallpaper
+/// for Light-Mode Pixel 17 contrast verification.
 pub fn generate_warm_amber_light_wallpaper(width: u32, height: u32) -> Vec<u8> {
     let w = width.max(1) as usize;
     let h = height.max(1) as usize;
@@ -292,20 +301,25 @@ pub fn generate_warm_amber_light_wallpaper(width: u32, height: u32) -> Vec<u8> {
         let ny = y as f32 / (h.max(2) - 1) as f32;
         for x in 0..w {
             let nx = x as f32 / (w.max(2) - 1) as f32;
-            let wave1 = (nx * 4.2 + ny * 3.0 + (ny * 5.6).sin() * 0.42).sin() * 0.5 + 0.5;
-            let wave2 = (nx * 6.8 - ny * 4.4 + (nx * 4.6).cos() * 0.30).cos() * 0.5 + 0.5;
-            let glow_d = ((nx - 0.58).powi(2) * 1.3 + (ny - 0.32).powi(2) * 0.9).sqrt();
-            let glow = (1.0 - glow_d * 1.25).clamp(0.0, 1.0).powi(2);
+            let fold1 = (nx * 2.0 + ny * 1.4 + (ny * 2.2).sin() * 0.25).sin() * 0.5 + 0.5;
+            let fold2 = (nx * 1.5 - ny * 2.1 + (nx * 1.9).cos() * 0.22).cos() * 0.5 + 0.5;
+            let glow = (1.0 - ((nx - 0.62) * 1.1).powi(2) - ((ny - 0.28) * 0.95).powi(2))
+                .clamp(0.0, 1.0)
+                .powf(2.0);
+            let low_warm = (1.0 - ((nx - 0.24) * 1.05).powi(2) - ((ny - 0.78) * 1.05).powi(2))
+                .clamp(0.0, 1.0)
+                .powf(2.2);
 
-            let base_r = 224.0 + 26.0 * glow + 8.0 * wave1 - ny * 10.0;
-            let base_g = 212.0 + 22.0 * glow + 10.0 * wave2 - ny * 14.0;
-            let base_b = 198.0 + 18.0 * glow + 8.0 * wave1 - ny * 18.0;
+            let base_r = 224.0 + 22.0 * glow + 10.0 * fold1 - 8.0 * ny - 10.0 * low_warm;
+            let base_g = 216.0 + 20.0 * glow + 9.0 * fold2 - 12.0 * ny - 14.0 * low_warm;
+            let base_b = 207.0 + 18.0 * glow + 8.0 * fold1 - 15.0 * ny - 18.0 * low_warm;
 
-            let ridge = ((nx * 22.0 + ny * 16.0 + wave1 * 2.2).sin().abs()).powf(7.0);
-            let r = (base_r - ridge * 26.0).clamp(168.0, 252.0) as u8;
-            let g = (base_g - ridge * 32.0).clamp(152.0, 246.0) as u8;
-            let b = (base_b - ridge * 38.0).clamp(134.0, 236.0) as u8;
-            out.extend_from_slice(&[r, g, b, 255]);
+            out.extend_from_slice(&[
+                base_r.clamp(178.0, 252.0) as u8,
+                base_g.clamp(168.0, 246.0) as u8,
+                base_b.clamp(158.0, 240.0) as u8,
+                255,
+            ]);
         }
     }
     out

@@ -77,8 +77,16 @@ public final class DIOSBridgeProtocol {
         public String label = "";
         public boolean pinned;
         public String iconKey;
+        public String iconPath;
         public Integer iconColor;
         public int badgeCount;
+    }
+
+    public static final class WorkspaceItemRecord {
+        public int page;
+        public int col;
+        public int row;
+        public String appPkg = "";
     }
 
     public static final class RecentTaskRecord {
@@ -94,8 +102,10 @@ public final class DIOSBridgeProtocol {
         public String weatherLabel;
         public final List<String> hotseatApps = new ArrayList<>();
         public final List<String> predictedApps = new ArrayList<>();
+        public final List<WorkspaceItemRecord> workspaceItems = new ArrayList<>();
         public final List<RecentTaskRecord> recentTasks = new ArrayList<>();
         public Integer wallpaperSeedRgb;
+        public String wallpaperPath;
     }
 
     public static final class TelemetryRecord {
@@ -678,6 +688,12 @@ public final class DIOSBridgeProtocol {
             } else {
                 appendJsonString(sb, app.iconKey);
             }
+            sb.append(",\"icon_path\":");
+            if (app.iconPath == null) {
+                sb.append("null");
+            } else {
+                appendJsonString(sb, app.iconPath);
+            }
             sb.append(",\"icon_color\":");
             sb.append(app.iconColor == null ? "null" : app.iconColor);
             sb.append(",\"badge_count\":").append(Math.max(0, app.badgeCount)).append('}');
@@ -864,7 +880,18 @@ public final class DIOSBridgeProtocol {
             if (i > 0) sb.append(',');
             appendJsonString(sb, s.launcher.predictedApps.get(i));
         }
-        sb.append("],\"workspace_items\":[],\"folders\":[],\"recent_tasks\":[");
+        sb.append("],\"workspace_items\":[");
+        for (int i = 0; i < s.launcher.workspaceItems.size(); i++) {
+            if (i > 0) sb.append(',');
+            WorkspaceItemRecord wi = s.launcher.workspaceItems.get(i);
+            sb.append("{\"page\":").append(wi.page)
+                    .append(",\"col\":").append(wi.col)
+                    .append(",\"row\":").append(wi.row)
+                    .append(",\"kind\":{\"App\":");
+            appendJsonString(sb, wi.appPkg);
+            sb.append("}}");
+        }
+        sb.append("],\"folders\":[],\"recent_tasks\":[");
         for (int i = 0; i < s.launcher.recentTasks.size(); i++) {
             if (i > 0) sb.append(',');
             RecentTaskRecord rt = s.launcher.recentTasks.get(i);
@@ -885,7 +912,13 @@ public final class DIOSBridgeProtocol {
         }
         sb.append("],\"wallpaper_seed_rgb\":")
                 .append(s.launcher.wallpaperSeedRgb == null ? "null" : s.launcher.wallpaperSeedRgb)
-                .append('}');
+                .append(",\"wallpaper_path\":");
+        if (s.launcher.wallpaperPath == null) {
+            sb.append("null");
+        } else {
+            appendJsonString(sb, s.launcher.wallpaperPath);
+        }
+        sb.append('}');
         sb.append(",\"last_screenshot\":");
         if (s.lastScreenshot == null) {
             sb.append("null");

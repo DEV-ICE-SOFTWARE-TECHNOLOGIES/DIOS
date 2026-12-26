@@ -90,6 +90,7 @@ pub(crate) fn draw_folder_preview_icon(
             label: pkg.clone(),
             pinned: false,
             icon_key: None,
+            icon_path: None,
             icon_color: None,
             badge_count: 0,
         };
@@ -105,7 +106,88 @@ pub(crate) fn draw_folder_preview_icon(
     }
 }
 
-/// Draw the Pixel Search Pill (QSB) used on Homescreen bottom and App Drawer top.
+/// Draw a clean OS Search Pill (Material magnifying glass + placeholder + clear button)
+/// used at the top of the App Drawer.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_os_search_pill(
+    canvas: &mut Canvas,
+    rect: Rect,
+    query: &str,
+    placeholder: &str,
+    bg_color: Rgba,
+    lp: &LauncherPalette,
+    tap_action: HitAction,
+    clear_action: Option<HitAction>,
+    hits: &mut Vec<HitRegion>,
+) {
+    let rad = rect.h * 0.5;
+    canvas.fill_rounded_rect(rect, [rad; 4], bg_color);
+    canvas.stroke_rounded_rect(rect, [rad; 4], 0.8, Rgba::from_rgba(255, 255, 255, 20));
+    hits.push(HitRegion {
+        rect,
+        action: tap_action,
+    });
+
+    let icon_sz = (rect.h * 0.40).clamp(18.0, 22.0);
+    let cy = rect.y + rect.h * 0.5;
+    draw_icon(
+        canvas,
+        CarbonIcon::Search,
+        rect.x + 18.0,
+        cy - icon_sz * 0.5,
+        icon_sz,
+        lp.drawer_fg_muted,
+    );
+
+    let mut rx = rect.x + rect.w - 18.0;
+    if !query.is_empty() {
+        let cr = Rect::new(
+            rx - icon_sz - 6.0,
+            rect.y + 4.0,
+            icon_sz + 12.0,
+            rect.h - 8.0,
+        );
+        draw_icon(
+            canvas,
+            CarbonIcon::Close,
+            rx - icon_sz,
+            cy - icon_sz * 0.5,
+            icon_sz,
+            lp.drawer_fg_muted,
+        );
+        if let Some(act) = clear_action {
+            hits.push(HitRegion {
+                rect: cr,
+                action: act,
+            });
+        }
+        rx -= icon_sz + 12.0;
+    }
+
+    let text_x = rect.x + 18.0 + icon_sz + 14.0;
+    let text_w = (rx - text_x - 8.0).max(24.0);
+    if !query.is_empty() {
+        canvas.draw_text(
+            Rect::new(text_x, rect.y, text_w, rect.h),
+            truncate_to_width(query, FontFace::PlexSansRegular, 15.5, text_w),
+            FontFace::PlexSansRegular,
+            15.5,
+            lp.drawer_fg,
+            TextAlign::Left,
+        );
+    } else if !placeholder.is_empty() {
+        canvas.draw_text(
+            Rect::new(text_x, rect.y, text_w, rect.h),
+            placeholder,
+            FontFace::PlexSansRegular,
+            15.5,
+            lp.qsb_hint,
+            TextAlign::Left,
+        );
+    }
+}
+
+/// Draw the Pixel Search Pill (QSB) used on legacy Homescreen reference layout.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_qsb_pill(
     canvas: &mut Canvas,
@@ -379,12 +461,23 @@ fn draw_fallback_vector_icon(
             );
         }
         "chrome" | "browser" => {
-            // Exact circular quadrant decomposition matching radius `r` with zero protruding corners
-            canvas.fill_rounded_rect(Rect::new(cx - r, cy - r, r, r), [r, 0.0, 0.0, 0.0], G_RED);
-            canvas.fill_rounded_rect(Rect::new(cx, cy - r, r, r), [0.0, r, 0.0, 0.0], G_RED);
-            canvas.fill_rounded_rect(Rect::new(cx - r, cy, r, r), [0.0, 0.0, 0.0, r], G_GREEN);
-            canvas.fill_rounded_rect(Rect::new(cx, cy, r, r), [0.0, 0.0, r, 0.0], G_YELLOW);
-            canvas.fill_circle(cx, cy, r * 0.46, white);
+            // Pure circular outer mask with zero protruding quadrant corners
+            canvas.fill_circle(cx, cy, r, white);
+            let ring_r = r * 0.74;
+            let ring_w = r * 0.50;
+            let mut arc_span = |a0: f32, a1: f32, col: Rgba| {
+                let steps = 16usize;
+                let mut pts = Vec::with_capacity(steps + 1);
+                for i in 0..=steps {
+                    let a = (a0 + (a1 - a0) * (i as f32 / steps as f32)).to_radians();
+                    pts.push((cx + ring_r * a.cos(), cy + ring_r * a.sin()));
+                }
+                canvas.stroke_polyline(&pts, false, ring_w, col);
+            };
+            arc_span(-150.0, -30.0, G_RED);
+            arc_span(-30.0, 90.0, G_YELLOW);
+            arc_span(90.0, 210.0, G_GREEN);
+            canvas.fill_circle(cx, cy, r * 0.48, white);
             canvas.fill_circle(cx, cy, r * 0.36, G_BLUE);
         }
         "camera" => {
@@ -400,38 +493,20 @@ fn draw_fallback_vector_icon(
             canvas.fill_circle(cx, cy + 0.5 * s, 4.4 * s, Rgba::from_rgb_hex(0x4285F4));
         }
         "calculator" => {
-            // Exact 4-quadrant circle matching radius `r` with zero protruding corners
-            canvas.fill_rounded_rect(
-                Rect::new(cx - r, cy - r, r, r),
-                [r, 0.0, 0.0, 0.0],
-                Rgba::from_rgb_hex(0x3C4043),
-            );
-            canvas.fill_rounded_rect(
-                Rect::new(cx, cy - r, r, r),
-                [0.0, r, 0.0, 0.0],
-                Rgba::from_rgb_hex(0x28292C),
-            );
-            canvas.fill_rounded_rect(
-                Rect::new(cx - r, cy, r, r),
-                [0.0, 0.0, 0.0, r],
-                Rgba::from_rgb_hex(0x5F6368),
-            );
-            canvas.fill_rounded_rect(
-                Rect::new(cx, cy, r, r),
-                [0.0, 0.0, r, 0.0],
-                Rgba::from_rgb_hex(0x4285F4),
-            );
+            // Pure circular mask with clean inner operator accents (zero squircle/quadrant seams)
+            canvas.fill_circle(cx, cy, r, Rgba::from_rgb_hex(0x2D3035));
+            canvas.fill_circle(cx + 9.5 * s, cy + 9.5 * s, 9.2 * s, G_BLUE);
             for (lx, ly, sym) in [
-                (cx - 12.0 * s, cy - 11.0 * s, "−"),
-                (cx + 10.5 * s, cy - 11.0 * s, "×"),
-                (cx - 12.0 * s, cy + 10.0 * s, "+"),
-                (cx + 10.5 * s, cy + 10.0 * s, "="),
+                (cx - 9.5 * s, cy - 9.5 * s, "+"),
+                (cx + 9.5 * s, cy - 9.5 * s, "−"),
+                (cx - 9.5 * s, cy + 9.5 * s, "×"),
+                (cx + 9.5 * s, cy + 9.5 * s, "="),
             ] {
                 canvas.draw_text(
                     Rect::new(lx - 8.0 * s, ly - 8.0 * s, 16.0 * s, 16.0 * s),
                     sym,
                     FontFace::PlexSansMedium,
-                    (13.5 * s).max(8.0),
+                    (13.0 * s).max(8.0),
                     white,
                     TextAlign::Center,
                 );

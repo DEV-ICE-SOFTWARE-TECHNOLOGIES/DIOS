@@ -35,7 +35,7 @@ pub fn tile_active_flags(state: &SystemState) -> [bool; QS_TILE_COUNT] {
         state.network.mobile_data_enabled,
         state.quick_share_enabled,
         state.dnd_enabled,
-        false, // Wallet
+        state.dark_theme,
         state.network.airplane_mode,
         state.auto_rotate,
         state.flashlight,
@@ -389,13 +389,13 @@ fn render_qs_page_0(
         },
         TileSpec {
             morph_idx: 5,
-            icon: CarbonIcon::Wallet,
-            label: "Wallet",
-            subtitle: Some("Unavailable"),
-            active: false,
-            unavailable: true,
+            icon: CarbonIcon::Contrast,
+            label: "Dark theme",
+            subtitle: Some(if state.dark_theme { "On" } else { "Off" }),
+            active: state.dark_theme,
+            unavailable: false,
             dual_target: false,
-            action: HitAction::NoOp,
+            action: HitAction::ToggleDarkTheme,
             expand_action: None,
         },
     ];
@@ -625,7 +625,7 @@ fn render_large_tile(
 
     canvas.fill_rounded_rect(rect, [radius; 4], bg);
 
-    let icon_sz = 26.0;
+    let icon_sz = 22.0;
     let icon_cx = if spec.dual_target {
         let circle_d = QsGeometry::TILE_TOGGLE_TARGET_DP;
         let circle_x = rect.x + 8.0;
@@ -663,19 +663,6 @@ fn render_large_tile(
         icon_sz,
         fg,
     );
-    // Cut horizontal minus bar inside filled DoNotDisturb circle
-    if spec.icon == CarbonIcon::DoNotDisturb {
-        let bar_bg = if spec.active {
-            sp.tile_active_bg
-        } else {
-            sp.tile_inactive_bg
-        };
-        canvas.fill_rounded_rect(
-            Rect::new(icon_cx - 5.5, icon_cy - 1.6, 11.0, 3.2),
-            [1.6; 4],
-            bar_bg,
-        );
-    }
 
     if spec.dual_target {
         let right_action = spec.expand_action.unwrap_or(spec.action);
@@ -689,7 +676,7 @@ fn render_large_tile(
     let text_w = (rect.w - 82.0).max(20.0);
     if let Some(sub) = spec.subtitle {
         canvas.draw_text(
-            Rect::new(text_x, rect.y + 18.0, text_w, 19.0),
+            Rect::new(text_x, rect.y + 17.0, text_w, 20.0),
             truncate_to_width(
                 spec.label,
                 FontFace::PlexSansMedium,
@@ -795,15 +782,21 @@ fn render_m3e_brightness_slider(
         sp.slider_track,
     );
 
-    // Right-aligned BrightnessAuto icon
+    // Right-aligned BrightnessAuto icon (flips to on_primary when active fill passes behind it)
     let isz = 22.0;
+    let icon_x = rect.x + rect.w - isz - 14.0;
+    let icon_col = if rect.x + fill_w > icon_x + isz * 0.45 {
+        sp.tile_active_fg
+    } else {
+        sp.text_primary
+    };
     draw_icon(
         canvas,
         CarbonIcon::BrightnessAuto,
-        rect.x + rect.w - isz - 14.0,
+        icon_x,
         rect.y + (rect.h - isz) * 0.5,
         isz,
-        sp.text_primary,
+        icon_col,
     );
 
     hits.push(HitRegion {
