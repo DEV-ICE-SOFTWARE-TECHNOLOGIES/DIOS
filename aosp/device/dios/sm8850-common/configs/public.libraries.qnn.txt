@@ -1,0 +1,22 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Qualcomm Hexagon HTP (V81) / QNN & FastRPC public libraries for
+# Snapdragon Gemini Nano (com.google.android.aicore).
+# Installed as /vendor/etc/public.libraries-qnn.txt so it never collides
+# with an extracted vendor public.libraries.txt.
+#
+# Hard Tensor separation: zero EdgeTPU / DarwiNN libraries listed here.
+#
+libcdsprpc.so
+libQnnHtp.so
+libQnnHtpPrepare.so
+libQnnHtpV81Stub.so
+libQnnHtpV81CalculatorStub.so
+libQnnSystem.so
+libQnnCpu.so
+libQnnGpu.so
+libQnnGenAiTransformer.so
+libQnnGenAiTransformerModel.so
+libQnnGenAiTransformerCpuOpPkg.so

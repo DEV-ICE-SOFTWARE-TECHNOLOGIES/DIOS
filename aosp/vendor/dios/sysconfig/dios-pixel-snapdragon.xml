@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+    SPDX-License-Identifier: Apache-2.0
+
+    Curated non-Tensor Pixel-software & Google-capability sysconfig bridge.
+    Deliberately excludes wholesale pixel_experience_20xx.xml and all
+    Tensor-only features (EdgeTPU / DarwiNN).
+-->
+<config>
+    <!-- Baseline Google & Assistant capabilities (hardware-agnostic) -->
+    <feature name="com.google.android.feature.GOOGLE_BUILD" />
+    <feature name="com.google.android.feature.GOOGLE_EXPERIENCE" />
+    <feature name="com.google.android.feature.EXCHANGE_6_2" />
+    <feature name="com.google.android.feature.WELLBEING" />
+    <feature name="com.google.android.feature.AER_OPTIMIZED" />
+
+    <!-- Snapdragon AICore & Private Compute Services background seam -->
+    <allow-in-power-save package="com.google.android.aicore" />
+    <allow-in-power-save-except-idle package="com.google.android.aicore" />
+    <allow-in-power-save package="com.google.android.as" />
+    <allow-in-power-save package="com.google.android.as.oss" />
+
+    <!-- Allow Google Dialer / Gboard / Recorder clean data usage under Doze -->
+    <allow-in-power-save-except-idle package="com.google.android.dialer" />
+    <allow-in-data-usage-save package="com.google.android.as.oss" />
+    <allow-in-data-usage-save package="com.google.android.aicore" />
+
+    <!-- Explicit DIOS UI sovereignty: third-party SystemUI/Launcher never auto-bound -->
+    <disabled-until-used-preinstalled-carrier-app package="com.google.android.setupwizard" />
+</config>

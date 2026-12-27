@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+    SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="wifi_tether_configure_ssid_default" translatable="false">POCO F8 Ultra</string>
+</resources>

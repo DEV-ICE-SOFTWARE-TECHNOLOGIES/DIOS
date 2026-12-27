@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+    SPDX-License-Identifier: Apache-2.0
+
+    SM8850 (canoe) base VINTF device manifest fragment (target-level 202504).
+    Extracted vendor blobs contribute additional HAL manifests via vendor/xiaomi/.
+-->
+<manifest version="9.0" type="device" target-level="202504">
+</manifest>

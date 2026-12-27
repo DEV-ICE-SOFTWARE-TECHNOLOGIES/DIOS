@@ -1,0 +1,11 @@
+//
+// SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+runtime_resource_overlay {
+    name: "DIOSWifiOverlayMyron",
+    product_specific: true,
+    manifest: "AndroidManifest.xml",
+    resource_dirs: ["res"],
+}

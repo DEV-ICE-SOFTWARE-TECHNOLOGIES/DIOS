@@ -1,0 +1,23 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# DIOS SM8850 (canoe) platform init — Hexagon NPU/FastRPC & diosd-aligned tuning
+#
+
+on early-init
+    # Expose Hexagon QNN/HTP skeleton search path for FastRPC/CDSP
+    export ADSP_LIBRARY_PATH /odm/lib/rfsa/adsp;/vendor/lib/rfsa/adsp;/vendor/dsp
+    symlink /vendor/dsp /dsp
+
+on init
+    # Ensure FastRPC CDSP device node is ready for Hexagon HTP inference
+    chmod 0666 /dev/fastrpc-cdsp
+    chmod 0660 /dev/fastrpc-cdsp-secure
+
+on boot
+    # Enable MGLRU and BBR congestion control (aligned with diosd)
+    write /sys/kernel/mm/lru_gen/enabled 7
+    write /proc/sys/net/ipv4/tcp_congestion_control bbr
+    # Trigger Hexagon CDSP readiness property
+    setprop ro.dios.npu.ready 1

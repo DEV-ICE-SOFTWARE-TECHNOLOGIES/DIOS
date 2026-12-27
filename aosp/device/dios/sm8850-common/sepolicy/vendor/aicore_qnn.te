@@ -1,0 +1,14 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Strict Enforcing SEPolicy for Snapdragon Gemini Nano (AICore) & QNN/Hexagon HTP.
+# Grants priv_app (AICore / Private Compute Services) narrowly scoped access
+# to FastRPC CDSP devices and QNN same-process HAL libraries.
+#
+# vendor_qdsp_device and same_process_hal_file are provided by
+# device/qcom/sepolicy_vndr/sm8850.
+#
+
+allow priv_app vendor_qdsp_device:chr_file rw_file_perms;
+allow priv_app same_process_hal_file:file { read open getattr map execute };

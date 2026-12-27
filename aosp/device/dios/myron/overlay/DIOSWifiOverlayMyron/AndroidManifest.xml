@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+    SPDX-License-Identifier: Apache-2.0
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.dios.overlay.wifi.myron">
+
+    <overlay
+        android:isStatic="true"
+        android:priority="700"
+        android:targetPackage="com.android.wifi.resources" />
+</manifest>

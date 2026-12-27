@@ -1,0 +1,14 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Baseline kernel module blocklist for SM8850 (canoe)
+#
+blocklist 8250_of
+blocklist atomic64_test
+blocklist dummy-cpufreq
+blocklist dummy_hcd
+blocklist lkdtm
+blocklist locktorture
+blocklist mmrm_test_module
+blocklist ipclite_test

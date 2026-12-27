@@ -1,0 +1,12 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# DIOS coredomain SEPolicy seam (strict Enforcing).
+# Platform-agnostic baseline for AI/NPU isolation; device-specific FastRPC
+# rules live in device/dios/<platform>-common/sepolicy/.
+#
+
+# Read-only access to DIOS AI/GApps configuration properties is covered by
+# standard default_prop / exported_system_prop rules in AOSP 17.
+# Do not grant blanket access to vendor hardware devices from coredomain here.

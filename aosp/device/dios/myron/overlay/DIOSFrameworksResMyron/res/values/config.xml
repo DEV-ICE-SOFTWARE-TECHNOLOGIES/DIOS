@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+    SPDX-License-Identifier: Apache-2.0
+
+    POCO F8 Ultra (myron) hardware display cutout, 120 Hz LTPO & brightness curve
+-->
+<resources>
+    <!-- Front camera punch-hole cutout bounding path -->
+    <string name="config_mainBuiltInDisplayCutout" translatable="false">M 0,0 H -36 V 144 H 36 V 0 H 0 Z</string>
+
+    <!-- 120 Hz LTPO default peak refresh rate -->
+    <integer name="config_defaultRefreshRate">0</integer>
+    <integer name="config_defaultPeakRefreshRate">120</integer>
+
+    <!-- Backlight / brightness bounds -->
+    <item format="float" name="config_screenBrightnessSettingMinimumFloat" type="dimen">0.000244171</item>
+    <item format="float" name="config_screenBrightnessSettingMaximumFloat" type="dimen">1.0</item>
+    <item format="float" name="config_screenBrightnessSettingDefaultFloat" type="dimen">0.052313514</item>
+    <integer name="config_screenBrightnessDim">17</integer>
+    <item format="float" name="config_screenBrightnessDimFloat" type="dimen">0.000244171</item>
+
+    <array name="config_screenBrightnessBacklight">
+        <item>1</item>
+        <item>255</item>
+    </array>
+    <array name="config_screenBrightnessNits">
+        <item>2</item>
+        <item>1000</item>
+    </array>
+
+    <!-- Auto-brightness hysteresis & debounce -->
+    <integer name="config_autoBrightnessBrighteningLightDebounce">1000</integer>
+    <integer name="config_autoBrightnessDarkeningLightDebounce">1000</integer>
+    <fraction name="config_autoBrightnessAdjustmentMaxGamma">100.0%</fraction>
+    <integer name="config_brightness_ramp_rate_fast">180</integer>
+    <integer name="config_brightness_ramp_rate_slow">60</integer>
+
+    <integer-array name="config_ambientThresholdLevels">
+        <item>2</item>
+        <item>10</item>
+        <item>30</item>
+        <item>100</item>
+        <item>800</item>
+        <item>2000</item>
+        <item>4000</item>
+    </integer-array>
+    <integer-array name="config_ambientBrighteningThresholds">
+        <item>2</item>
+        <item>6</item>
+        <item>10</item>
+        <item>30</item>
+        <item>100</item>
+        <item>400</item>
+        <item>600</item>
+        <item>1000</item>
+    </integer-array>
+    <integer-array name="config_ambientDarkeningThresholds">
+        <item>800</item>
+        <item>800</item>
+        <item>500</item>
+        <item>500</item>
+        <item>500</item>
+        <item>500</item>
+        <item>500</item>
+        <item>500</item>
+    </integer-array>
+    <integer-array name="config_screenBrighteningThresholds">
+        <item>0</item>
+    </integer-array>
+    <integer-array name="config_screenDarkeningThresholds">
+        <item>0</item>
+    </integer-array>
+</resources>

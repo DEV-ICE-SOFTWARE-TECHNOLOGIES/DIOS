@@ -1,0 +1,85 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# POCO F8 Ultra (myron / SM8850-AC) proprietary vendor extraction manifest.
+# Extracted locally from Stock HyperOS firmware into gitignored
+# aosp-src/vendor/xiaomi/{myron,sm8850-common}/.
+#
+# Format: [target:]<partition-relative-path>
+#   Prefix "common:" -> vendor/xiaomi/sm8850-common/proprietary/
+#   Prefix "myron:"  -> vendor/xiaomi/myron/proprietary/
+#   Prefix "prebuilt:" -> vendor/xiaomi/myron/prebuilt/ (kernel/dtbo fallback)
+#
+# Hard Tensor separation: zero EdgeTPU / DarwiNN / Pixel-Tensor blobs listed.
+#
+
+# Prebuilt Kernel / DTBO fallback (used if kernel sources are not built inline)
+prebuilt:boot.img
+prebuilt:dtbo.img
+
+# CDSP / FastRPC (Qualcomm Hexagon NPU transport)
+common:vendor/bin/cdsprpcd
+common:vendor/etc/init/vendor.qti.cdsprpc-service.rc
+common:vendor/etc/init/vendor.qti.fastrpc.pd-default-config.rc
+common:vendor/lib64/libcdsp_default_listener.so
+common:vendor/lib64/libcdsprpc.so
+common:vendor/lib64/libsysmon_cdsp_skel.so
+common:vendor/lib64/libnspextensiongenericqnnservice.so
+common:vendor/etc/public.libraries.txt
+
+# Qualcomm Hexagon HTP V81 / QNN (native Gemini Nano / AICore backend)
+common:odm/lib64/libQnnCpu.so
+common:odm/lib64/libQnnGpu.so
+common:odm/lib64/libQnnHtp.so
+common:odm/lib64/libQnnHtpPrepare.so
+common:odm/lib64/libQnnHtpNetRunExtensions.so
+common:odm/lib64/libQnnHtpV81Stub.so
+common:odm/lib64/libQnnHtpV81CalculatorStub.so
+common:odm/lib64/libQnnSystem.so
+common:odm/lib64/libQnnModelDlc.so
+common:odm/lib64/libQnnTFLiteDelegate.so
+common:odm/lib64/libQnnGenAiTransformer.so
+common:odm/lib64/libQnnGenAiTransformerModel.so
+common:odm/lib64/libQnnGenAiTransformerCpuOpPkg.so
+myron:odm/lib/rfsa/adsp/libQnnHexagonSkel_dspApp.so
+myron:odm/lib/rfsa/adsp/libQnnHtpV81.so
+myron:odm/lib/rfsa/adsp/libQnnHtpV81Skel.so
+myron:odm/lib/rfsa/adsp/libQnnNetRunDirectV81Skel.so
+myron:odm/lib/rfsa/adsp/libQnnSaver.so
+myron:odm/lib/rfsa/adsp/libQnnSystem.so
+myron:vendor/lib64/rfs/dsp/libHexlpQnnHtp.so
+myron:vendor/lib64/rfs/dsp/libHexlpQnnSystem.so
+myron:vendor/lib64/rfs/dsp/libnsp_ipc_cdsp_skel.so
+myron:vendor/lib64/rfs/dsp/libVppFrcQnnHtp.so
+
+# Audio / ACDB / SmartPA (canoe / myron)
+common:vendor/etc/acdbdata/canoe_mtp/MTP_workspaceFileXml.qwsp
+myron:vendor/lib/modules/tfa98xx_dlkm.ko
+
+# Touchscreen / Wireless charging / NFC / CDSP kernel modules (DLKM)
+myron:vendor/lib/modules/focaltech_touch_3683.ko
+myron:vendor/lib/modules/nxp-nci.ko
+myron:vendor/lib/modules/sc96281_comp.ko
+common:vendor/lib/modules/cdsprm.ko
+
+# Graphics (Adreno 840 / Vulkan 1.4)
+common:vendor/lib64/libGLESv2_adreno.so
+common:vendor/lib64/libEGL_adreno.so
+common:vendor/lib64/hw/vulkan.adreno.so
+
+# Display / Composer / Snapalloc
+common:vendor/lib64/libsdmcore.so
+common:vendor/lib64/libsdmutils.so
+
+# Biometrics (Ultrasonic UDFPS)
+myron:odm/bin/hw/android.hardware.biometrics.fingerprint-service.xiaomi
+
+# Radio / IMS / QMI / Wi-Fi / BT / GNSS / Sensors / Thermal
+common:vendor/bin/pm-service
+common:vendor/bin/pd-mapper
+common:vendor/bin/cnd
+common:vendor/bin/imsdaemon
+common:vendor/bin/imsrcsd
+common:vendor/lib64/libril-qc-hal-qmi.so
+common:vendor/lib64/libqti-perfd-client.so

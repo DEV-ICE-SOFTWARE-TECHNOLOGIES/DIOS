@@ -1,0 +1,27 @@
+//
+// SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+prebuilt_etc {
+    name: "dios_fstab.qcom",
+    filename: "fstab.qcom",
+    src: "etc/fstab.qcom",
+    vendor: true,
+    vendor_ramdisk_available: true,
+}
+
+prebuilt_etc {
+    name: "dios_init.sm8850.rc",
+    filename: "init.dios.sm8850.rc",
+    src: "etc/init.dios.sm8850.rc",
+    sub_dir: "init/hw",
+    vendor: true,
+}
+
+prebuilt_etc {
+    name: "dios_ueventd.rc",
+    filename: "ueventd.dios.rc",
+    src: "etc/ueventd.dios.rc",
+    vendor: true,
+}

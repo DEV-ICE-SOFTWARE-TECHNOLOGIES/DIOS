@@ -1,4 +1,10 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
 # DIOS Barebone AOSP 17 GSI Board Configuration (ARM64)
+#
+
 include build/make/target/board/BoardConfigGsiCommon.mk
 
 TARGET_ARCH := arm64
@@ -14,5 +20,5 @@ TARGET_2ND_CPU_VARIANT := generic
 
 BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
 
-# Enforcing SELinux policy for diosd (never permissive)
-SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += packages/services/DIOSDaemon/sepolicy
+# Shared DIOS SEPolicy configuration (strict Enforcing)
+include vendor/dios/config/BoardConfigDios.mk

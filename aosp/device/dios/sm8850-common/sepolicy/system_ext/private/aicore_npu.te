@@ -1,0 +1,7 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# SM8850 coredomain SEPolicy extensions (strict Enforcing).
+# Hardware-specific FastRPC permissions are declared in sepolicy/vendor/aicore_qnn.te.
+#

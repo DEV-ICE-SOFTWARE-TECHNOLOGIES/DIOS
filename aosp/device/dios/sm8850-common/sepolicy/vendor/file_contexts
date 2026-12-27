@@ -1,0 +1,11 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# QNN / Hexagon HTP V81 same-process HAL library labels for AICore FastRPC.
+#
+
+/odm/lib64/libQnn.*\.so                     u:object_r:same_process_hal_file:s0
+/odm/lib/rfsa/adsp/libQnn.*\.so             u:object_r:same_process_hal_file:s0
+/vendor/lib64/libQnn.*\.so                  u:object_r:same_process_hal_file:s0
+/vendor/lib64/rfs/dsp/lib.*Qnn.*\.so        u:object_r:same_process_hal_file:s0

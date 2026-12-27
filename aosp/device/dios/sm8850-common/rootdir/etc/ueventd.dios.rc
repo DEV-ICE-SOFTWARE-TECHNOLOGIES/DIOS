@@ -1,0 +1,12 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# DIOS SM8850 (canoe) ueventd permissions for Hexagon FastRPC / CDSP / NSP
+#
+
+/dev/fastrpc-adsp           0664   system     system
+/dev/fastrpc-cdsp           0666   system     system
+/dev/fastrpc-cdsp-secure    0660   system     system
+/dev/fastrpc-nsp*           0666   system     system
+/dev/fastrpc-sdsp           0660   system     system

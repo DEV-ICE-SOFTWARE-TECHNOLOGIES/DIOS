@@ -14,6 +14,9 @@ DRY_RUN=false
 NO_REEXEC=false
 CONTAINER_EXPLICIT=false
 JOBS_OVERRIDDEN=false
+LUNCH_EXPLICIT=false
+DIOS_DEVICE="${DIOS_DEFAULT_DEVICE:-myron}"
+DIOS_GAPPS="${DIOS_DEFAULT_GAPPS:-none}"
 ORIG_ARGS=("$@")
 
 usage() {
@@ -23,23 +26,27 @@ Usage: DIOS-build.sh [GLOBAL OPTIONS] <COMMAND> [COMMAND OPTIONS]
 Global Options:
   --dry-run                 Print commands without executing them
   --container <name>        Force Distrobox delegation into <name> (optional fallback)
-  --lunch <target>          Override AOSP lunch target (default from DIOS.cfg)
-  -j, --jobs <count>        Override parallel build jobs (default: 20 for systemimage, 32 for components)
+  --device <myron|gsi>      Select target device (default from DIOS.cfg: myron)
+  --gapps <profile>         Set WITH_AURA_GAPPS (none|dios_snapdragon|core|microg; default: none)
+  --lunch <target>          Override AOSP lunch target
+  -j, --jobs <count>        Override parallel build jobs (default: 20 for full image, 32 for components)
   -h, --help                Show this help message
 
 Commands:
   init                      Initialize Clean AOSP checkout in aosp-src/ and link DIOS modules
-  sync                      Sync AOSP source tree and refresh DIOS module symlinks
+  sync                      Sync AOSP source tree and refresh DIOS module staging
   clean [--installclean|--rust]
                             Clean AOSP build artifacts (or Rust targets with --rust)
-  build [--dev] [target...] Run Soong build (default: systemimage with USE_CCACHE=0, -j20, GOMEMLIMIT=18GiB, -Xmx4g);
-                            --dev sets WITH_DEXPREOPT=false for fast dev GSIs
+  build [--dev] [target...] Run Soong build (myron default: otapackage; gsi default: systemimage;
+                            USE_CCACHE=0, -j20, GOMEMLIMIT=18GiB, -Xmx4g);
+                            --dev sets WITH_DEXPREOPT=false for fast dev builds
                             (component fast-build: DIOSBridge DIOSShell diosd DIOSFallbackThemeOverlay with -j32, -Xmx4g)
-  package [--input <img >] [--output-dir <dir>]
-                            Convert sparse image (simg2img) -> xz -T0 -9e + SHA-256
-  dsu [--input <img>]       Fast-compress system.img (.img.gz), push via adb & launch Android DSU installer
+  package [--input <path>] [--output-dir <dir>]
+                            gsi: simg2img -> xz -T0 -9e + SHA-256
+                            myron: copy OTA ZIP -> out/releases/DIOS-myron-*.zip + SHA-256
+  dsu [--input <img>]       Fast-compress GSI system.img (.img.gz), push via adb & launch Android DSU installer
   deploy [--image <path>] [--slot <a|b|current>] [--reboot-bootloader] [--wipe]
-                            Flash built/packaged system image via fastboot
+                            Flash built/packaged image via fastboot (manual invocation only)
 EOF
 }
 
@@ -114,14 +121,78 @@ maybe_delegate_container() {
   exec distrobox enter "$DIOS_DISTROBOX_NAME" -- "$DIOS_ROOT/scripts/DIOS-build.sh" --no-reexec "${ORIG_ARGS[@]}"
 }
 
+resolve_target_defaults() {
+  case "$DIOS_DEVICE" in
+    myron)
+      if [[ "$LUNCH_EXPLICIT" == false ]]; then
+        DIOS_LUNCH_TARGET="dios_myron-trunk_staging-userdebug"
+      fi
+      DIOS_DEFAULT_BUILD_TARGET="${DIOS_DEFAULT_BUILD_TARGET:-otapackage}"
+      ;;
+    gsi)
+      if [[ "$LUNCH_EXPLICIT" == false ]]; then
+        DIOS_LUNCH_TARGET="dios_arm64-trunk_staging-userdebug"
+      fi
+      DIOS_DEFAULT_BUILD_TARGET="${DIOS_DEFAULT_BUILD_TARGET:-systemimage}"
+      ;;
+    *)
+      die "Unsupported --device '$DIOS_DEVICE'. Expected: myron or gsi."
+      ;;
+  esac
+
+  case "$DIOS_GAPPS" in
+    none|dios_snapdragon|core|microg) ;;
+    *)
+      die "Unsupported --gapps '$DIOS_GAPPS'. Expected: none, dios_snapdragon, core, or microg."
+      ;;
+  esac
+}
+
+stage_local_manifest() {
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  local manifest_src="$DIOS_ROOT/aosp/local_manifests/myron.xml"
+  local manifest_dst_dir="$aosp_dir/.repo/local_manifests"
+  local manifest_dst="$manifest_dst_dir/myron.xml"
+
+  if [[ "$DIOS_DEVICE" == "myron" ]]; then
+    [[ -f "$manifest_src" ]] || die "Missing local manifest: $manifest_src"
+    if [[ "$DRY_RUN" == true ]]; then
+      log "[dry-run] Stage local manifest: $manifest_src -> $manifest_dst"
+    else
+      mkdir -p "$manifest_dst_dir"
+      cp -f "$manifest_src" "$manifest_dst"
+    fi
+  else
+    if [[ "$DRY_RUN" == true ]]; then
+      log "[dry-run] Hide local manifest for gsi target: rm -f $manifest_dst"
+    else
+      rm -f "$manifest_dst"
+    fi
+  fi
+}
+
 link_dios_modules() {
   local aosp_dir="$DIOS_ROOT/aosp-src"
   local rel_paths=(
+    "vendor/dios"
+    "device/dios/sm8850-common"
+    "device/dios/myron"
     "device/dios/gsi"
     "packages/services/DIOSBridge"
     "packages/services/DIOSDaemon"
     "packages/apps/DIOSShell"
   )
+
+  # Remove stale GSI paths moved into vendor/dios to prevent duplicate Soong modules.
+  for stale in "device/dios/gsi/fonts" "device/dios/gsi/overlays"; do
+    if [[ -e "$aosp_dir/$stale" || -L "$aosp_dir/$stale" ]]; then
+      if [[ "$DRY_RUN" == true ]]; then
+        log "[dry-run] Remove stale staged directory: $aosp_dir/$stale"
+      else
+        rm -rf "${aosp_dir:?}/$stale"
+      fi
+    fi
+  done
 
   for rel in "${rel_paths[@]}"; do
     local src="$DIOS_ROOT/aosp/$rel"
@@ -138,7 +209,7 @@ link_dios_modules() {
     fi
     mkdir -p "$dst"
     # AOSP's soong_finder does not traverse directory symlinks, so mirror
-    # the directory tree and symlink individual files (skipping target/).
+    # the directory tree and hardlink/copy individual files (skipping target/).
     (
       cd "$src"
       find . \( -name target -o -name .git \) -prune -o -type d -print | while IFS= read -r d; do
@@ -154,6 +225,8 @@ link_dios_modules() {
     )
   done
 
+  stage_local_manifest
+
   local shell_so="$DIOS_ROOT/DIOS-UI/target/aarch64-linux-android/release/libdios_android.so"
   local shell_jni_dst="$aosp_dir/packages/apps/DIOSShell/jni/arm64-v8a/libdios_android.so"
   if [[ -f "$shell_so" ]]; then
@@ -163,6 +236,33 @@ link_dios_modules() {
       mkdir -p "$(dirname -- "$shell_jni_dst")"
       [[ -L "$shell_jni_dst" ]] && rm -f "$shell_jni_dst"
       ln -f "$shell_so" "$shell_jni_dst" 2>/dev/null || cp -f "$shell_so" "$shell_jni_dst"
+    fi
+  fi
+}
+
+preflight_checks() {
+  local is_full_image="$1"
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+
+  if [[ "$DIOS_DEVICE" == "myron" && "$is_full_image" == true ]]; then
+    local vendor_mk="$aosp_dir/vendor/xiaomi/myron/myron-vendor.mk"
+    if [[ ! -f "$vendor_mk" ]]; then
+      if [[ "$DRY_RUN" == true ]]; then
+        warn "Extracted vendor tree missing ($vendor_mk). Run: ./aosp/device/dios/myron/extract-files/extract-myron-vendor.sh --firmware <path-to-hyperos-firmware>"
+      else
+        die "Missing extracted POCO F8 Ultra vendor tree ($vendor_mk). Run: ./aosp/device/dios/myron/extract-files/extract-myron-vendor.sh --firmware <path-to-hyperos-firmware>"
+      fi
+    fi
+  fi
+
+  if [[ "$DIOS_GAPPS" != "none" ]]; then
+    local gapps_mk="$aosp_dir/vendor/aura-gapps/profiles/${DIOS_GAPPS}.mk"
+    if [[ ! -f "$gapps_mk" ]]; then
+      if [[ "$DRY_RUN" == true ]]; then
+        warn "AURA-GApps profile missing ($gapps_mk). Link or clone vendor/aura-gapps before building with --gapps $DIOS_GAPPS."
+      else
+        die "Missing AURA-GApps profile ($gapps_mk). Clone DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA-GApps into $aosp_dir/vendor/aura-gapps."
+      fi
     fi
   fi
 }
@@ -298,11 +398,15 @@ cmd_build() {
 
   local is_full_image=false
   for t in "${targets[@]}"; do
-    if [[ "$t" == "systemimage" ]]; then
-      is_full_image=true
-      break
-    fi
+    case "$t" in
+      systemimage|otapackage|dist|vendorimage|bootimage|superimage)
+        is_full_image=true
+        break
+        ;;
+    esac
   done
+
+  preflight_checks "$is_full_image"
 
   local java_opts="$DIOS_COMPONENT_JAVA_OPTS"
   local gomemlimit="${DIOS_COMPONENT_GOMEMLIMIT:-$DIOS_GOMEMLIMIT}"
@@ -335,18 +439,20 @@ cmd_build() {
   fi
 
   if [[ "$DRY_RUN" == true ]]; then
+    link_dios_modules
     if [[ "$use_ccache_val" == "1" ]]; then
       log "[dry-run] export USE_CCACHE=1 CCACHE_EXEC=$ccache_exec CCACHE_DIR=$ccache_dir CCACHE_SLOPPINESS=$ccache_slop CCACHE_COMPRESS=1 CCACHE_COMPRESSLEVEL=3"
     else
       log "[dry-run] export USE_CCACHE=0 (ccache disabled; using incremental out/)"
     fi
-    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && lunch $DIOS_LUNCH_TARGET && USE_CCACHE=$use_ccache_val GOMEMLIMIT=$gomemlimit GOGC=$gogc _JAVA_OPTIONS=\"$java_opts\"$dexpreopt_note m ${make_args[*]} ${targets[*]})"
+    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && WITH_AURA_GAPPS=$DIOS_GAPPS lunch $DIOS_LUNCH_TARGET && WITH_AURA_GAPPS=$DIOS_GAPPS USE_CCACHE=$use_ccache_val GOMEMLIMIT=$gomemlimit GOGC=$gogc _JAVA_OPTIONS=\"$java_opts\"$dexpreopt_note m ${make_args[*]} ${targets[*]})"
     return 0
   fi
 
   [[ -f "$aosp_dir/build/envsetup.sh" ]] || die "AOSP source tree missing in $aosp_dir. Run init/sync first."
   link_dios_modules
 
+  export WITH_AURA_GAPPS="$DIOS_GAPPS"
   export USE_CCACHE="$use_ccache_val"
   if [[ "$use_ccache_val" == "1" ]]; then
     export CCACHE_EXEC="$ccache_exec"
@@ -358,15 +464,16 @@ cmd_build() {
     unset CCACHE_EXEC CCACHE_DIR CCACHE_SLOPPINESS CCACHE_COMPRESS CCACHE_COMPRESSLEVEL
   fi
 
-  log "Building '${targets[*]}' for '$DIOS_LUNCH_TARGET' (args=${make_args[*]}, USE_CCACHE=$use_ccache_val, GOMEMLIMIT=$gomemlimit, GOGC=$gogc, java=$java_opts, dev=$dev_mode)..."
+  log "Building '${targets[*]}' for '$DIOS_LUNCH_TARGET' (device=$DIOS_DEVICE, gapps=$DIOS_GAPPS, args=${make_args[*]}, USE_CCACHE=$use_ccache_val, GOMEMLIMIT=$gomemlimit, GOGC=$gogc, java=$java_opts, dev=$dev_mode)..."
   (
     cd "$aosp_dir"
     set +u
     # shellcheck source=/dev/null
     source build/envsetup.sh
-    lunch "$DIOS_LUNCH_TARGET"
+    WITH_AURA_GAPPS="$DIOS_GAPPS" lunch "$DIOS_LUNCH_TARGET"
     set -u
     if [[ "$dev_mode" == true ]]; then
+      WITH_AURA_GAPPS="$DIOS_GAPPS" \
       USE_CCACHE="$use_ccache_val" \
       GOMEMLIMIT="$gomemlimit" \
       GOGC="$gogc" \
@@ -374,6 +481,7 @@ cmd_build() {
       WITH_DEXPREOPT=false \
         m "${make_args[@]}" "${targets[@]}"
     else
+      WITH_AURA_GAPPS="$DIOS_GAPPS" \
       USE_CCACHE="$use_ccache_val" \
       GOMEMLIMIT="$gomemlimit" \
       GOGC="$gogc" \
@@ -453,9 +561,30 @@ cmd_package() {
     esac
   done
 
-  local stamp artifact_base raw_img out_xz
+  local stamp artifact_base raw_img out_xz out_zip
   stamp="$(date +%Y%m%d-%H%M%S)"
-  artifact_base="DIOS-${product}-${stamp}"
+  artifact_base="DIOS-${DIOS_DEVICE}-${stamp}"
+
+  if [[ "$DIOS_DEVICE" == "myron" ]]; then
+    local ota_zip="$DIOS_ROOT/aosp-src/out/target/product/myron/dios_myron-ota.zip"
+    if [[ -f "$input_img" && "$input_img" == *.zip ]]; then
+      ota_zip="$input_img"
+    fi
+    out_zip="$out_dir/${artifact_base}.zip"
+    if [[ "$DRY_RUN" == true ]]; then
+      log "[dry-run] mkdir -p $out_dir"
+      log "[dry-run] cp -f $ota_zip $out_zip"
+      log "[dry-run] (cd $out_dir && sha256sum ${artifact_base}.zip > ${artifact_base}.zip.sha256)"
+      return 0
+    fi
+    [[ -f "$ota_zip" ]] || die "OTA ZIP not found: $ota_zip (run 'DIOS-build.sh --device myron build' first)."
+    mkdir -p "$out_dir"
+    cp -f "$ota_zip" "$out_zip"
+    (cd "$out_dir" && sha256sum "${artifact_base}.zip" > "${artifact_base}.zip.sha256")
+    log "Packaged release: $out_zip"
+    return 0
+  fi
+
   raw_img="$out_dir/${artifact_base}.raw.img"
   out_xz="$out_dir/${artifact_base}.img.xz"
 
@@ -679,9 +808,20 @@ while [[ $# -gt 0 ]]; do
       CONTAINER_EXPLICIT=true
       shift 2
       ;;
+    --device)
+      [[ $# -ge 2 ]] || die "--device requires an argument (myron or gsi)"
+      DIOS_DEVICE="$2"
+      shift 2
+      ;;
+    --gapps)
+      [[ $# -ge 2 ]] || die "--gapps requires an argument (none, dios_snapdragon, core, microg)"
+      DIOS_GAPPS="$2"
+      shift 2
+      ;;
     --lunch)
       [[ $# -ge 2 ]] || die "--lunch requires an argument"
       DIOS_LUNCH_TARGET="$2"
+      LUNCH_EXPLICIT=true
       shift 2
       ;;
     -j|--jobs)
@@ -707,6 +847,8 @@ done
   usage
   exit 1
 }
+
+resolve_target_defaults
 
 COMMAND="$1"
 shift
