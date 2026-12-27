@@ -6,6 +6,7 @@
 #
 
 COMMON_PATH := device/dios/sm8850-common
+BUILD_BROKEN_ELF_PREBUILT_PRODUCT_COPY_FILES := true
 
 # Virtual A/B OTA partitions
 AB_OTA_UPDATER := true
@@ -134,12 +135,13 @@ DEVICE_MANIFEST_SKUS := canoe
 DEVICE_MANIFEST_CANOE_FILES += \
     $(COMMON_PATH)/vintf/manifest_canoe.xml
 
-# Wi-Fi (qcwcn / qca_cld3)
+# Wi-Fi (qcwcn / wcn8850 / qca_cld3)
 BOARD_WLAN_DEVICE := qcwcn
+BOARD_WLAN_CHIP := wcn8850
 BOARD_HOSTAPD_DRIVER := NL80211
-BOARD_HOSTAPD_PRIVATE_LIB := lib_driver_cmd_$(BOARD_WLAN_DEVICE)
+BOARD_HOSTAPD_PRIVATE_LIB := //hardware/qcom/wlan/wcn8850/qcwcn/wpa_supplicant_8_lib:lib_driver_cmd_qcwcn
 BOARD_WPA_SUPPLICANT_DRIVER := NL80211
-BOARD_WPA_SUPPLICANT_PRIVATE_LIB := lib_driver_cmd_$(BOARD_WLAN_DEVICE)
+BOARD_WPA_SUPPLICANT_PRIVATE_LIB := //hardware/qcom/wlan/wcn8850/qcwcn/wpa_supplicant_8_lib:lib_driver_cmd_qcwcn
 CONFIG_IEEE80211AX := true
 WIFI_DRIVER_DEFAULT := qca_cld3
 WIFI_DRIVER_STATE_CTRL_PARAM := "/dev/wlan"

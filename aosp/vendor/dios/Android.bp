@@ -1,9 +1,0 @@
-//
-// SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
-// SPDX-License-Identifier: Apache-2.0
-//
-
-mkdir {
-    name: "dios_addon_d_dir",
-    dir: "addon.d",
-}

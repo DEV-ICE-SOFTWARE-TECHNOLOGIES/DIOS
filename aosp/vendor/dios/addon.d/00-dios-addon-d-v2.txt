@@ -1,0 +1,7 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Marker file ensuring /system/addon.d/ exists in Clean AOSP 17 builds for
+# flashable AURA-GApps addon.d-v2 OTA survival scripts.
+#

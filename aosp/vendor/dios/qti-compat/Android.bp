@@ -1,0 +1,13 @@
+//
+// SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Minimal Clean-AOSP-17 header library shim so out-of-tree SM8850 kernel module
+// Android.bp files (e.g. dataipa/ipanat) parse cleanly without requiring
+// external QCOM common build/soong extensions.
+//
+
+cc_library_headers {
+    name: "qti_kernel_headers",
+    vendor_available: true,
+}

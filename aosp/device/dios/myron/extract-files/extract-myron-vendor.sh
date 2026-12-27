@@ -16,6 +16,7 @@ MANIFEST="$SCRIPT_DIR/proprietary-files-myron.txt"
 AOSP_ROOT="$DIOS_ROOT/aosp-src"
 FIRMWARE_PATH=""
 DRY_RUN=false
+KEEP_WORKDIR=false
 WORK_DIR=""
 
 usage() {
@@ -23,10 +24,11 @@ usage() {
 Usage: extract-myron-vendor.sh --firmware <path> [OPTIONS]
 
 Options:
-  --firmware <path>     Path to Stock HyperOS payload.bin, OTA .zip, or extracted directory
-                        containing vendor/, odm/, vendor_dlkm/, boot.img, dtbo.img
+  --firmware <path>     Path to Stock HyperOS Fastboot .tgz/.tar.gz, payload.bin, OTA .zip,
+                        or extracted directory containing vendor/, odm/, vendor_dlkm/, Image, dtbo.img
   --aosp-root <path>    Target AOSP source tree (default: <DIOS_ROOT>/aosp-src)
   --manifest <path>     Override proprietary file list (default: proprietary-files-myron.txt)
+  --keep-workdir        Keep temporary NVMe extraction directory under out/tmp/ after run
   --dry-run             Show planned actions without writing vendor files
   -h, --help            Show this help message
 EOF
@@ -46,8 +48,10 @@ die() {
 }
 
 cleanup() {
-  if [[ -n "$WORK_DIR" && -d "$WORK_DIR" ]]; then
+  if [[ "$KEEP_WORKDIR" == false && -n "$WORK_DIR" && -d "$WORK_DIR" ]]; then
     rm -rf "$WORK_DIR"
+  elif [[ "$KEEP_WORKDIR" == true && -n "$WORK_DIR" && -d "$WORK_DIR" ]]; then
+    log "Keeping workdir: $WORK_DIR"
   fi
 }
 trap cleanup EXIT
@@ -69,6 +73,10 @@ while [[ $# -gt 0 ]]; do
       MANIFEST="$2"
       shift 2
       ;;
+    --keep-workdir)
+      KEEP_WORKDIR=true
+      shift
+      ;;
     --dry-run)
       DRY_RUN=true
       shift
@@ -89,9 +97,103 @@ done
 }
 [[ -r "$MANIFEST" ]] || die "Manifest not readable: $MANIFEST"
 
+# Prepend AOSP host tools so simg2img, lpunpack, fsck.erofs, debugfs, unpack_bootimg are found.
+HOST_BIN_DIR="$AOSP_ROOT/out/host/linux-x86/bin"
+if [[ -d "$HOST_BIN_DIR" ]]; then
+  PATH="$HOST_BIN_DIR:$PATH"
+  export PATH
+fi
+
 MYRON_VENDOR_DIR="$AOSP_ROOT/vendor/xiaomi/myron"
 COMMON_VENDOR_DIR="$AOSP_ROOT/vendor/xiaomi/sm8850-common"
 SRC_DIR=""
+
+is_sparse_image() {
+  local img="$1"
+  local magic
+  magic="$(od -An -tx1 -N4 "$img" 2>/dev/null | tr -d ' \n')"
+  [[ "$magic" == "3aff26ed" ]]
+}
+
+unpack_fs_image() {
+  local pimg="$1"
+  local pdst="$2"
+  local part_name="$3"
+
+  mkdir -p "$pdst"
+  if command -v fsck.erofs >/dev/null 2>&1 && fsck.erofs --extract="$pdst" "$pimg" >/dev/null 2>&1; then
+    log "Unpacked $part_name (EROFS)"
+  elif command -v 7z >/dev/null 2>&1 && 7z x -y "-o$pdst" "$pimg" >/dev/null 2>&1; then
+    log "Unpacked $part_name (7z)"
+  elif command -v debugfs >/dev/null 2>&1; then
+    log "Unpacking $part_name via debugfs..."
+    debugfs -R "rdump / $pdst" "$pimg" >/dev/null 2>&1 || warn "Partial debugfs unpack for $part_name"
+  else
+    warn "No mountless extractor (fsck.erofs / 7z / debugfs) found for $part_name"
+  fi
+}
+
+unpack_super_and_images() {
+  local img_dir="$1"
+  SRC_DIR="$WORK_DIR/fs"
+  mkdir -p "$SRC_DIR"
+
+  if [[ -f "$img_dir/super.img" ]]; then
+    local super_raw="$img_dir/super.raw.img"
+    if is_sparse_image "$img_dir/super.img"; then
+      command -v simg2img >/dev/null 2>&1 || die "simg2img is required to unsparse super.img"
+      log "Converting sparse super.img -> super.raw.img..."
+      simg2img "$img_dir/super.img" "$super_raw"
+      rm -f "$img_dir/super.img"
+    else
+      mv -f "$img_dir/super.img" "$super_raw"
+    fi
+
+    command -v lpunpack >/dev/null 2>&1 || die "lpunpack is required to unpack super.raw.img"
+    local lp_dir="$WORK_DIR/lp"
+    mkdir -p "$lp_dir"
+    log "Unpacking logical partitions via lpunpack..."
+    lpunpack "$super_raw" "$lp_dir"
+    rm -f "$super_raw"
+
+    for part in odm vendor vendor_dlkm system_dlkm; do
+      local pimg=""
+      if [[ -f "$lp_dir/${part}_a.img" ]]; then
+        pimg="$lp_dir/${part}_a.img"
+      elif [[ -f "$lp_dir/${part}.img" ]]; then
+        pimg="$lp_dir/${part}.img"
+      fi
+      if [[ -n "$pimg" ]]; then
+        unpack_fs_image "$pimg" "$SRC_DIR/$part" "$part"
+        rm -f "$pimg"
+      else
+        warn "Logical partition not found in super: $part"
+      fi
+    done
+  else
+    for part in odm vendor vendor_dlkm system_dlkm; do
+      if [[ -f "$img_dir/${part}.img" ]]; then
+        unpack_fs_image "$img_dir/${part}.img" "$SRC_DIR/$part" "$part"
+      fi
+    done
+  fi
+
+  for part in boot dtbo; do
+    if [[ -f "$img_dir/${part}.img" ]]; then
+      cp -f "$img_dir/${part}.img" "$SRC_DIR/${part}.img"
+    fi
+  done
+
+  if [[ -f "$img_dir/boot.img" ]] && command -v unpack_bootimg >/dev/null 2>&1; then
+    local boot_out="$WORK_DIR/boot"
+    mkdir -p "$boot_out"
+    log "Extracting kernel Image from boot.img via unpack_bootimg..."
+    unpack_bootimg --boot_img "$img_dir/boot.img" --out "$boot_out" >/dev/null
+    if [[ -f "$boot_out/kernel" ]]; then
+      cp -f "$boot_out/kernel" "$SRC_DIR/Image"
+    fi
+  fi
+}
 
 prepare_source_dir() {
   if [[ "$DRY_RUN" == true ]]; then
@@ -102,14 +204,39 @@ prepare_source_dir() {
 
   [[ -e "$FIRMWARE_PATH" ]] || die "Firmware path does not exist: $FIRMWARE_PATH"
 
+  mkdir -p "$DIOS_ROOT/out/tmp"
+
   if [[ -d "$FIRMWARE_PATH" ]]; then
+    if [[ -f "$FIRMWARE_PATH/super.img" || -f "$FIRMWARE_PATH/images/super.img" ]]; then
+      WORK_DIR="$(mktemp -d "$DIOS_ROOT/out/tmp/myron-extract-XXXXXX")"
+      local local_img_dir="$FIRMWARE_PATH"
+      [[ -f "$FIRMWARE_PATH/images/super.img" ]] && local_img_dir="$FIRMWARE_PATH/images"
+      unpack_super_and_images "$local_img_dir"
+      return 0
+    fi
     SRC_DIR="$FIRMWARE_PATH"
     return 0
   fi
 
-  WORK_DIR="$(mktemp -d -t dios-myron-extract-XXXXXX)"
-  local payload_file="$FIRMWARE_PATH"
+  WORK_DIR="$(mktemp -d "$DIOS_ROOT/out/tmp/myron-extract-XXXXXX")"
+  local img_dir="$WORK_DIR/images"
+  mkdir -p "$img_dir"
 
+  if [[ "$FIRMWARE_PATH" == *.tgz || "$FIRMWARE_PATH" == *.tar.gz ]]; then
+    log "Extracting Fastboot images from $FIRMWARE_PATH into NVMe workdir..."
+    tar -xzf "$FIRMWARE_PATH" --wildcards --transform='s|.*/||' -C "$img_dir" \
+      '*/images/super.img' \
+      '*/images/boot.img' \
+      '*/images/dtbo.img' \
+      '*/images/vendor_boot.img' \
+      '*/images/init_boot.img' \
+      || warn "Some optional images were not matched in tar archive"
+    [[ -f "$img_dir/super.img" ]] || die "super.img was not extracted from $FIRMWARE_PATH"
+    unpack_super_and_images "$img_dir"
+    return 0
+  fi
+
+  local payload_file="$FIRMWARE_PATH"
   if [[ "$FIRMWARE_PATH" == *.zip ]]; then
     command -v unzip >/dev/null 2>&1 || die "unzip is required to extract payload.bin from $FIRMWARE_PATH"
     log "Extracting payload.bin from OTA archive..."
@@ -119,42 +246,17 @@ prepare_source_dir() {
 
   [[ -f "$payload_file" ]] || die "payload.bin not found at $payload_file"
 
-  local img_dir="$WORK_DIR/images"
-  mkdir -p "$img_dir"
   if command -v payload-dumper-go >/dev/null 2>&1; then
     log "Extracting partitions via payload-dumper-go..."
-    payload-dumper-go -p "boot,dtbo,odm,vendor,vendor_dlkm" -o "$img_dir" "$payload_file"
+    payload-dumper-go -p "boot,dtbo,odm,vendor,vendor_dlkm,system_dlkm" -o "$img_dir" "$payload_file"
   elif command -v ota_extractor >/dev/null 2>&1; then
     log "Extracting partitions via ota_extractor..."
-    ota_extractor -payload "$payload_file" -output_dir "$img_dir" -partitions "boot,dtbo,odm,vendor,vendor_dlkm"
+    ota_extractor -payload "$payload_file" -output_dir "$img_dir" -partitions "boot,dtbo,odm,vendor,vendor_dlkm,system_dlkm"
   else
-    die "Install payload-dumper-go or ota_extractor to unpack $payload_file (or pass an already-extracted directory)."
+    die "Install payload-dumper-go or ota_extractor to unpack $payload_file (or pass a Fastboot .tgz or extracted directory)."
   fi
 
-  SRC_DIR="$WORK_DIR/fs"
-  mkdir -p "$SRC_DIR"
-  for part in boot dtbo; do
-    if [[ -f "$img_dir/${part}.img" ]]; then
-      cp -f "$img_dir/${part}.img" "$SRC_DIR/${part}.img"
-    fi
-  done
-
-  for part in odm vendor vendor_dlkm; do
-    local pimg="$img_dir/${part}.img"
-    [[ -f "$pimg" ]] || continue
-    local pdst="$SRC_DIR/$part"
-    mkdir -p "$pdst"
-    if command -v fsck.erofs >/dev/null 2>&1 && fsck.erofs --extract="$pdst" "$pimg" >/dev/null 2>&1; then
-      log "Unpacked $part.img (EROFS)"
-    elif command -v 7z >/dev/null 2>&1 && 7z x -y "-o$pdst" "$pimg" >/dev/null 2>&1; then
-      log "Unpacked $part.img (7z)"
-    elif command -v debugfs >/dev/null 2>&1; then
-      log "Unpacking $part.img via debugfs..."
-      debugfs -R "rdump / $pdst" "$pimg" >/dev/null 2>&1 || warn "Partial debugfs unpack for $part.img"
-    else
-      warn "No mountless extractor (fsck.erofs / 7z / debugfs) found for $part.img"
-    fi
-  done
+  unpack_super_and_images "$img_dir"
 }
 
 extract_blobs() {
@@ -162,6 +264,7 @@ extract_blobs() {
   local missing_count=0
   local myron_files=()
   local common_files=()
+  local has_prebuilt_kernel=false
   local has_prebuilt_dtbo=false
 
   if [[ "$DRY_RUN" == false ]]; then
@@ -197,9 +300,10 @@ extract_blobs() {
       prebuilt)
         dst_file="$MYRON_VENDOR_DIR/prebuilt/$(basename -- "$rel")"
         cp -f "$src_file" "$dst_file"
-        if [[ "$(basename -- "$rel")" == "dtbo.img" ]]; then
-          has_prebuilt_dtbo=true
-        fi
+        case "$(basename -- "$rel")" in
+          Image) has_prebuilt_kernel=true ;;
+          dtbo.img) has_prebuilt_dtbo=true ;;
+        esac
         ;;
       common)
         dst_file="$COMMON_VENDOR_DIR/proprietary/$rel"
@@ -237,17 +341,23 @@ extract_blobs() {
 # SPDX-License-Identifier: Apache-2.0
 EOF
 
-  cat > "$MYRON_VENDOR_DIR/BoardConfigVendor.mk" <<EOF
+  cat > "$MYRON_VENDOR_DIR/BoardConfigVendor.mk" <<'EOF'
 # Generated by extract-myron-vendor.sh (local, gitignored)
 # SPDX-License-Identifier: Apache-2.0
 EOF
+  if [[ "$has_prebuilt_kernel" == true ]]; then
+    printf 'TARGET_PREBUILT_KERNEL := vendor/xiaomi/myron/prebuilt/Image\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
+  fi
   if [[ "$has_prebuilt_dtbo" == true ]]; then
     printf 'BOARD_PREBUILT_DTBOIMAGE := vendor/xiaomi/myron/prebuilt/dtbo.img\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
   fi
 
   log "Extraction complete: $found_count extracted, $missing_count missing."
-  log "Generated: $COMMON_VENDOR_DIR/sm8850-common-vendor.mk"
-  log "Generated: $MYRON_VENDOR_DIR/myron-vendor.mk"
+  log "Generated: $COMMON_VENDOR_DIR/sm8850-common-vendor.mk (${#common_files[@]} files)"
+  log "Generated: $MYRON_VENDOR_DIR/myron-vendor.mk (${#myron_files[@]} files)"
+  if [[ "$has_prebuilt_kernel" == true || "$has_prebuilt_dtbo" == true ]]; then
+    log "Prebuilt images staged under $MYRON_VENDOR_DIR/prebuilt (kernel=$has_prebuilt_kernel, dtbo=$has_prebuilt_dtbo)"
+  fi
 }
 
 write_vendor_makefiles() {
@@ -255,32 +365,33 @@ write_vendor_makefiles() {
   local mk_name="$2"
   shift 2
   local mk_path="$out_dir/$mk_name"
+  local count="$#"
 
   {
     printf '# Generated by extract-myron-vendor.sh (local, gitignored)\n'
     printf '# SPDX-License-Identifier: Apache-2.0\n\n'
-    printf 'PRODUCT_COPY_FILES += \\\n'
-    local count="$#"
-    local idx=0
-    local f
-    for f in "$@"; do
-      idx=$((idx + 1))
-      local dst=""
-      case "$f" in
-        vendor/*) dst="\$(TARGET_COPY_OUT_VENDOR)/${f#vendor/}" ;;
-        odm/*) dst="\$(TARGET_COPY_OUT_ODM)/${f#odm/}" ;;
-        product/*) dst="\$(TARGET_COPY_OUT_PRODUCT)/${f#product/}" ;;
-        system_ext/*) dst="\$(TARGET_COPY_OUT_SYSTEM_EXT)/${f#system_ext/}" ;;
-        *) dst="$f" ;;
-      esac
-      local suffix=" \\"
-      if (( idx == count )); then
-        suffix=""
-      fi
-      printf '    %s/proprietary/%s:%s%s\n' "${out_dir#"$AOSP_ROOT"/}" "$f" "$dst" "$suffix"
-    done
-    if (( count == 0 )); then
-      printf '    \n'
+    if (( count > 0 )); then
+      printf 'PRODUCT_COPY_FILES += \\\n'
+      local idx=0
+      local f
+      for f in "$@"; do
+        idx=$((idx + 1))
+        local dst=""
+        case "$f" in
+          vendor/*) dst="\$(TARGET_COPY_OUT_VENDOR)/${f#vendor/}" ;;
+          odm/*) dst="\$(TARGET_COPY_OUT_ODM)/${f#odm/}" ;;
+          product/*) dst="\$(TARGET_COPY_OUT_PRODUCT)/${f#product/}" ;;
+          system_ext/*) dst="\$(TARGET_COPY_OUT_SYSTEM_EXT)/${f#system_ext/}" ;;
+          vendor_dlkm/*) dst="\$(TARGET_COPY_OUT_VENDOR_DLKM)/${f#vendor_dlkm/}" ;;
+          system_dlkm/*) dst="\$(TARGET_COPY_OUT_SYSTEM_DLKM)/${f#system_dlkm/}" ;;
+          *) dst="$f" ;;
+        esac
+        local suffix=" \\"
+        if (( idx == count )); then
+          suffix=""
+        fi
+        printf '    %s/proprietary/%s:%s%s\n' "${out_dir#"$AOSP_ROOT"/}" "$f" "$dst" "$suffix"
+      done
     fi
   } > "$mk_path"
 

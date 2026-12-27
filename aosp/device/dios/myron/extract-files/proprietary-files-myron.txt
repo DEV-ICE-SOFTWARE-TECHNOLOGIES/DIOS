@@ -3,18 +3,19 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # POCO F8 Ultra (myron / SM8850-AC) proprietary vendor extraction manifest.
-# Extracted locally from Stock HyperOS firmware into gitignored
-# aosp-src/vendor/xiaomi/{myron,sm8850-common}/.
+# Verified against Stock HyperOS 4.0 (Android 17) firmware OS4.0.6.0.XPMCNXM.
+# Extracted locally into gitignored aosp-src/vendor/xiaomi/{myron,sm8850-common}/.
 #
 # Format: [target:]<partition-relative-path>
-#   Prefix "common:" -> vendor/xiaomi/sm8850-common/proprietary/
-#   Prefix "myron:"  -> vendor/xiaomi/myron/proprietary/
+#   Prefix "common:"   -> vendor/xiaomi/sm8850-common/proprietary/
+#   Prefix "myron:"    -> vendor/xiaomi/myron/proprietary/
 #   Prefix "prebuilt:" -> vendor/xiaomi/myron/prebuilt/ (kernel/dtbo fallback)
 #
 # Hard Tensor separation: zero EdgeTPU / DarwiNN / Pixel-Tensor blobs listed.
 #
 
-# Prebuilt Kernel / DTBO fallback (used if kernel sources are not built inline)
+# Prebuilt Kernel / Boot / DTBO fallback
+prebuilt:Image
 prebuilt:boot.img
 prebuilt:dtbo.img
 
@@ -55,13 +56,13 @@ myron:vendor/lib64/rfs/dsp/libVppFrcQnnHtp.so
 
 # Audio / ACDB / SmartPA (canoe / myron)
 common:vendor/etc/acdbdata/canoe_mtp/MTP_workspaceFileXml.qwsp
-myron:vendor/lib/modules/tfa98xx_dlkm.ko
+myron:vendor_dlkm/lib/modules/tfa98xx_dlkm.ko
 
 # Touchscreen / Wireless charging / NFC / CDSP kernel modules (DLKM)
-myron:vendor/lib/modules/focaltech_touch_3683.ko
-myron:vendor/lib/modules/nxp-nci.ko
-myron:vendor/lib/modules/sc96281_comp.ko
-common:vendor/lib/modules/cdsprm.ko
+myron:vendor_dlkm/lib/modules/focaltech_touch_3683.ko
+myron:vendor_dlkm/lib/modules/nxp-nci.ko
+myron:vendor_dlkm/lib/modules/sc96281_charger.ko
+common:vendor_dlkm/lib/modules/cdsprm.ko
 
 # Graphics (Adreno 840 / Vulkan 1.4)
 common:vendor/lib64/libGLESv2_adreno.so
@@ -72,14 +73,15 @@ common:vendor/lib64/hw/vulkan.adreno.so
 common:vendor/lib64/libsdmcore.so
 common:vendor/lib64/libsdmutils.so
 
-# Biometrics (Ultrasonic UDFPS)
-myron:odm/bin/hw/android.hardware.biometrics.fingerprint-service.xiaomi
+# Biometrics (Ultrasonic UDFPS — Goodix US2)
+myron:odm/lib64/hw/fingerprint.goodix_us2.so
 
-# Radio / IMS / QMI / Wi-Fi / BT / GNSS / Sensors / Thermal
+# Radio / IMS / QMI / Power
 common:vendor/bin/pm-service
 common:vendor/bin/pd-mapper
 common:vendor/bin/cnd
 common:vendor/bin/imsdaemon
-common:vendor/bin/imsrcsd
-common:vendor/lib64/libril-qc-hal-qmi.so
+common:vendor/bin/hw/qcrilNrd
+common:vendor/lib64/qcrild_libqcrilnr.so
+common:vendor/lib64/libril.so
 common:vendor/lib64/libqti-perfd-client.so

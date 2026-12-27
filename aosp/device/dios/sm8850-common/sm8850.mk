@@ -29,7 +29,8 @@ PRODUCT_AAPT_PREF_CONFIG := xxhdpi
 
 # Soong namespaces
 PRODUCT_SOONG_NAMESPACES += \
-    $(LOCAL_PATH)
+    $(LOCAL_PATH) \
+    hardware/qcom/wlan/wcn8850/qcwcn/wpa_supplicant_8_lib
 
 # A/B OTA postinstall & update engine
 AB_OTA_POSTINSTALL_CONFIG += \

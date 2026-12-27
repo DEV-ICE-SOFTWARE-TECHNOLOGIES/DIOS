@@ -183,8 +183,8 @@ link_dios_modules() {
     "packages/apps/DIOSShell"
   )
 
-  # Remove stale GSI paths moved into vendor/dios to prevent duplicate Soong modules.
-  for stale in "device/dios/gsi/fonts" "device/dios/gsi/overlays"; do
+  # Remove stale GSI/vendor paths moved or replaced to prevent Soong errors.
+  for stale in "device/dios/gsi/fonts" "device/dios/gsi/overlays" "vendor/dios/Android.bp"; do
     if [[ -e "$aosp_dir/$stale" || -L "$aosp_dir/$stale" ]]; then
       if [[ "$DRY_RUN" == true ]]; then
         log "[dry-run] Remove stale staged directory: $aosp_dir/$stale"

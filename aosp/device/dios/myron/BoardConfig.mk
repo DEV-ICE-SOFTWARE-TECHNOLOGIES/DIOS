@@ -56,11 +56,11 @@ BOARD_VENDOR_KERNEL_MODULES_LOAD += \
     tfa98xx_dlkm.ko \
     focaltech_touch_3683.ko \
     nxp-nci.ko \
-    sc96281_comp.ko
+    sc96281_charger.ko
 
 BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD += \
     focaltech_touch_3683.ko \
-    sc96281_comp.ko
+    sc96281_charger.ko
 
 # Optional extracted HyperOS device vendor BoardConfig
 -include vendor/xiaomi/myron/BoardConfigVendor.mk

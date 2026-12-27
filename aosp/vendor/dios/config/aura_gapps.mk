@@ -19,8 +19,8 @@ $(error Invalid WITH_AURA_GAPPS='$(WITH_AURA_GAPPS)'. Expected one of: $(_DIOS_A
 endif
 
 # Prepare addon.d-v2 OTA survival directory seam for flashable AURA-GApps ZIPs
-PRODUCT_PACKAGES += \
-    dios_addon_d_dir
+PRODUCT_COPY_FILES += \
+    vendor/dios/addon.d/00-dios-addon-d-v2.txt:$(TARGET_COPY_OUT_SYSTEM)/addon.d/00-dios-addon-d-v2.txt
 
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.dios.addon_d.version=2
