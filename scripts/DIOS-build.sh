@@ -566,9 +566,12 @@ cmd_package() {
   artifact_base="DIOS-${DIOS_DEVICE}-${stamp}"
 
   if [[ "$DIOS_DEVICE" == "myron" ]]; then
-    local ota_zip="$DIOS_ROOT/aosp-src/out/target/product/myron/dios_myron-ota.zip"
+    local ota_zip=""
     if [[ -f "$input_img" && "$input_img" == *.zip ]]; then
       ota_zip="$input_img"
+    else
+      ota_zip="$(find "$DIOS_ROOT/aosp-src/out/target/product/myron" -maxdepth 1 -name 'dios_myron-ota*.zip' -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2- || true)"
+      ota_zip="${ota_zip:-$DIOS_ROOT/aosp-src/out/target/product/myron/dios_myron-ota.zip}"
     fi
     out_zip="$out_dir/${artifact_base}.zip"
     if [[ "$DRY_RUN" == true ]]; then

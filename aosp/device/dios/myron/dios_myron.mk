@@ -25,6 +25,19 @@ PRODUCT_BRAND := POCO
 PRODUCT_MANUFACTURER := Xiaomi
 PRODUCT_MODEL := POCO F8 Ultra
 
+# Prebuilt GKI 6.12 kernel Image (Clean AOSP 17 standard :kernel copy rule)
+ifneq ($(wildcard vendor/xiaomi/myron/prebuilt/Image),)
+PRODUCT_COPY_FILES += \
+    vendor/xiaomi/myron/prebuilt/Image:kernel
+endif
+
+# Full ROM targets: AOSP Recovery + super.img; disable source vendor_boot when prebuilt exists
+PRODUCT_BUILD_RECOVERY_IMAGE := true
+PRODUCT_BUILD_SUPER_PARTITION := true
+ifneq ($(wildcard vendor/xiaomi/myron/prebuilt/vendor_boot.img),)
+PRODUCT_BUILD_VENDOR_BOOT_IMAGE := false
+endif
+
 # Soong namespaces (local overlays + Clean AOSP 17 NXP StrongBox/Weaver)
 PRODUCT_SOONG_NAMESPACES += \
     $(LOCAL_PATH) \

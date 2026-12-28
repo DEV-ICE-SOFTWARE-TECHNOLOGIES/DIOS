@@ -3,12 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Strict Enforcing SEPolicy for Snapdragon Gemini Nano (AICore) & QNN/Hexagon HTP.
-# Grants priv_app (AICore / Private Compute Services) narrowly scoped access
-# to FastRPC CDSP devices and QNN same-process HAL libraries.
-#
-# vendor_qdsp_device and same_process_hal_file are provided by
-# device/qcom/sepolicy_vndr/sm8850.
+# Complies with Qualcomm SM8850 FastRPC neverallow policy: appdomain clients
+# (including priv_app / AICore) receive { ioctl read } on vendor_qdsp_device
+# via brokered FastRPC descriptors (cdsprpcd / dspservice) rather than direct open/write.
 #
 
-allow priv_app vendor_qdsp_device:chr_file rw_file_perms;
+allow priv_app vendor_qdsp_device:chr_file { ioctl read };
 allow priv_app same_process_hal_file:file { read open getattr map execute };

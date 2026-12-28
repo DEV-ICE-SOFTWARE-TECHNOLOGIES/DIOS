@@ -4,8 +4,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Standalone Stock HyperOS vendor extractor for POCO F8 Ultra (myron / SM8850).
-# Generates gitignored vendor/xiaomi/{myron,sm8850-common} trees including
-# Qualcomm Hexagon HTP V81 / QNN libraries and optional prebuilt kernel fallback.
+# Generates gitignored vendor/xiaomi/{myron,sm8850-common} trees including:
+#   - Extracted reference blobs (Qualcomm Hexagon HTP V81 / QNN, FastRPC, UDFPS, DLKMs)
+#   - Complete prebuilt Android 17 hardware partition images under vendor/xiaomi/myron/prebuilt/
+#     (Image, boot.img, dtbo.img, vendor_boot.img, vendor.img, odm.img, vendor_dlkm.img, system_dlkm.img)
 #
 
 set -euo pipefail
@@ -136,7 +138,8 @@ unpack_fs_image() {
 unpack_super_and_images() {
   local img_dir="$1"
   SRC_DIR="$WORK_DIR/fs"
-  mkdir -p "$SRC_DIR"
+  local prebuilt_stage="$SRC_DIR/prebuilt_images"
+  mkdir -p "$SRC_DIR" "$prebuilt_stage"
 
   if [[ -f "$img_dir/super.img" ]]; then
     local super_raw="$img_dir/super.raw.img"
@@ -165,21 +168,25 @@ unpack_super_and_images() {
       fi
       if [[ -n "$pimg" ]]; then
         unpack_fs_image "$pimg" "$SRC_DIR/$part" "$part"
-        rm -f "$pimg"
+        mv -f "$pimg" "$prebuilt_stage/${part}.img"
+        log "Staged prebuilt logical partition: ${part}.img"
       else
         warn "Logical partition not found in super: $part"
       fi
     done
+    rm -rf "$lp_dir"
   else
     for part in odm vendor vendor_dlkm system_dlkm; do
       if [[ -f "$img_dir/${part}.img" ]]; then
         unpack_fs_image "$img_dir/${part}.img" "$SRC_DIR/$part" "$part"
+        cp -f "$img_dir/${part}.img" "$prebuilt_stage/${part}.img"
       fi
     done
   fi
 
-  for part in boot dtbo; do
+  for part in boot dtbo vendor_boot; do
     if [[ -f "$img_dir/${part}.img" ]]; then
+      cp -f "$img_dir/${part}.img" "$prebuilt_stage/${part}.img"
       cp -f "$img_dir/${part}.img" "$SRC_DIR/${part}.img"
     fi
   done
@@ -190,6 +197,7 @@ unpack_super_and_images() {
     log "Extracting kernel Image from boot.img via unpack_bootimg..."
     unpack_bootimg --boot_img "$img_dir/boot.img" --out "$boot_out" >/dev/null
     if [[ -f "$boot_out/kernel" ]]; then
+      cp -f "$boot_out/kernel" "$prebuilt_stage/Image"
       cp -f "$boot_out/kernel" "$SRC_DIR/Image"
     fi
   fi
@@ -248,10 +256,10 @@ prepare_source_dir() {
 
   if command -v payload-dumper-go >/dev/null 2>&1; then
     log "Extracting partitions via payload-dumper-go..."
-    payload-dumper-go -p "boot,dtbo,odm,vendor,vendor_dlkm,system_dlkm" -o "$img_dir" "$payload_file"
+    payload-dumper-go -p "boot,dtbo,vendor_boot,odm,vendor,vendor_dlkm,system_dlkm" -o "$img_dir" "$payload_file"
   elif command -v ota_extractor >/dev/null 2>&1; then
     log "Extracting partitions via ota_extractor..."
-    ota_extractor -payload "$payload_file" -output_dir "$img_dir" -partitions "boot,dtbo,odm,vendor,vendor_dlkm,system_dlkm"
+    ota_extractor -payload "$payload_file" -output_dir "$img_dir" -partitions "boot,dtbo,vendor_boot,odm,vendor,vendor_dlkm,system_dlkm"
   else
     die "Install payload-dumper-go or ota_extractor to unpack $payload_file (or pass a Fastboot .tgz or extracted directory)."
   fi
@@ -266,6 +274,11 @@ extract_blobs() {
   local common_files=()
   local has_prebuilt_kernel=false
   local has_prebuilt_dtbo=false
+  local has_prebuilt_vendor_boot=false
+  local has_prebuilt_vendor=false
+  local has_prebuilt_odm=false
+  local has_prebuilt_vendor_dlkm=false
+  local has_prebuilt_system_dlkm=false
 
   if [[ "$DRY_RUN" == false ]]; then
     mkdir -p "$MYRON_VENDOR_DIR/proprietary" "$MYRON_VENDOR_DIR/prebuilt" "$COMMON_VENDOR_DIR/proprietary"
@@ -327,14 +340,39 @@ extract_blobs() {
   done < "$MANIFEST"
 
   if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] Would stage prebuilt images (Image, boot.img, dtbo.img, vendor_boot.img, vendor.img, odm.img, vendor_dlkm.img, system_dlkm.img)"
     log "[dry-run] Would generate vendor makefiles under:"
     log "[dry-run]   $COMMON_VENDOR_DIR"
     log "[dry-run]   $MYRON_VENDOR_DIR"
     return 0
   fi
 
-  write_vendor_makefiles "$COMMON_VENDOR_DIR" "sm8850-common-vendor.mk" "${common_files[@]}"
-  write_vendor_makefiles "$MYRON_VENDOR_DIR" "myron-vendor.mk" "${myron_files[@]}"
+  # Stage complete Android 17 prebuilt hardware partition images when available.
+  local prebuilt_stage="$SRC_DIR/prebuilt_images"
+  if [[ -d "$prebuilt_stage" ]]; then
+    for img in Image boot.img dtbo.img vendor_boot.img vendor.img odm.img vendor_dlkm.img system_dlkm.img; do
+      if [[ -f "$prebuilt_stage/$img" ]]; then
+        mv -f "$prebuilt_stage/$img" "$MYRON_VENDOR_DIR/prebuilt/$img"
+        case "$img" in
+          Image) has_prebuilt_kernel=true ;;
+          dtbo.img) has_prebuilt_dtbo=true ;;
+          vendor_boot.img) has_prebuilt_vendor_boot=true ;;
+          vendor.img) has_prebuilt_vendor=true ;;
+          odm.img) has_prebuilt_odm=true ;;
+          vendor_dlkm.img) has_prebuilt_vendor_dlkm=true ;;
+          system_dlkm.img) has_prebuilt_system_dlkm=true ;;
+        esac
+      fi
+    done
+  fi
+
+  local use_prebuilt_images=false
+  if [[ "$has_prebuilt_vendor" == true ]]; then
+    use_prebuilt_images=true
+  fi
+
+  write_vendor_makefiles "$COMMON_VENDOR_DIR" "sm8850-common-vendor.mk" "$use_prebuilt_images" "${common_files[@]}"
+  write_vendor_makefiles "$MYRON_VENDOR_DIR" "myron-vendor.mk" "$use_prebuilt_images" "${myron_files[@]}"
 
   cat > "$COMMON_VENDOR_DIR/BoardConfigVendor.mk" <<'EOF'
 # Generated by extract-myron-vendor.sh (local, gitignored)
@@ -351,26 +389,48 @@ EOF
   if [[ "$has_prebuilt_dtbo" == true ]]; then
     printf 'BOARD_PREBUILT_DTBOIMAGE := vendor/xiaomi/myron/prebuilt/dtbo.img\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
   fi
+  if [[ "$has_prebuilt_vendor_boot" == true ]]; then
+    printf 'BOARD_PREBUILT_VENDOR_BOOTIMAGE := vendor/xiaomi/myron/prebuilt/vendor_boot.img\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
+  fi
+  if [[ "$has_prebuilt_vendor" == true ]]; then
+    printf 'BOARD_PREBUILT_VENDORIMAGE := vendor/xiaomi/myron/prebuilt/vendor.img\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
+  fi
+  if [[ "$has_prebuilt_odm" == true ]]; then
+    printf 'BOARD_PREBUILT_ODMIMAGE := vendor/xiaomi/myron/prebuilt/odm.img\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
+  fi
+  if [[ "$has_prebuilt_vendor_dlkm" == true ]]; then
+    printf 'BOARD_PREBUILT_VENDOR_DLKMIMAGE := vendor/xiaomi/myron/prebuilt/vendor_dlkm.img\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
+  fi
+  if [[ "$has_prebuilt_system_dlkm" == true ]]; then
+    printf 'BOARD_PREBUILT_SYSTEM_DLKMIMAGE := vendor/xiaomi/myron/prebuilt/system_dlkm.img\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
+  fi
 
   log "Extraction complete: $found_count extracted, $missing_count missing."
-  log "Generated: $COMMON_VENDOR_DIR/sm8850-common-vendor.mk (${#common_files[@]} files)"
-  log "Generated: $MYRON_VENDOR_DIR/myron-vendor.mk (${#myron_files[@]} files)"
-  if [[ "$has_prebuilt_kernel" == true || "$has_prebuilt_dtbo" == true ]]; then
-    log "Prebuilt images staged under $MYRON_VENDOR_DIR/prebuilt (kernel=$has_prebuilt_kernel, dtbo=$has_prebuilt_dtbo)"
-  fi
+  log "Generated: $COMMON_VENDOR_DIR/sm8850-common-vendor.mk (${#common_files[@]} reference files, prebuilt_vendor=$use_prebuilt_images)"
+  log "Generated: $MYRON_VENDOR_DIR/myron-vendor.mk (${#myron_files[@]} reference files, prebuilt_vendor=$use_prebuilt_images)"
+  log "Prebuilt images: kernel=$has_prebuilt_kernel dtbo=$has_prebuilt_dtbo vendor_boot=$has_prebuilt_vendor_boot vendor=$has_prebuilt_vendor odm=$has_prebuilt_odm vendor_dlkm=$has_prebuilt_vendor_dlkm system_dlkm=$has_prebuilt_system_dlkm"
 }
 
 write_vendor_makefiles() {
   local out_dir="$1"
   local mk_name="$2"
-  shift 2
+  local prebuilt_mode="$3"
+  shift 3
   local mk_path="$out_dir/$mk_name"
   local count="$#"
 
   {
     printf '# Generated by extract-myron-vendor.sh (local, gitignored)\n'
     printf '# SPDX-License-Identifier: Apache-2.0\n\n'
-    if (( count > 0 )); then
+    if [[ "$prebuilt_mode" == true ]]; then
+      printf '# Prebuilt vendor/odm/vendor_dlkm/system_dlkm partition images are active.\n'
+      printf '# Verified reference blobs are preserved under proprietary/ without redundant\n'
+      printf '# PRODUCT_COPY_FILES entries:\n'
+      local f
+      for f in "$@"; do
+        printf '#   %s\n' "$f"
+      done
+    elif (( count > 0 )); then
       printf 'PRODUCT_COPY_FILES += \\\n'
       local idx=0
       local f

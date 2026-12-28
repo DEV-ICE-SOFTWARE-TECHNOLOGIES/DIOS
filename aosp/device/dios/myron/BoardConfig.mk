@@ -11,6 +11,10 @@ DEVICE_PATH := device/dios/myron
 include device/dios/sm8850-common/BoardConfigCommon.mk
 include vendor/dios/config/BoardConfigDios.mk
 
+# Optional extracted HyperOS device vendor BoardConfig (included before
+# filesystem-type selection so prebuilt vendor/odm/dlkm images disable source builds)
+-include vendor/xiaomi/myron/BoardConfigVendor.mk
+
 # Display density
 TARGET_SCREEN_DENSITY := 420
 
@@ -27,9 +31,28 @@ BOARD_SUPER_PARTITION_GROUPS := qti_dynamic_partitions
 BOARD_QTI_DYNAMIC_PARTITIONS_SIZE := 13417578496
 BOARD_QTI_DYNAMIC_PARTITIONS_PARTITION_LIST := system system_dlkm system_ext product vendor vendor_dlkm odm
 
+# Copy-out mappings for all dynamic partitions
 BOARD_PARTITION_LIST := $(call to-upper,$(BOARD_QTI_DYNAMIC_PARTITIONS_PARTITION_LIST))
-$(foreach p,$(BOARD_PARTITION_LIST),$(eval BOARD_$(p)IMAGE_FILE_SYSTEM_TYPE := ext4))
 $(foreach p,$(BOARD_PARTITION_LIST),$(eval TARGET_COPY_OUT_$(p) := $(call to-lower,$(p))))
+
+# From-source Clean AOSP 17 + DIOS partitions
+BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := ext4
+BOARD_SYSTEM_EXTIMAGE_FILE_SYSTEM_TYPE := ext4
+BOARD_PRODUCTIMAGE_FILE_SYSTEM_TYPE := ext4
+
+# Build vendor/odm/dlkm from source only when matching prebuilt images are absent
+ifndef BOARD_PREBUILT_VENDORIMAGE
+BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := ext4
+endif
+ifndef BOARD_PREBUILT_ODMIMAGE
+BOARD_ODMIMAGE_FILE_SYSTEM_TYPE := ext4
+endif
+ifndef BOARD_PREBUILT_VENDOR_DLKMIMAGE
+BOARD_VENDOR_DLKMIMAGE_FILE_SYSTEM_TYPE := ext4
+endif
+ifndef BOARD_PREBUILT_SYSTEM_DLKMIMAGE
+BOARD_SYSTEM_DLKMIMAGE_FILE_SYSTEM_TYPE := ext4
+endif
 
 # Generous dynamic partition headroom for AURA-GApps (profile_dios_snapdragon)
 # Avoids Error-70 out-of-space workarounds when flashing GApps onto vanilla builds.
@@ -61,6 +84,3 @@ BOARD_VENDOR_KERNEL_MODULES_LOAD += \
 BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD += \
     focaltech_touch_3683.ko \
     sc96281_charger.ko
-
-# Optional extracted HyperOS device vendor BoardConfig
--include vendor/xiaomi/myron/BoardConfigVendor.mk
