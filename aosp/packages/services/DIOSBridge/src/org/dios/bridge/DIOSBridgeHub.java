@@ -37,6 +37,7 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
     private final DIOSBridgeServer server;
     private volatile KeyguardController keyguardController;
     private volatile Boolean keyguardLockedOverride;
+    private volatile Runnable stateChangedWakeup;
 
     private final List<DIOSBridgeProtocol.NotificationRecord> notifications =
             new CopyOnWriteArrayList<>();
@@ -91,8 +92,20 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
         executor.execute(command, this);
     }
 
+    public void setStateChangedWakeup(Runnable wakeup) {
+        this.stateChangedWakeup = wakeup;
+    }
+
+    private void notifyWakeup() {
+        Runnable cb = stateChangedWakeup;
+        if (cb != null) {
+            cb.run();
+        }
+    }
+
     public void pushStateSync() {
         server.broadcastJson(DIOSBridgeProtocol.encodeStateSyncEvent(buildSnapshot()));
+        notifyWakeup();
     }
 
     public void pushTelemetry() {
@@ -258,6 +271,7 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
     public void onVolumeButtonChanged() {
         collector.bumpVolumeOverlaySeq();
         pushStateSync();
+        notifyWakeup();
     }
 
     private DIOSBridgeProtocol.StateSnapshot buildSnapshot() {

@@ -1,6 +1,7 @@
 //! Strict IBM Carbon v11 UI widgets (0px corners, 1px hairlines, 8px grid)
 //! and backend-agnostic GPU-ready 2D Canvas display list.
 
+pub mod aosp_icons;
 pub mod canvas;
 pub mod icons;
 pub mod precision;

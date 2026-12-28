@@ -340,6 +340,87 @@ enum LauncherGesture {
     RecentsDismissY { idx: usize, start_y: f32 },
 }
 
+pub const SLIDER_IPC_LOCK_SEC: f32 = 0.25;
+pub const SLIDER_SEND_INTERVAL_SEC: f32 = 1.0 / 30.0; // ~30 Hz outbound IPC throttle
+
+/// Optimistic local slider drag state with outbound throttling and post-release IPC lock
+/// so delayed `StateSync` / `VOLUME_CHANGED_ACTION` events never cause ping-pong jumps.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SliderDragOverride {
+    pub active: bool,
+    pub value: f32,
+    pub lock_remaining_sec: f32,
+    pub send_cooldown_sec: f32,
+    pub last_sent: Option<f32>,
+}
+
+impl SliderDragOverride {
+    pub fn begin(&mut self, value: f32) {
+        self.active = true;
+        self.value = value;
+        self.lock_remaining_sec = SLIDER_IPC_LOCK_SEC;
+        self.send_cooldown_sec = 0.0;
+        self.last_sent = None;
+    }
+
+    pub fn update(&mut self, value: f32) {
+        self.value = value;
+        self.lock_remaining_sec = SLIDER_IPC_LOCK_SEC;
+    }
+
+    pub fn should_send(&mut self, min_delta: f32) -> bool {
+        let should = self.last_sent.is_none()
+            || (self.send_cooldown_sec <= 0.0
+                && self
+                    .last_sent
+                    .is_none_or(|p| (self.value - p).abs() >= min_delta));
+        if should {
+            self.send_cooldown_sec = SLIDER_SEND_INTERVAL_SEC;
+            self.last_sent = Some(self.value);
+        }
+        should
+    }
+
+    pub fn should_send_volume_step(&mut self, steps: f32) -> bool {
+        let cur_step = (self.value * steps).round() as i32;
+        let prev_step = self.last_sent.map(|p| (p * steps).round() as i32);
+        let should =
+            prev_step.is_none() || (self.send_cooldown_sec <= 0.0 && prev_step != Some(cur_step));
+        if should {
+            self.send_cooldown_sec = SLIDER_SEND_INTERVAL_SEC;
+            self.last_sent = Some(self.value);
+        }
+        should
+    }
+
+    pub fn finish(&mut self, value: f32) {
+        self.value = value;
+        self.active = false;
+        self.lock_remaining_sec = SLIDER_IPC_LOCK_SEC;
+        self.last_sent = Some(value);
+    }
+
+    pub fn tick(&mut self, dt_sec: f32) {
+        let dt = dt_sec.max(0.0);
+        self.send_cooldown_sec = (self.send_cooldown_sec - dt).max(0.0);
+        if !self.active && self.lock_remaining_sec > 0.0 {
+            self.lock_remaining_sec = (self.lock_remaining_sec - dt).max(0.0);
+        }
+    }
+
+    pub fn active_override(&self) -> Option<f32> {
+        if self.active || self.lock_remaining_sec > 0.0 {
+            Some(self.value)
+        } else {
+            None
+        }
+    }
+
+    pub fn is_animating(&self) -> bool {
+        self.active || self.lock_remaining_sec > 0.0
+    }
+}
+
 /// Core DIOS Shell state driving `ShellLayout`, `AuraBgState`, `TileDeconstructor`, `SonicEngine`, and all OS screens.
 pub struct DiosShell {
     pub config: ShellConfig,
@@ -383,6 +464,9 @@ pub struct DiosShell {
     delegate_volume_hud: bool,
     active_slider_drag: Option<(HitAction, Rect)>,
     last_slider_sent: Option<f32>,
+    torch_send_cooldown_sec: f32,
+    pub brightness_drag: SliderDragOverride,
+    pub volume_drags: [SliderDragOverride; 4],
     lockscreen_swipe_start: Option<(f32, f32)>,
 }
 
@@ -437,12 +521,45 @@ impl DiosShell {
             delegate_volume_hud: false,
             active_slider_drag: None,
             last_slider_sent: None,
+            torch_send_cooldown_sec: 0.0,
+            brightness_drag: SliderDragOverride::default(),
+            volume_drags: [SliderDragOverride::default(); 4],
             lockscreen_swipe_start: None,
         }
     }
 
     pub fn set_delegate_volume_hud(&mut self, delegate: bool) {
         self.delegate_volume_hud = delegate;
+    }
+
+    pub fn has_modal_overlay_open(&self) -> bool {
+        self.volume_overlay.is_visible()
+            || self.power_menu.is_visible()
+            || self.screenshot_hud.is_visible()
+    }
+
+    /// Returns `true` while any spring, gesture, slider lock, or auto-dismiss timer needs frames.
+    pub fn has_active_animations(&self) -> bool {
+        self.panels.has_active_animations()
+            || self.volume_overlay.has_active_animations()
+            || self.power_menu.has_active_animations()
+            || self.screenshot_hud.has_active_animations()
+            || self.launcher.has_active_animations()
+            || self.recents.has_active_animations()
+            || self.xray.has_active_animations()
+            || self.hud.is_visible()
+            || self.deconstructor.is_active()
+            || self.brightness_drag.is_animating()
+            || self.volume_drags.iter().any(|d| d.is_animating())
+            || self.active_slider_drag.is_some()
+            || (self.config.touch_pointer_enabled && self.touch_pointer.has_visuals())
+    }
+
+    fn sync_slider_overrides(&mut self) {
+        self.panels.display_brightness_override = self.brightness_drag.active_override();
+        for i in 0..4 {
+            self.volume_overlay.stream_value_overrides[i] = self.volume_drags[i].active_override();
+        }
     }
 
     pub fn set_layout(&mut self, layout: Box<dyn ShellLayout>) {
@@ -604,6 +721,12 @@ impl DiosShell {
         self.hud.tick(dt_sec);
         self.launcher.tick(dt_sec, self.config.motion_mode);
         self.recents.tick_with_mode(dt_sec, self.config.motion_mode);
+        self.torch_send_cooldown_sec = (self.torch_send_cooldown_sec - dt_sec.max(0.0)).max(0.0);
+        self.brightness_drag.tick(dt_sec);
+        for d in &mut self.volume_drags {
+            d.tick(dt_sec);
+        }
+        self.sync_slider_overrides();
         backend.tick(dt_sec);
         let vol_seq = backend.state().audio.volume_overlay_seq;
         match self.last_volume_overlay_seq {
@@ -1005,20 +1128,61 @@ impl DiosShell {
             LauncherGesture::None => {}
         }
         if let Some((act, rect)) = self.active_slider_drag {
-            let v = match act {
-                HitAction::SetBrightness => ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0),
-                HitAction::SetVolume => ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0),
-                HitAction::SetTorchLevel => ((x - rect.x) / rect.w.max(1.0)).clamp(0.01, 1.0),
-                _ => 0.0,
-            };
-            if self.last_slider_sent.is_none_or(|p| (v - p).abs() >= 0.015) {
-                self.last_slider_sent = Some(v);
-                match act {
-                    HitAction::SetBrightness => backend.send(BridgeCommand::SetBrightness(v)),
-                    HitAction::SetVolume => backend.send(BridgeCommand::SetMediaVolume(v)),
-                    HitAction::SetTorchLevel => backend.send(BridgeCommand::SetTorchLevel(v)),
-                    _ => {}
+            match act {
+                HitAction::SetBrightness => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0);
+                    self.brightness_drag.update(v);
+                    self.panels.display_brightness_override = Some(v);
+                    if self.brightness_drag.should_send(0.012) {
+                        backend.send(BridgeCommand::SetBrightness(v));
+                    }
                 }
+                HitAction::SetVolume => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    self.volume_drags[0].update(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    if self.volume_drags[0].should_send_volume_step(15.0) {
+                        backend.send(BridgeCommand::SetMediaVolume(v));
+                    }
+                }
+                HitAction::VolumeOverlayDrag => {
+                    let v = (1.0 - (y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
+                    self.volume_overlay.dragging_stream = Some(0);
+                    self.volume_overlay.ttl_sec = 3.5;
+                    self.volume_drags[0].update(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    if self.volume_drags[0].should_send_volume_step(15.0) {
+                        backend.send(BridgeCommand::SetMediaVolume(v));
+                    }
+                }
+                HitAction::VolumeMixerDrag(stream_idx) => {
+                    let idx = (stream_idx as usize).min(3);
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    self.volume_overlay.dragging_stream = Some(stream_idx);
+                    self.volume_overlay.ttl_sec = 3.5;
+                    self.volume_drags[idx].update(v);
+                    self.volume_overlay.stream_value_overrides[idx] = Some(v);
+                    if self.volume_drags[idx].should_send_volume_step(15.0) {
+                        match stream_idx {
+                            0 => backend.send(BridgeCommand::SetMediaVolume(v)),
+                            1 => backend.send(BridgeCommand::SetCallVolume(v)),
+                            2 => backend.send(BridgeCommand::SetRingVolume(v)),
+                            3 => backend.send(BridgeCommand::SetAlarmVolume(v)),
+                            _ => {}
+                        }
+                    }
+                }
+                HitAction::SetTorchLevel => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.01, 1.0);
+                    if self.torch_send_cooldown_sec <= 0.0
+                        && self.last_slider_sent.is_none_or(|p| (v - p).abs() >= 0.015)
+                    {
+                        self.torch_send_cooldown_sec = SLIDER_SEND_INTERVAL_SEC;
+                        self.last_slider_sent = Some(v);
+                        backend.send(BridgeCommand::SetTorchLevel(v));
+                    }
+                }
+                _ => {}
             }
             return;
         }
@@ -1027,35 +1191,6 @@ impl DiosShell {
                 HitAction::NavPill => {
                     self.pill_scrub_offset = (x - start_x).clamp(-24.0, 24.0);
                     self.aura_bg.edge_tension = ((x - start_x) / 48.0).clamp(-1.0, 1.0);
-                }
-                HitAction::VolumeOverlayDrag => {
-                    if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
-                        let v =
-                            (1.0 - (y - region.rect.y) / region.rect.h.max(1.0)).clamp(0.0, 1.0);
-                        self.volume_overlay.dragging_stream = Some(0);
-                        self.volume_overlay.ttl_sec = 3.5;
-                        if self.last_slider_sent.is_none_or(|p| (v - p).abs() >= 0.02) {
-                            self.last_slider_sent = Some(v);
-                            backend.send(BridgeCommand::SetMediaVolume(v));
-                        }
-                    }
-                }
-                HitAction::VolumeMixerDrag(stream_idx) => {
-                    if let Some(region) = self.hits.iter().rev().find(|r| r.action == action) {
-                        let v = ((x - region.rect.x) / region.rect.w.max(1.0)).clamp(0.0, 1.0);
-                        self.volume_overlay.dragging_stream = Some(stream_idx);
-                        self.volume_overlay.ttl_sec = 3.5;
-                        if self.last_slider_sent.is_none_or(|p| (v - p).abs() >= 0.02) {
-                            self.last_slider_sent = Some(v);
-                            match stream_idx {
-                                0 => backend.send(BridgeCommand::SetMediaVolume(v)),
-                                1 => backend.send(BridgeCommand::SetCallVolume(v)),
-                                2 => backend.send(BridgeCommand::SetRingVolume(v)),
-                                3 => backend.send(BridgeCommand::SetAlarmVolume(v)),
-                                _ => {}
-                            }
-                        }
-                    }
                 }
                 _ => {
                     if self.screen == ShellScreen::Settings && (y - start_y).abs() > 10.0 {
@@ -1114,14 +1249,16 @@ impl DiosShell {
             .find(|r| r.rect.contains(x, y))
             .map(|r| (r.action, r.rect));
         let matched = matched_region.map(|(a, _)| a);
+        let modal_open = self.has_modal_overlay_open();
         if self.screen == ShellScreen::Lockscreen
             && !self.lockscreen.pin_open
             && !self.panels.is_visible()
+            && !modal_open
             && y > top_inset + 44.0
         {
             self.lockscreen_swipe_start = Some((x, y));
         }
-        if y <= 53.33 && !self.panels.is_visible() {
+        if y <= 53.33 && !self.panels.is_visible() && !modal_open {
             self.shade_drag_start = Some((x, y, self.panels.shade_fraction()));
         } else if self.panels.is_visible()
             && let Some(HitAction::ToggleNotifExpand(id)) = matched
@@ -1137,11 +1274,13 @@ impl DiosShell {
         {
             self.shade_drag_start = Some((x, y, self.panels.shade_fraction()));
         } else if !self.panels.is_visible()
+            && !modal_open
             && self.screen == ShellScreen::AppDrawer
             && matched == Some(HitAction::FastScrollTrack)
         {
             self.launcher_gesture = LauncherGesture::FastScroll;
-        } else if !self.panels.is_visible() && self.screen == ShellScreen::AppDrawer {
+        } else if !self.panels.is_visible() && !modal_open && self.screen == ShellScreen::AppDrawer
+        {
             if self.launcher.drawer_scroll_y <= 1.0 && y < 140.0 {
                 self.launcher_gesture = LauncherGesture::DrawerPull {
                     start_y: y,
@@ -1154,6 +1293,7 @@ impl DiosShell {
                 };
             }
         } else if !self.panels.is_visible()
+            && !modal_open
             && self.screen == ShellScreen::Homescreen
             && !self.launcher.is_folder_open()
             && y > 53.33
@@ -1171,7 +1311,7 @@ impl DiosShell {
                     start_page: self.launcher.page,
                 };
             }
-        } else if !self.panels.is_visible() && self.screen == ShellScreen::Recents {
+        } else if !self.panels.is_visible() && !modal_open && self.screen == ShellScreen::Recents {
             if let Some(HitAction::OpenRecentIndex(idx)) = matched {
                 self.launcher_gesture = LauncherGesture::RecentsDismissY { idx, start_y: y };
             } else {
@@ -1183,11 +1323,41 @@ impl DiosShell {
         }
         if let Some((action, rect)) = matched_region {
             self.pointer_down = Some((x, y, action));
-            if matches!(
-                action,
-                HitAction::SetBrightness | HitAction::SetVolume | HitAction::SetTorchLevel
-            ) {
-                self.active_slider_drag = Some((action, rect));
+            match action {
+                HitAction::SetBrightness => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0);
+                    self.brightness_drag.begin(v);
+                    self.panels.display_brightness_override = Some(v);
+                    self.active_slider_drag = Some((action, rect));
+                }
+                HitAction::SetVolume => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    self.volume_drags[0].begin(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    self.active_slider_drag = Some((action, rect));
+                }
+                HitAction::VolumeOverlayDrag => {
+                    let v = (1.0 - (y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
+                    self.volume_overlay.dragging_stream = Some(0);
+                    self.volume_overlay.ttl_sec = 3.5;
+                    self.volume_drags[0].begin(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    self.active_slider_drag = Some((action, rect));
+                }
+                HitAction::VolumeMixerDrag(stream_idx) => {
+                    let idx = (stream_idx as usize).min(3);
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    self.volume_overlay.dragging_stream = Some(stream_idx);
+                    self.volume_overlay.ttl_sec = 3.5;
+                    self.volume_drags[idx].begin(v);
+                    self.volume_overlay.stream_value_overrides[idx] = Some(v);
+                    self.active_slider_drag = Some((action, rect));
+                }
+                HitAction::SetTorchLevel => {
+                    self.torch_send_cooldown_sec = 0.0;
+                    self.active_slider_drag = Some((action, rect));
+                }
+                _ => {}
             }
             self.nonius_drag_start = Some((x, y, 0.5));
         }
@@ -1200,16 +1370,44 @@ impl DiosShell {
         self.settings_drag_prev_y = None;
         self.volume_overlay.dragging_stream = None;
         if let Some((act, rect)) = self.active_slider_drag.take() {
-            let v = match act {
-                HitAction::SetBrightness => ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0),
-                HitAction::SetVolume => ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0),
-                HitAction::SetTorchLevel => ((x - rect.x) / rect.w.max(1.0)).clamp(0.01, 1.0),
-                _ => 0.0,
-            };
             match act {
-                HitAction::SetBrightness => backend.send(BridgeCommand::SetBrightness(v)),
-                HitAction::SetVolume => backend.send(BridgeCommand::SetMediaVolume(v)),
-                HitAction::SetTorchLevel => backend.send(BridgeCommand::SetTorchLevel(v)),
+                HitAction::SetBrightness => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0);
+                    self.brightness_drag.finish(v);
+                    self.panels.display_brightness_override = Some(v);
+                    backend.send(BridgeCommand::SetBrightness(v));
+                }
+                HitAction::SetVolume => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    self.volume_drags[0].finish(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    backend.send(BridgeCommand::SetMediaVolume(v));
+                }
+                HitAction::VolumeOverlayDrag => {
+                    let v = (1.0 - (y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
+                    self.volume_drags[0].finish(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    self.volume_overlay.ttl_sec = 3.5;
+                    backend.send(BridgeCommand::SetMediaVolume(v));
+                }
+                HitAction::VolumeMixerDrag(stream_idx) => {
+                    let idx = (stream_idx as usize).min(3);
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    self.volume_drags[idx].finish(v);
+                    self.volume_overlay.stream_value_overrides[idx] = Some(v);
+                    self.volume_overlay.ttl_sec = 3.5;
+                    match stream_idx {
+                        0 => backend.send(BridgeCommand::SetMediaVolume(v)),
+                        1 => backend.send(BridgeCommand::SetCallVolume(v)),
+                        2 => backend.send(BridgeCommand::SetRingVolume(v)),
+                        3 => backend.send(BridgeCommand::SetAlarmVolume(v)),
+                        _ => {}
+                    }
+                }
+                HitAction::SetTorchLevel => {
+                    let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.01, 1.0);
+                    backend.send(BridgeCommand::SetTorchLevel(v));
+                }
                 _ => {}
             }
             self.last_slider_sent = None;
@@ -4409,5 +4607,112 @@ mod tests {
         assert_eq!(shell.screen, ShellScreen::Homescreen);
         assert!(!shell.lockscreen.pin_open);
         assert!(!shell.lockscreen.emergency_notice);
+    }
+
+    #[test]
+    fn p72_volume_overlay_drag_not_hijacked_by_homescreen_gestures() {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        shell.screen = ShellScreen::Homescreen;
+        shell.open_volume_hud();
+        shell.volume_overlay.open_spring.snap(1.0);
+        let (w, h) = ViewportPreset::PhonePortrait.dimensions();
+        let mut canvas = Canvas::new(w as f32, h as f32);
+        shell.render(&mut canvas, &backend);
+
+        let slider_rect = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|r| r.action == HitAction::VolumeOverlayDrag)
+            .expect("volume slider hit region")
+            .rect;
+
+        // Start drag near bottom (can cross h * 0.68) and drag sharply upward.
+        let sx = slider_rect.center().0;
+        let start_y = slider_rect.y + slider_rect.h * 0.90;
+        let mid_y = slider_rect.y + slider_rect.h * 0.35;
+        let end_y = slider_rect.y + slider_rect.h * 0.15;
+
+        shell.handle_pointer_down(sx, start_y);
+        assert_eq!(shell.launcher_gesture, LauncherGesture::None);
+        assert!(matches!(
+            shell.active_slider_drag,
+            Some((HitAction::VolumeOverlayDrag, _))
+        ));
+
+        shell.handle_pointer_move(sx, mid_y, &mut backend);
+        assert_eq!(shell.screen, ShellScreen::Homescreen);
+        assert!(shell.volume_drags[0].value > 0.55);
+
+        shell.handle_pointer_up(sx, end_y, &mut backend);
+        assert_eq!(shell.screen, ShellScreen::Homescreen);
+        assert!(backend.state().audio.media_volume > 0.75);
+        assert_eq!(
+            shell.volume_overlay.stream_value_overrides[0],
+            Some(shell.volume_drags[0].value)
+        );
+    }
+
+    #[test]
+    fn p72_brightness_optimistic_drag_locks_ipc_for_250ms() {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        shell
+            .panels
+            .set_shade_fraction(2.0, true, MotionMode::Reduced);
+        let (w, h) = ViewportPreset::PhonePortrait.dimensions();
+        let mut canvas = Canvas::new(w as f32, h as f32);
+        shell.render(&mut canvas, &backend);
+
+        let rect = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|r| r.action == HitAction::SetBrightness)
+            .expect("brightness slider hit region")
+            .rect;
+
+        let cy = rect.center().1;
+        shell.handle_pointer_down(rect.x + rect.w * 0.25, cy);
+        shell.handle_pointer_move(rect.x + rect.w * 0.75, cy, &mut backend);
+        // Simulate stale StateSync returning old brightness while dragging.
+        backend.send(BridgeCommand::SetBrightness(0.20));
+        shell.tick(0.016, &mut backend);
+        assert!((shell.panels.display_brightness_override.unwrap_or(0.0) - 0.75).abs() < 0.02);
+
+        // Release and verify lock persists at +100ms, then expires past +250ms.
+        shell.handle_pointer_up(rect.x + rect.w * 0.80, cy, &mut backend);
+        backend.send(BridgeCommand::SetBrightness(0.20));
+        shell.tick(0.10, &mut backend);
+        assert!((shell.panels.display_brightness_override.unwrap_or(0.0) - 0.80).abs() < 0.02);
+        shell.tick(0.20, &mut backend);
+        assert_eq!(shell.panels.display_brightness_override, None);
+    }
+
+    #[test]
+    fn p72_has_active_animations_tracks_springs_and_settles() {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Expressive,
+            ..ShellConfig::default()
+        });
+        assert!(!shell.has_active_animations());
+
+        shell.toggle_quick_settings();
+        assert!(shell.has_active_animations());
+        for _ in 0..120 {
+            shell.tick(1.0 / 60.0, &mut backend);
+        }
+        assert!(!shell.has_active_animations());
     }
 }

@@ -389,7 +389,21 @@ public final class DIOSCommandExecutor {
             case "TriggerSonic" -> triggerSonic(cmd.harmonicHz, cmd.durationMs, cmd.gain, cmd.hapticKind);
             default -> Log.d(TAG, "Unhandled or no-op command: " + cmd.name);
         }
-        hub.pushStateSync();
+        switch (cmd.name) {
+            case "TriggerSonic",
+                    "SetBrightness",
+                    "SetMediaVolume",
+                    "SetRingVolume",
+                    "SetNotificationVolume",
+                    "SetAlarmVolume",
+                    "SetCallVolume",
+                    "SetTorchLevel",
+                    "SetAppVolume" -> {
+                // High-frequency live controls rely on optimistic local drag state;
+                // skip synchronous full StateCollector.collect() ping-pong.
+            }
+            default -> hub.pushStateSync();
+        }
     }
 
     private void setWifi(boolean enabled) {

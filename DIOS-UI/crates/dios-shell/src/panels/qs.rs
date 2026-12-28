@@ -178,7 +178,15 @@ pub(crate) fn render_expanded_qs(
         w,
         QsGeometry::BRIGHTNESS_SLIDER_HEIGHT_DP,
     );
-    render_m3e_brightness_slider(canvas, slider_rect, state.brightness, sp, hits);
+    render_m3e_brightness_slider(
+        canvas,
+        slider_rect,
+        panels
+            .display_brightness_override
+            .unwrap_or(state.brightness),
+        sp,
+        hits,
+    );
 
     // 2. QS Tile Grid (y = 232.4dp, h = 312.0dp)
     let grid_y = vp.y + 232.4 + y_shift;
@@ -754,7 +762,7 @@ fn render_m3e_brightness_slider(
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
 ) {
-    let v = value.clamp(0.05, 1.0);
+    let v = value.clamp(0.02, 1.0);
     let thumb_w = 4.0;
     let gap = 5.0;
     let total_gap = thumb_w + gap * 2.0;

@@ -54,6 +54,10 @@ impl XrayState {
     pub fn is_visible(&self) -> bool {
         self.open || self.spring.value > 0.02
     }
+
+    pub fn has_active_animations(&self) -> bool {
+        !self.spring.is_settled()
+    }
 }
 
 pub fn render_xray_flap(

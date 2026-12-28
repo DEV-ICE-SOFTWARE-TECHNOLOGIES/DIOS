@@ -37,6 +37,7 @@ public final class DIOSSystemUIService extends Service {
             startForegroundService(bridgeIntent);
 
             overlayHost = new DIOSOverlaySurfaceHost(this);
+            hub.setStateChangedWakeup(overlayHost::requestFrame);
             new Handler(Looper.getMainLooper()).post(() -> {
                 if (overlayHost != null) {
                     overlayHost.attach();
@@ -56,6 +57,10 @@ public final class DIOSSystemUIService extends Service {
     @Override
     public void onDestroy() {
         DIOSPlatformController.unregisterVolumeController(this);
+        DIOSBridgeHub hub = DIOSBridgeHub.getIfCreated();
+        if (hub != null) {
+            hub.setStateChangedWakeup(null);
+        }
         if (overlayHost != null) {
             overlayHost.detach();
             overlayHost = null;

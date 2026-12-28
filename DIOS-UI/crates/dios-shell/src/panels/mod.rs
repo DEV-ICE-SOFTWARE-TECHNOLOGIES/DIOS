@@ -72,6 +72,7 @@ pub struct PanelsState {
     pub dragging_shade: bool,
     pub show_history: bool,
     pub power_menu_hint: bool,
+    pub display_brightness_override: Option<f32>,
 }
 
 impl Default for PanelsState {
@@ -101,6 +102,7 @@ impl Default for PanelsState {
             dragging_shade: false,
             show_history: false,
             power_menu_hint: false,
+            display_brightness_override: None,
         }
     }
 }
@@ -266,6 +268,15 @@ impl PanelsState {
 
     pub fn is_visible(&self) -> bool {
         self.active != ActivePanel::None || self.shade_spring.value > 0.02 || self.dragging_shade
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        self.dragging_shade
+            || !self.shade_spring.is_settled()
+            || !self.notif_overscroll.is_settled()
+            || self.notif_scroll_vel.abs() > 1.0
+            || self.tile_morph_springs.iter().any(|s| !s.is_settled())
+            || self.swipe_offsets.values().any(|s| !s.is_settled())
     }
 
     /// Snap all springs immediately to their targets (useful for headless Golden-Master renders).

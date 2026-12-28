@@ -89,6 +89,12 @@ pub enum DrawCmd {
         tint: Rgba,
         scope: Option<TransformScope>,
     },
+    DrawVectorIcon {
+        rect: Rect,
+        icon: crate::CarbonIcon,
+        color: Rgba,
+        scope: Option<TransformScope>,
+    },
     BackdropBlurRegion {
         rect: Rect,
         radii: [f32; 4],
@@ -330,6 +336,19 @@ impl Canvas {
             uv_max,
             radii,
             tint,
+            scope: self.active_scope,
+        });
+    }
+
+    pub fn draw_vector_icon(&mut self, rect: Rect, icon: crate::CarbonIcon, color: Rgba) {
+        let color = self.apply_alpha(color);
+        if color.a == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        self.cmds.push(DrawCmd::DrawVectorIcon {
+            rect,
+            icon,
+            color,
             scope: self.active_scope,
         });
     }

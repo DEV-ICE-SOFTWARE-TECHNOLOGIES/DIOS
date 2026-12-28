@@ -70,6 +70,7 @@ pub struct SocketBackend {
     state: SystemState,
     connected: Arc<AtomicBool>,
     pending_ime_visibility: Option<bool>,
+    had_events_last_tick: bool,
     cmd_tx: mpsc::Sender<BridgeCommand>,
     event_rx: mpsc::Receiver<BridgeEvent>,
     shutdown: Arc<AtomicBool>,
@@ -111,6 +112,7 @@ impl SocketBackend {
             state: SystemState::offline_default(),
             connected,
             pending_ime_visibility: None,
+            had_events_last_tick: false,
             cmd_tx,
             event_rx,
             shutdown,
@@ -126,6 +128,11 @@ impl SocketBackend {
     /// Returns the latest pending IME visibility change requested by `DIOSBridge`, if any.
     pub fn take_ime_visibility_change(&mut self) -> Option<bool> {
         self.pending_ime_visibility.take()
+    }
+
+    /// Returns `true` if the most recent `tick()` processed at least one inbound IPC event.
+    pub fn had_events_last_tick(&self) -> bool {
+        self.had_events_last_tick
     }
 
     fn apply_optimistic_update(&mut self, cmd: &BridgeCommand) {
@@ -149,7 +156,7 @@ impl SocketBackend {
                 self.state.dnd_enabled = *on;
             }
             BridgeCommand::SetBrightness(v) => {
-                self.state.brightness = v.clamp(0.05, 1.0);
+                self.state.brightness = v.clamp(0.02, 1.0);
             }
             BridgeCommand::SetMediaVolume(v) => {
                 self.state.audio.media_volume = v.clamp(0.0, 1.0);
@@ -186,7 +193,9 @@ impl SystemBackend for SocketBackend {
     }
 
     fn tick(&mut self, _dt_sec: f32) {
+        let mut received = false;
         while let Ok(event) = self.event_rx.try_recv() {
+            received = true;
             match event {
                 BridgeEvent::StateSync(mut new_state) => {
                     if new_state.locked && !new_state.keyguard.locked {
@@ -206,6 +215,7 @@ impl SystemBackend for SocketBackend {
                 }
             }
         }
+        self.had_events_last_tick = received;
     }
 }
 
@@ -230,7 +240,7 @@ fn run_worker(
     while !shutdown.load(Ordering::Relaxed) {
         match connect_endpoint(&endpoint) {
             Ok(mut stream) => {
-                let _ = stream.set_read_timeout(Some(Duration::from_millis(50)));
+                let _ = stream.set_nonblocking(true);
                 let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
                 connected.store(true, Ordering::Relaxed);
                 backoff_ms = INITIAL_BACKOFF_MS;
@@ -277,8 +287,11 @@ fn pump_connection(
     let mut scratch = [0u8; 4096];
 
     while !shutdown.load(Ordering::Relaxed) {
-        // 1. Flush outbound commands
+        let mut did_work = false;
+
+        // 1. Flush all outbound commands immediately without blocking on reads.
         while let Ok(cmd) = cmd_rx.try_recv() {
+            did_work = true;
             let Ok(frame) = encode_frame(&cmd) else {
                 continue;
             };
@@ -287,33 +300,38 @@ fn pump_connection(
             }
         }
 
-        // 2. Read inbound frames (read timeout = 50ms)
-        match stream.read(&mut scratch) {
-            Ok(0) => return,
-            Ok(n) => {
-                if rx_buf.len().saturating_add(n) > MAX_READ_BUF {
-                    return;
-                }
-                rx_buf.extend_from_slice(&scratch[..n]);
-                loop {
-                    match decode_frame::<BridgeEvent>(&rx_buf) {
-                        Ok((ev, consumed)) => {
-                            rx_buf.drain(..consumed);
-                            if event_tx.send(ev).is_err() {
-                                return;
+        // 2. Drain inbound frames non-blockingly until WouldBlock.
+        loop {
+            match stream.read(&mut scratch) {
+                Ok(0) => return,
+                Ok(n) => {
+                    did_work = true;
+                    if rx_buf.len().saturating_add(n) > MAX_READ_BUF {
+                        return;
+                    }
+                    rx_buf.extend_from_slice(&scratch[..n]);
+                    loop {
+                        match decode_frame::<BridgeEvent>(&rx_buf) {
+                            Ok((ev, consumed)) => {
+                                rx_buf.drain(..consumed);
+                                if event_tx.send(ev).is_err() {
+                                    return;
+                                }
                             }
+                            Err(IpcError::IncompleteFrame { .. }) => break,
+                            Err(IpcError::FrameTooLarge(_)) | Err(IpcError::Json(_)) => return,
                         }
-                        Err(IpcError::IncompleteFrame { .. }) => break,
-                        Err(IpcError::FrameTooLarge(_)) | Err(IpcError::Json(_)) => return,
                     }
                 }
+                Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                Err(err) if err.kind() == ErrorKind::TimedOut => break,
+                Err(_) => return,
             }
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-                ) => {}
-            Err(_) => return,
+        }
+
+        if !did_work {
+            thread::sleep(Duration::from_millis(4));
         }
     }
 }

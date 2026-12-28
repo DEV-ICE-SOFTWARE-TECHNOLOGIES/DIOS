@@ -137,6 +137,10 @@ fn stroke_arc(
 
 /// Emit a crisp Material 24dp vector icon mapped into `(x, y, size)`.
 pub fn draw_icon(canvas: &mut Canvas, icon: CarbonIcon, x: f32, y: f32, size: f32, color: Rgba) {
+    if crate::aosp_icons::vector_icon_index(icon).is_some() {
+        canvas.draw_vector_icon(Rect::new(x, y, size, size), icon, color);
+        return;
+    }
     let s = size / 24.0;
     let sw = (1.85 * s).max(1.2);
     let tx = |vx: f32| x + vx * s;

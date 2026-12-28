@@ -175,6 +175,16 @@ impl LauncherState {
         self.open_folder_id.is_some() && self.folder_open_spring.target > 0.5
     }
 
+    pub fn has_active_animations(&self) -> bool {
+        self.page_dragging
+            || self.drawer_dragging
+            || !self.page_spring.is_settled()
+            || !self.drawer_spring.is_settled()
+            || !self.drawer_overscroll.is_settled()
+            || !self.folder_open_spring.is_settled()
+            || self.drawer_scroll_vel.abs() > 1.0
+    }
+
     pub fn snap_all_springs(&mut self) {
         self.page_spring.snap(self.page_spring.target);
         self.drawer_spring.snap(self.drawer_spring.target);
@@ -250,6 +260,12 @@ impl RecentsState {
         self.scroll_spring.snap(self.scroll_spring.target);
         self.dismiss_spring.snap(self.dismiss_spring.target);
         self.dismiss_offset_y = self.dismiss_spring.value;
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        self.dragging_x
+            || !self.scroll_spring.is_settled()
+            || (self.dismiss_index.is_some() && !self.dismiss_spring.is_settled())
     }
 }
 

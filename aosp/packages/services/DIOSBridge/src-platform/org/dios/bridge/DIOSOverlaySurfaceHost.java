@@ -3,6 +3,8 @@ package org.dios.bridge;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.PixelFormat;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Choreographer;
@@ -22,6 +24,8 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
     private static final String TAG = "DIOSOverlaySurfaceHost";
     private static final int FLAG_INTERACTIVE_FULLSCREEN = 1 << 1;
     private static final int FLAG_LOCKSCREEN = 1 << 2;
+    private static final int FLAG_NEEDS_ANIMATION_FRAME = 1 << 3;
+    private static final long IDLE_POLL_MS = 250L;
 
     private static final boolean NATIVE_LOADED;
 
@@ -38,12 +42,15 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
 
     private final Context context;
     private final WindowManager windowManager;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SurfaceView surfaceView;
     private WindowManager.LayoutParams layoutParams;
     private long nativeHandle;
     private boolean attached;
+    private boolean frameScheduled;
     private long lastFrameNanos;
     private int lastCompositeFlags = -1;
+    private final Runnable idlePollRunnable = this::requestFrameInternal;
 
     public DIOSOverlaySurfaceHost(Context context) {
         this.context = context.getApplicationContext();
@@ -62,6 +69,7 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
             if (nativeHandle != 0 && NATIVE_LOADED) {
                 try {
                     nativeDispatchTouch(nativeHandle, ev.getActionMasked(), ev.getX(), ev.getY());
+                    requestFrame();
                 } catch (Throwable t) {
                     Log.e(TAG, "nativeDispatchTouch failed", t);
                 }
@@ -104,8 +112,27 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
         layoutParams = null;
     }
 
+    public void requestFrame() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            requestFrameInternal();
+        } else {
+            mainHandler.post(this::requestFrameInternal);
+        }
+    }
+
+    private void requestFrameInternal() {
+        if (!attached || nativeHandle == 0 || !NATIVE_LOADED || frameScheduled) {
+            return;
+        }
+        mainHandler.removeCallbacks(idlePollRunnable);
+        frameScheduled = true;
+        Choreographer.getInstance().postFrameCallback(this);
+    }
+
     public void detach() {
+        mainHandler.removeCallbacks(idlePollRunnable);
         Choreographer.getInstance().removeFrameCallback(this);
+        frameScheduled = false;
         if (nativeHandle != 0 && NATIVE_LOADED) {
             try {
                 nativeDestroyOverlay(nativeHandle);
@@ -141,7 +168,7 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
         }
         if (nativeHandle != 0) {
             lastFrameNanos = System.nanoTime();
-            Choreographer.getInstance().postFrameCallback(this);
+            requestFrame();
         }
     }
 
@@ -152,6 +179,7 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
             try {
                 nativeResizeOverlay(
                         nativeHandle, Math.max(1, width), Math.max(1, height), dm.densityDpi);
+                requestFrame();
             } catch (Throwable t) {
                 Log.e(TAG, "nativeResizeOverlay failed", t);
             }
@@ -160,7 +188,9 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
 
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
+        mainHandler.removeCallbacks(idlePollRunnable);
         Choreographer.getInstance().removeFrameCallback(this);
+        frameScheduled = false;
         if (nativeHandle != 0 && NATIVE_LOADED) {
             try {
                 nativeDestroyOverlay(nativeHandle);
@@ -173,6 +203,7 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
 
     @Override
     public void doFrame(long frameTimeNanos) {
+        frameScheduled = false;
         if (!attached || nativeHandle == 0 || !NATIVE_LOADED) {
             return;
         }
@@ -190,7 +221,12 @@ public final class DIOSOverlaySurfaceHost implements SurfaceHolder.Callback, Cho
         }
         updateWindowFlags(flags);
 
-        Choreographer.getInstance().postFrameCallback(this);
+        if ((flags & FLAG_NEEDS_ANIMATION_FRAME) != 0) {
+            requestFrameInternal();
+        } else {
+            mainHandler.removeCallbacks(idlePollRunnable);
+            mainHandler.postDelayed(idlePollRunnable, IDLE_POLL_MS);
+        }
     }
 
     @SuppressLint("RtlHardcoded")

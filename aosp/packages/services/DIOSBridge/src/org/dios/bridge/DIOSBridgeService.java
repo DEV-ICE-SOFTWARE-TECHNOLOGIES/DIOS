@@ -15,9 +15,11 @@ import android.os.Build;
 import android.os.IBinder;
 import android.util.Log;
 
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Persistent headless foreground service hosting {@link DIOSBridgeHub}
@@ -30,29 +32,46 @@ public final class DIOSBridgeService extends Service {
 
     private DIOSBridgeHub hub;
     private ScheduledExecutorService telemetryScheduler;
+    private ExecutorService broadcastExecutor;
+    private final AtomicBoolean pendingBroadcastSync = new AtomicBoolean(false);
 
     private final BroadcastReceiver stateReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (hub == null) {
+            if (hub == null || broadcastExecutor == null) {
                 return;
             }
-            if (intent != null && Intent.ACTION_USER_UNLOCKED.equals(intent.getAction())) {
-                hub.onUserUnlocked();
-            } else if (intent != null
-                    && "android.media.VOLUME_CHANGED_ACTION".equals(intent.getAction())) {
+            final String action = intent != null ? intent.getAction() : null;
+            if (Intent.ACTION_USER_UNLOCKED.equals(action)) {
+                broadcastExecutor.execute(() -> hub.onUserUnlocked());
+            } else if ("android.media.VOLUME_CHANGED_ACTION".equals(action)) {
                 int cur = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1);
                 int prev = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1);
                 if (cur >= 0 && prev >= 0 && cur != prev) {
-                    hub.onVolumeButtonChanged();
+                    broadcastExecutor.execute(() -> hub.onVolumeButtonChanged());
                 } else {
-                    hub.pushStateSync();
+                    scheduleCoalescedSync();
                 }
             } else {
-                hub.pushStateSync();
+                scheduleCoalescedSync();
             }
         }
     };
+
+    private void scheduleCoalescedSync() {
+        if (broadcastExecutor == null || !pendingBroadcastSync.compareAndSet(false, true)) {
+            return;
+        }
+        broadcastExecutor.execute(() -> {
+            try {
+                if (hub != null) {
+                    hub.pushStateSync();
+                }
+            } finally {
+                pendingBroadcastSync.set(false);
+            }
+        });
+    }
 
     @Override
     public void onCreate() {
@@ -60,6 +79,7 @@ public final class DIOSBridgeService extends Service {
         startForegroundNotice();
         hub = DIOSBridgeHub.getOrCreate(this);
         hub.startServer();
+        broadcastExecutor = Executors.newSingleThreadExecutor();
 
         IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_BATTERY_CHANGED);
@@ -108,6 +128,9 @@ public final class DIOSBridgeService extends Service {
         }
         if (telemetryScheduler != null) {
             telemetryScheduler.shutdownNow();
+        }
+        if (broadcastExecutor != null) {
+            broadcastExecutor.shutdownNow();
         }
         if (hub != null) {
             hub.stopServer();

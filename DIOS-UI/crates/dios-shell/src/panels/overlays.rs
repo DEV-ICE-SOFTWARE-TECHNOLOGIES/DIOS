@@ -36,6 +36,7 @@ pub struct VolumeOverlayState {
     pub open_spring: Spring1D,
     pub mixer_spring: Spring1D,
     pub ttl_sec: f32,
+    pub stream_value_overrides: [Option<f32>; 4],
 }
 
 impl Default for VolumeOverlayState {
@@ -47,6 +48,7 @@ impl Default for VolumeOverlayState {
             open_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialFast.params()),
             mixer_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
             ttl_sec: 0.0,
+            stream_value_overrides: [None; 4],
         }
     }
 }
@@ -109,6 +111,13 @@ impl VolumeOverlayState {
         self.visible || self.open_spring.value > 0.02 || self.mixer_spring.value > 0.02
     }
 
+    pub fn has_active_animations(&self) -> bool {
+        self.dragging_stream.is_some()
+            || !self.open_spring.is_settled()
+            || !self.mixer_spring.is_settled()
+            || (self.visible && !self.mixer_open && self.ttl_sec > 0.0)
+    }
+
     pub fn tick(&mut self, dt_sec: f32, mode: MotionMode) {
         if self.visible && !self.mixer_open && self.dragging_stream.is_none() {
             self.ttl_sec -= dt_sec.max(0.0);
@@ -159,6 +168,10 @@ impl PowerMenuState {
 
     pub fn is_visible(&self) -> bool {
         self.open || self.open_spring.value > 0.02
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        !self.open_spring.is_settled()
     }
 
     pub fn tick(&mut self, dt_sec: f32, mode: MotionMode) {
@@ -216,6 +229,10 @@ impl ScreenshotHudState {
 
     pub fn is_visible(&self) -> bool {
         self.visible || self.open_spring.value > 0.02
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        !self.open_spring.is_settled() || (self.visible && self.ttl_sec > 0.0)
     }
 
     pub fn tick(&mut self, dt_sec: f32, mode: MotionMode) {
@@ -369,7 +386,9 @@ pub fn render_volume_overlay(
         // Vertical M3E media volume slider
         let slider_x = cap_x + (VOLUME_CAPSULE_W_DP - VOLUME_SLIDER_W_DP) * 0.5;
         let slider_y = ringer_y + VOLUME_RINGER_BTN_DP + 10.0;
-        let vol = state.audio.media_volume.clamp(0.0, 1.0);
+        let vol = vol_state.stream_value_overrides[0]
+            .unwrap_or(state.audio.media_volume)
+            .clamp(0.0, 1.0);
         let thumb_gap = 4.0;
         let total_gap = VOLUME_THUMB_H_DP + thumb_gap * 2.0;
         let usable_h = (slider_h - total_gap).max(16.0);
@@ -545,11 +564,26 @@ pub fn render_volume_overlay(
                 0u8,
                 "Media",
                 CarbonIcon::MusicNote,
-                state.audio.media_volume,
+                vol_state.stream_value_overrides[0].unwrap_or(state.audio.media_volume),
             ),
-            (1u8, "Call", CarbonIcon::Phone, state.audio.call_volume),
-            (2u8, "Ring", CarbonIcon::Bell, state.audio.ring_volume),
-            (3u8, "Alarm", CarbonIcon::Alarm, state.audio.alarm_volume),
+            (
+                1u8,
+                "Call",
+                CarbonIcon::Phone,
+                vol_state.stream_value_overrides[1].unwrap_or(state.audio.call_volume),
+            ),
+            (
+                2u8,
+                "Ring",
+                CarbonIcon::Bell,
+                vol_state.stream_value_overrides[2].unwrap_or(state.audio.ring_volume),
+            ),
+            (
+                3u8,
+                "Alarm",
+                CarbonIcon::Alarm,
+                vol_state.stream_value_overrides[3].unwrap_or(state.audio.alarm_volume),
+            ),
         ];
         let mut sy = seg_y + 56.0;
         for (idx, label, icon, value) in streams {

@@ -229,6 +229,10 @@ impl OverlayHostState {
         if composite.layers.lockscreen {
             flags |= 4;
         }
+        if self.runtime.shell.has_active_animations() || self.runtime.backend.had_events_last_tick()
+        {
+            flags |= 8;
+        }
         flags
     }
 }

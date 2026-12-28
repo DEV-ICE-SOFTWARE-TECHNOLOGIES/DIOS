@@ -6,6 +6,7 @@
 //! - GPU scissor clipping & RGBA8 texture/icon/snapshot store
 
 pub mod blur;
+pub mod icon_atlas;
 pub mod text;
 pub mod textures;
 
@@ -15,6 +16,7 @@ use dios_tokens::Rect;
 use dios_widgets::{Canvas, DrawCmd, TextureId};
 
 use crate::blur::DualKawaseBlur;
+use crate::icon_atlas::IconAtlas;
 use crate::text::{CosmicTextEngine, PositionedGlyph, TextLayoutRequest};
 use crate::textures::TextureStore;
 
@@ -111,6 +113,7 @@ pub struct DiosRenderer {
 
     text_engine: CosmicTextEngine,
     textures: TextureStore,
+    icon_atlas: IconAtlas,
     blur: DualKawaseBlur,
 
     scale_factor: f32,
@@ -363,6 +366,7 @@ impl DiosRenderer {
             glyph_scratch: Vec::with_capacity(128),
             text_engine,
             textures,
+            icon_atlas: IconAtlas::new(),
             blur,
             scale_factor: 1.0,
             target_size: (0, 0),
@@ -455,6 +459,8 @@ impl DiosRenderer {
         draw_background: bool,
     ) {
         self.textures.ensure_default_initialized(queue);
+        self.icon_atlas
+            .ensure_uploaded(device, queue, &mut self.textures, &self.ui_tex_bgl);
 
         let full_w = if self.target_size.0 > 0 {
             self.target_size.0
@@ -1104,6 +1110,37 @@ impl DiosRenderer {
                         *radii,
                         *scope,
                     );
+                }
+                DrawCmd::DrawVectorIcon {
+                    rect,
+                    icon,
+                    color,
+                    scope,
+                } => {
+                    if let Some((atlas_id, uv_min, uv_max)) = self.icon_atlas.uv_for(*icon) {
+                        let target_tex = BatchTexture::User(atlas_id);
+                        if cur_tex != target_tex || cur_is_blur {
+                            Self::flush_batch(
+                                self.vertices.len(),
+                                &mut batch_start,
+                                &mut self.batches,
+                                clip_stack.last().copied(),
+                                cur_tex,
+                                cur_is_blur,
+                            );
+                            cur_tex = target_tex;
+                            cur_is_blur = false;
+                        }
+                        self.push_quad(
+                            *rect,
+                            uv_min,
+                            uv_max,
+                            color.to_linear_f32_array(),
+                            [8.0, rect.w * 0.5, rect.h * 0.5, 0.0],
+                            [0.0; 4],
+                            *scope,
+                        );
+                    }
                 }
                 DrawCmd::BackdropBlurRegion {
                     rect,
