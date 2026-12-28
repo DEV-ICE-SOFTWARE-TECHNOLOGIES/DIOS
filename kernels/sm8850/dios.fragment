@@ -1,0 +1,18 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# DIOS GKI 6.12 defconfig fragment for Qualcomm SM8850 (canoe)
+# Applied on top of the vendor GKI config when building kernel sources inline.
+#
+
+# Memory & ZRAM tuning (aligned with diosd)
+CONFIG_ZRAM=y
+CONFIG_CRYPTO_LZ4=y
+CONFIG_CRYPTO_ZSTD=y
+CONFIG_LRU_GEN=y
+CONFIG_LRU_GEN_ENABLED=y
+
+# Networking (TCP BBR congestion control)
+CONFIG_TCP_CONG_BBR=y
+CONFIG_DEFAULT_BBR=y

@@ -1,0 +1,36 @@
+# DIOS Multi-Device Registry (Single Source of Truth)
+# Consumed by scripts/DIOS-build.sh and scripts/audit-monorepo.sh via Python tomllib.
+
+schema_version = 1
+
+[devices.myron]
+name = "POCO F8 Ultra"
+manufacturer = "Xiaomi"
+soc = "SM8850-AC"
+lunch_target = "dios_myron-trunk_staging-userdebug"
+soc_common = "sm8850-common"
+device_dir = "aosp/device/dios/myron"
+manifests = ["manifests/sm8850.xml", "manifests/myron.xml"]
+kernel_overlay = "kernels/sm8850"
+kernel_repo = "kernel/xiaomi/sm8850"
+build_target = "otapackage"
+vendor_check_dir = "vendor/xiaomi/myron"
+vendor_check_file = "vendor/xiaomi/myron/myron-vendor.mk"
+extract_script = "aosp/device/dios/myron/extract-files/extract-myron-vendor.sh"
+default_gapps = "none"
+
+[devices.gsi]
+name = "DIOS Generic System Image (ARM64)"
+manufacturer = "DEV-ICE-SOFTWARE-TECHNOLOGIES"
+soc = "generic-arm64"
+lunch_target = "dios_arm64-trunk_staging-userdebug"
+soc_common = ""
+device_dir = "aosp/device/dios/gsi"
+manifests = []
+kernel_overlay = ""
+kernel_repo = ""
+build_target = "systemimage"
+vendor_check_dir = ""
+vendor_check_file = ""
+extract_script = ""
+default_gapps = "none"

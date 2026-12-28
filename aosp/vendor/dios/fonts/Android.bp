@@ -25,7 +25,6 @@ prebuilt_font {
 prebuilt_etc {
     name: "fonts_customization.xml",
     src: "fonts_customization.xml",
-    sub_dir: "etc",
     product_specific: true,
 }
 

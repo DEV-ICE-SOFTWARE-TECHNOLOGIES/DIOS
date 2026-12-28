@@ -2,6 +2,7 @@
 set -euo pipefail
 
 DIOS_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+DEVICES_TOML="$DIOS_ROOT/devices.toml"
 
 # shellcheck source=/dev/null
 source "$DIOS_ROOT/DIOS.cfg"
@@ -15,9 +16,22 @@ NO_REEXEC=false
 CONTAINER_EXPLICIT=false
 JOBS_OVERRIDDEN=false
 LUNCH_EXPLICIT=false
+GAPPS_EXPLICIT=false
 DIOS_DEVICE="${DIOS_DEFAULT_DEVICE:-myron}"
 DIOS_GAPPS="${DIOS_DEFAULT_GAPPS:-none}"
 ORIG_ARGS=("$@")
+
+# Populated from devices.toml by load_device_config()
+DEV_NAME=""
+DEV_SOC_COMMON=""
+DEV_DIR=""
+DEV_MANIFESTS=()
+DEV_KERNEL_OVERLAY=""
+DEV_KERNEL_REPO=""
+DEV_BUILD_TARGET=""
+DEV_VENDOR_CHECK_FILE=""
+DEV_EXTRACT_SCRIPT=""
+DEV_DEFAULT_GAPPS=""
 
 usage() {
   cat <<'EOF'
@@ -26,24 +40,25 @@ Usage: DIOS-build.sh [GLOBAL OPTIONS] <COMMAND> [COMMAND OPTIONS]
 Global Options:
   --dry-run                 Print commands without executing them
   --container <name>        Force Distrobox delegation into <name> (optional fallback)
-  --device <myron|gsi>      Select target device (default from DIOS.cfg: myron)
-  --gapps <profile>         Set WITH_AURA_GAPPS (none|dios_snapdragon|core|microg; default: none)
-  --lunch <target>          Override AOSP lunch target
+  --device <id>             Select target device from devices.toml (default from DIOS.cfg)
+  --gapps <profile>         Set WITH_AURA_GAPPS (none|dios_snapdragon|core|microg)
+  --lunch <target>          Override AOSP lunch target from devices.toml
   -j, --jobs <count>        Override parallel build jobs (default: 20 for full image, 32 for components)
   -h, --help                Show this help message
 
 Commands:
-  init                      Initialize Clean AOSP checkout in aosp-src/ and link DIOS modules
+  devices                   List all registered devices from devices.toml with manifest/vendor status
+  stage                     Mirror aosp/ overlay, sync device manifests & apply optional kernel patches
+  init                      Initialize Clean AOSP checkout in aosp-src/ and stage DIOS modules
   sync                      Sync AOSP source tree and refresh DIOS module staging
   clean [--installclean|--rust]
                             Clean AOSP build artifacts (or Rust targets with --rust)
-  build [--dev] [target...] Run Soong build (myron default: otapackage; gsi default: systemimage;
-                            USE_CCACHE=0, -j20, GOMEMLIMIT=18GiB, -Xmx4g);
+  build [--dev] [target...] Run Soong build (default from devices.toml; USE_CCACHE=0, -j20, GOMEMLIMIT=18GiB, -Xmx4g);
                             --dev sets WITH_DEXPREOPT=false for fast dev builds
                             (component fast-build: DIOSBridge DIOSShell diosd DIOSFallbackThemeOverlay with -j32, -Xmx4g)
   package [--input <path>] [--output-dir <dir>]
-                            gsi: simg2img -> xz -T0 -9e + SHA-256
-                            myron: copy OTA ZIP -> out/releases/DIOS-myron-*.zip + SHA-256
+                            otapackage devices: copy OTA ZIP -> out/releases/DIOS-<device>-*.zip + SHA-256
+                            systemimage devices: simg2img -> xz -T0 -9e + SHA-256
   dsu [--input <img>]       Fast-compress GSI system.img (.img.gz), push via adb & launch Android DSU installer
   deploy [--image <path>] [--slot <a|b|current>] [--reboot-bootloader] [--wipe]
                             Flash built/packaged image via fastboot (manual invocation only)
@@ -121,24 +136,74 @@ maybe_delegate_container() {
   exec distrobox enter "$DIOS_DISTROBOX_NAME" -- "$DIOS_ROOT/scripts/DIOS-build.sh" --no-reexec "${ORIG_ARGS[@]}"
 }
 
-resolve_target_defaults() {
-  case "$DIOS_DEVICE" in
-    myron)
-      if [[ "$LUNCH_EXPLICIT" == false ]]; then
-        DIOS_LUNCH_TARGET="dios_myron-trunk_staging-userdebug"
-      fi
-      DIOS_DEFAULT_BUILD_TARGET="${DIOS_DEFAULT_BUILD_TARGET:-otapackage}"
-      ;;
-    gsi)
-      if [[ "$LUNCH_EXPLICIT" == false ]]; then
-        DIOS_LUNCH_TARGET="dios_arm64-trunk_staging-userdebug"
-      fi
-      DIOS_DEFAULT_BUILD_TARGET="${DIOS_DEFAULT_BUILD_TARGET:-systemimage}"
-      ;;
-    *)
-      die "Unsupported --device '$DIOS_DEVICE'. Expected: myron or gsi."
-      ;;
-  esac
+load_device_config() {
+  [[ -r "$DEVICES_TOML" ]] || die "Missing device registry: $DEVICES_TOML"
+  command -v python3 >/dev/null 2>&1 || die "python3 (with stdlib tomllib) is required to parse $DEVICES_TOML"
+
+  local parsed=""
+  parsed="$(
+    python3 - "$DEVICES_TOML" "$DIOS_DEVICE" <<'PY'
+import sys, tomllib
+
+toml_path, dev_id = sys.argv[1], sys.argv[2]
+with open(toml_path, "rb") as f:
+    data = tomllib.load(f)
+
+devices = data.get("devices", {})
+if dev_id not in devices:
+    known = ", ".join(sorted(devices.keys()))
+    sys.stderr.write(f"Unknown device '{dev_id}' in {toml_path}. Registered: {known}\n")
+    sys.exit(2)
+
+d = devices[dev_id]
+def out(key, val):
+    print(f"{key}={val}")
+
+out("DEV_NAME", d.get("name", dev_id))
+out("DEV_LUNCH", d["lunch_target"])
+out("DEV_SOC_COMMON", d.get("soc_common", ""))
+out("DEV_DIR", d["device_dir"])
+out("DEV_MANIFESTS", " ".join(d.get("manifests", [])))
+out("DEV_KERNEL_OVERLAY", d.get("kernel_overlay", ""))
+out("DEV_KERNEL_REPO", d.get("kernel_repo", ""))
+out("DEV_BUILD_TARGET", d["build_target"])
+out("DEV_VENDOR_CHECK_FILE", d.get("vendor_check_file", ""))
+out("DEV_EXTRACT_SCRIPT", d.get("extract_script", ""))
+out("DEV_DEFAULT_GAPPS", d.get("default_gapps", "none"))
+PY
+  )" || die "Failed to load device '$DIOS_DEVICE' from $DEVICES_TOML"
+
+  local manifests_str="" dev_lunch=""
+  while IFS='=' read -r k v; do
+    case "$k" in
+      DEV_NAME) DEV_NAME="$v" ;;
+      DEV_LUNCH) dev_lunch="$v" ;;
+      DEV_SOC_COMMON) DEV_SOC_COMMON="$v" ;;
+      DEV_DIR) DEV_DIR="$v" ;;
+      DEV_MANIFESTS) manifests_str="$v" ;;
+      DEV_KERNEL_OVERLAY) DEV_KERNEL_OVERLAY="$v" ;;
+      DEV_KERNEL_REPO) DEV_KERNEL_REPO="$v" ;;
+      DEV_BUILD_TARGET) DEV_BUILD_TARGET="$v" ;;
+      DEV_VENDOR_CHECK_FILE) DEV_VENDOR_CHECK_FILE="$v" ;;
+      DEV_EXTRACT_SCRIPT) DEV_EXTRACT_SCRIPT="$v" ;;
+      DEV_DEFAULT_GAPPS) DEV_DEFAULT_GAPPS="$v" ;;
+    esac
+  done <<< "$parsed"
+
+  DEV_MANIFESTS=()
+  if [[ -n "$manifests_str" ]]; then
+    read -r -a DEV_MANIFESTS <<< "$manifests_str"
+  fi
+
+  if [[ "$LUNCH_EXPLICIT" == false ]]; then
+    DIOS_LUNCH_TARGET="$dev_lunch"
+  fi
+  if [[ -z "${DIOS_DEFAULT_BUILD_TARGET:-}" ]]; then
+    DIOS_DEFAULT_BUILD_TARGET="$DEV_BUILD_TARGET"
+  fi
+  if [[ "$GAPPS_EXPLICIT" == false ]]; then
+    DIOS_GAPPS="${DEV_DEFAULT_GAPPS:-${DIOS_DEFAULT_GAPPS:-none}}"
+  fi
 
   case "$DIOS_GAPPS" in
     none|dios_snapdragon|core|microg) ;;
@@ -148,84 +213,194 @@ resolve_target_defaults() {
   esac
 }
 
-stage_local_manifest() {
-  local aosp_dir="$DIOS_ROOT/aosp-src"
-  local manifest_src="$DIOS_ROOT/aosp/local_manifests/myron.xml"
-  local manifest_dst_dir="$aosp_dir/.repo/local_manifests"
-  local manifest_dst="$manifest_dst_dir/myron.xml"
+cmd_devices() {
+  [[ -r "$DEVICES_TOML" ]] || die "Missing device registry: $DEVICES_TOML"
+  command -v python3 >/dev/null 2>&1 || die "python3 (with stdlib tomllib) is required."
 
-  if [[ "$DIOS_DEVICE" == "myron" ]]; then
-    [[ -f "$manifest_src" ]] || die "Missing local manifest: $manifest_src"
-    if [[ "$DRY_RUN" == true ]]; then
-      log "[dry-run] Stage local manifest: $manifest_src -> $manifest_dst"
-    else
-      mkdir -p "$manifest_dst_dir"
-      cp -f "$manifest_src" "$manifest_dst"
-    fi
-  else
-    if [[ "$DRY_RUN" == true ]]; then
-      log "[dry-run] Hide local manifest for gsi target: rm -f $manifest_dst"
-    else
-      rm -f "$manifest_dst"
-    fi
+  python3 - "$DEVICES_TOML" "$DIOS_ROOT" "$DIOS_DEVICE" <<'PY'
+import os, sys, tomllib
+
+toml_path, root, default_dev = sys.argv[1], sys.argv[2], sys.argv[3]
+aosp_dir = os.path.join(root, "aosp-src")
+with open(toml_path, "rb") as f:
+    data = tomllib.load(f)
+
+devices = data.get("devices", {})
+rows = []
+for dev_id, d in devices.items():
+    manifests = d.get("manifests", [])
+    if not manifests:
+        m_status = "N/A"
+    elif all(os.path.isfile(os.path.join(root, m)) for m in manifests):
+        m_status = f"OK ({len(manifests)})"
+    else:
+        missing = sum(1 for m in manifests if not os.path.isfile(os.path.join(root, m)))
+        m_status = f"MISSING ({missing})"
+
+    v_file = d.get("vendor_check_file", "")
+    if not v_file:
+        v_status = "N/A"
+    elif os.path.isfile(os.path.join(aosp_dir, v_file)):
+        v_status = "READY"
+    else:
+        v_status = "MISSING"
+
+    marker = "*" if dev_id == default_dev else " "
+    rows.append((
+        f"{marker}{dev_id}",
+        d.get("name", dev_id),
+        d["lunch_target"],
+        d["build_target"],
+        m_status,
+        v_status,
+    ))
+
+headers = ("ID", "NAME", "LUNCH TARGET", "BUILD TARGET", "MANIFESTS", "VENDOR")
+widths = [len(h) for h in headers]
+for r in rows:
+    for i, c in enumerate(r):
+        widths[i] = max(widths[i], len(c))
+
+fmt = "  ".join(f"{{:{w}}}" for w in widths)
+print(fmt.format(*headers))
+print(fmt.format(*("-" * w for w in widths)))
+for r in rows:
+    print(fmt.format(*r))
+PY
+}
+
+stage_local_manifests() {
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  local dst_dir="$aosp_dir/.repo/local_manifests"
+  local desired=()
+  local m
+
+  for m in "${DEV_MANIFESTS[@]}"; do
+    [[ -f "$DIOS_ROOT/$m" ]] || die "Missing manifest referenced by devices.toml: $DIOS_ROOT/$m"
+    desired+=("$(basename -- "$m")")
+  done
+
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] Sync local manifests for '$DIOS_DEVICE' -> $dst_dir (${desired[*]:-none})"
+    return 0
   fi
+
+  mkdir -p "$dst_dir"
+  # Remove manifests not belonging to the currently staged device to prevent conflicts.
+  local existing base keep
+  for existing in "$dst_dir"/*.xml; do
+    [[ -e "$existing" ]] || continue
+    base="$(basename -- "$existing")"
+    keep=false
+    for d in "${desired[@]}"; do
+      if [[ "$base" == "$d" ]]; then
+        keep=true
+        break
+      fi
+    done
+    if [[ "$keep" == false ]]; then
+      rm -f "$existing"
+    fi
+  done
+
+  for m in "${DEV_MANIFESTS[@]}"; do
+    cp -f "$DIOS_ROOT/$m" "$dst_dir/$(basename -- "$m")"
+  done
+}
+
+apply_kernel_patches() {
+  [[ -n "$DEV_KERNEL_OVERLAY" && -n "$DEV_KERNEL_REPO" ]] || return 0
+  local patch_dir="$DIOS_ROOT/$DEV_KERNEL_OVERLAY/patches"
+  local kdir="$DIOS_ROOT/aosp-src/$DEV_KERNEL_REPO"
+  [[ -d "$patch_dir" && -d "$kdir/.git" || -L "$kdir/.git" ]] || return 0
+
+  local p
+  for p in "$patch_dir"/*.patch; do
+    [[ -f "$p" ]] || continue
+    if [[ "$DRY_RUN" == true ]]; then
+      log "[dry-run] Would apply kernel patch (if not applied): $p -> $kdir"
+      continue
+    fi
+    if git -C "$kdir" apply --reverse --check "$p" >/dev/null 2>&1; then
+      log "Kernel patch already applied: $(basename -- "$p")"
+    elif git -C "$kdir" apply --check "$p" >/dev/null 2>&1; then
+      log "Applying kernel patch: $(basename -- "$p")"
+      git -C "$kdir" apply "$p"
+    else
+      warn "Kernel patch failed applicability check: $(basename -- "$p")"
+    fi
+  done
+}
+
+mirror_dir() {
+  local src="$1"
+  local dst="$2"
+  [[ -d "$src" ]] || die "Missing DIOS module source directory: $src"
+
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] Link $dst -> $src"
+    return 0
+  fi
+
+  if [[ -L "$dst" ]]; then
+    rm -f "$dst"
+  fi
+  mkdir -p "$dst"
+  # AOSP's soong_finder does not traverse directory symlinks, so mirror
+  # the directory tree and hardlink/copy individual files (skipping target/).
+  (
+    cd "$src"
+    find . \( -name target -o -name .git \) -prune -o -type d -print | while IFS= read -r d; do
+      if [[ -L "$dst/$d" ]]; then
+        rm -f "$dst/$d"
+      fi
+      mkdir -p "$dst/$d"
+    done
+    find . \( -name target -o -name .git \) -prune -o -type f -print | while IFS= read -r f; do
+      [[ -L "$dst/$f" ]] && rm -f "$dst/$f"
+      ln -f "$src/$f" "$dst/$f" 2>/dev/null || cp -f "$src/$f" "$dst/$f"
+    done
+  )
 }
 
 link_dios_modules() {
   local aosp_dir="$DIOS_ROOT/aosp-src"
-  local rel_paths=(
-    "vendor/dios"
-    "device/dios/sm8850-common"
-    "device/dios/myron"
-    "device/dios/gsi"
-    "packages/services/DIOSBridge"
-    "packages/services/DIOSDaemon"
-    "packages/apps/DIOSShell"
-  )
+  local rel_paths=("vendor/dios")
+
+  # Dynamically discover all tracked DIOS packages under aosp/packages/*/*
+  local pkg_dir pkg_rel
+  for pkg_dir in "$DIOS_ROOT"/aosp/packages/*/*; do
+    [[ -d "$pkg_dir" ]] || continue
+    pkg_rel="${pkg_dir#"$DIOS_ROOT"/aosp/}"
+    rel_paths+=("$pkg_rel")
+  done
+
+  if [[ -n "$DEV_SOC_COMMON" ]]; then
+    rel_paths+=("device/dios/$DEV_SOC_COMMON")
+  fi
+
+  local dev_rel="${DEV_DIR#aosp/}"
+  rel_paths+=("$dev_rel")
 
   # Remove stale GSI/vendor paths moved or replaced to prevent Soong errors.
+  local stale
   for stale in "device/dios/gsi/fonts" "device/dios/gsi/overlays" "vendor/dios/Android.bp"; do
     if [[ -e "$aosp_dir/$stale" || -L "$aosp_dir/$stale" ]]; then
       if [[ "$DRY_RUN" == true ]]; then
-        log "[dry-run] Remove stale staged directory: $aosp_dir/$stale"
+        log "[dry-run] Remove stale staged path: $aosp_dir/$stale"
       else
         rm -rf "${aosp_dir:?}/$stale"
       fi
     fi
   done
 
+  local rel
   for rel in "${rel_paths[@]}"; do
-    local src="$DIOS_ROOT/aosp/$rel"
-    local dst="$aosp_dir/$rel"
-    [[ -d "$src" ]] || die "Missing DIOS module source directory: $src"
-
-    if [[ "$DRY_RUN" == true ]]; then
-      log "[dry-run] Link $dst -> $src"
-      continue
-    fi
-
-    if [[ -L "$dst" ]]; then
-      rm -f "$dst"
-    fi
-    mkdir -p "$dst"
-    # AOSP's soong_finder does not traverse directory symlinks, so mirror
-    # the directory tree and hardlink/copy individual files (skipping target/).
-    (
-      cd "$src"
-      find . \( -name target -o -name .git \) -prune -o -type d -print | while IFS= read -r d; do
-        if [[ -L "$dst/$d" ]]; then
-          rm -f "$dst/$d"
-        fi
-        mkdir -p "$dst/$d"
-      done
-      find . \( -name target -o -name .git \) -prune -o -type f -print | while IFS= read -r f; do
-        [[ -L "$dst/$f" ]] && rm -f "$dst/$f"
-        ln -f "$src/$f" "$dst/$f" 2>/dev/null || cp -f "$src/$f" "$dst/$f"
-      done
-    )
+    mirror_dir "$DIOS_ROOT/aosp/$rel" "$aosp_dir/$rel"
   done
 
-  stage_local_manifest
+  stage_local_manifests
+  apply_kernel_patches
 
   local shell_so="$DIOS_ROOT/DIOS-UI/target/aarch64-linux-android/release/libdios_android.so"
   local shell_jni_dst="$aosp_dir/packages/apps/DIOSShell/jni/arm64-v8a/libdios_android.so"
@@ -244,13 +419,17 @@ preflight_checks() {
   local is_full_image="$1"
   local aosp_dir="$DIOS_ROOT/aosp-src"
 
-  if [[ "$DIOS_DEVICE" == "myron" && "$is_full_image" == true ]]; then
-    local vendor_mk="$aosp_dir/vendor/xiaomi/myron/myron-vendor.mk"
-    if [[ ! -f "$vendor_mk" ]]; then
+  if [[ -n "$DEV_VENDOR_CHECK_FILE" && "$is_full_image" == true ]]; then
+    local vendor_path="$aosp_dir/$DEV_VENDOR_CHECK_FILE"
+    if [[ ! -f "$vendor_path" ]]; then
+      local hint="Extract vendor blobs into $vendor_path"
+      if [[ -n "$DEV_EXTRACT_SCRIPT" ]]; then
+        hint="Run: ./$DEV_EXTRACT_SCRIPT --firmware <path-to-stock-firmware>"
+      fi
       if [[ "$DRY_RUN" == true ]]; then
-        warn "Extracted vendor tree missing ($vendor_mk). Run: ./aosp/device/dios/myron/extract-files/extract-myron-vendor.sh --firmware <path-to-hyperos-firmware>"
+        warn "Extracted vendor tree missing ($vendor_path). $hint"
       else
-        die "Missing extracted POCO F8 Ultra vendor tree ($vendor_mk). Run: ./aosp/device/dios/myron/extract-files/extract-myron-vendor.sh --firmware <path-to-hyperos-firmware>"
+        die "Missing extracted vendor tree ($vendor_path). $hint"
       fi
     fi
   fi
@@ -277,6 +456,12 @@ check_disk_space() {
       die "Insufficient disk space: ${avail_gb}G free, need >= ${DIOS_MIN_DISK_GB}G."
     fi
   fi
+}
+
+cmd_stage() {
+  log "Staging DIOS overlay and manifests for '$DIOS_DEVICE' ($DEV_NAME)..."
+  link_dios_modules
+  log "Staging complete (aosp-src/out/ untouched)."
 }
 
 cmd_init() {
@@ -311,6 +496,7 @@ cmd_sync() {
     [[ -x "$repo_bin" ]] || die "repo tool not found."
   fi
 
+  stage_local_manifests
   log "Syncing AOSP tree (-j$DIOS_SYNC_JOBS)..."
   if [[ "$DRY_RUN" == true ]]; then
     log "[dry-run] (cd $aosp_dir && $repo_bin sync -c --no-clone-bundle --no-tags -j$DIOS_SYNC_JOBS)"
@@ -399,7 +585,7 @@ cmd_build() {
   local is_full_image=false
   for t in "${targets[@]}"; do
     case "$t" in
-      systemimage|otapackage|dist|vendorimage|bootimage|superimage)
+      systemimage|systemextimage|productimage|otapackage|dist|vendorimage|bootimage|superimage)
         is_full_image=true
         break
         ;;
@@ -565,25 +751,25 @@ cmd_package() {
   stamp="$(date +%Y%m%d-%H%M%S)"
   artifact_base="DIOS-${DIOS_DEVICE}-${stamp}"
 
-  if [[ "$DIOS_DEVICE" == "myron" ]]; then
+  if [[ "$DEV_BUILD_TARGET" == "otapackage" ]]; then
     local ota_zip=""
     if [[ -f "$input_img" && "$input_img" == *.zip ]]; then
       ota_zip="$input_img"
     else
-      ota_zip="$(find "$DIOS_ROOT/aosp-src/out/target/product/myron" -maxdepth 1 -name 'dios_myron-ota*.zip' -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2- || true)"
-      ota_zip="${ota_zip:-$DIOS_ROOT/aosp-src/out/target/product/myron/dios_myron-ota.zip}"
+      ota_zip="$(find "$DIOS_ROOT/aosp-src/out/target/product/$DIOS_DEVICE" -maxdepth 1 -name "${product}-ota*.zip" -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2- || true)"
+      ota_zip="${ota_zip:-$DIOS_ROOT/aosp-src/out/target/product/$DIOS_DEVICE/${product}-ota.zip}"
     fi
-    out_zip="$out_dir/${artifact_base}.zip"
+    out_zip="$out_dir/${artifact_base}-ota.zip"
     if [[ "$DRY_RUN" == true ]]; then
       log "[dry-run] mkdir -p $out_dir"
       log "[dry-run] cp -f $ota_zip $out_zip"
-      log "[dry-run] (cd $out_dir && sha256sum ${artifact_base}.zip > ${artifact_base}.zip.sha256)"
+      log "[dry-run] (cd $out_dir && sha256sum ${artifact_base}-ota.zip > ${artifact_base}-ota.zip.sha256)"
       return 0
     fi
-    [[ -f "$ota_zip" ]] || die "OTA ZIP not found: $ota_zip (run 'DIOS-build.sh --device myron build' first)."
+    [[ -f "$ota_zip" ]] || die "OTA ZIP not found: $ota_zip (run 'DIOS-build.sh --device $DIOS_DEVICE build' first)."
     mkdir -p "$out_dir"
     cp -f "$ota_zip" "$out_zip"
-    (cd "$out_dir" && sha256sum "${artifact_base}.zip" > "${artifact_base}.zip.sha256")
+    (cd "$out_dir" && sha256sum "${artifact_base}-ota.zip" > "${artifact_base}-ota.zip.sha256")
     log "Packaged release: $out_zip"
     return 0
   fi
@@ -812,13 +998,14 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --device)
-      [[ $# -ge 2 ]] || die "--device requires an argument (myron or gsi)"
+      [[ $# -ge 2 ]] || die "--device requires an argument"
       DIOS_DEVICE="$2"
       shift 2
       ;;
     --gapps)
       [[ $# -ge 2 ]] || die "--gapps requires an argument (none, dios_snapdragon, core, microg)"
       DIOS_GAPPS="$2"
+      GAPPS_EXPLICIT=true
       shift 2
       ;;
     --lunch)
@@ -851,12 +1038,20 @@ done
   exit 1
 }
 
-resolve_target_defaults
-
 COMMAND="$1"
 shift
 
+if [[ "$COMMAND" == "devices" ]]; then
+  cmd_devices "$@"
+  exit 0
+fi
+
+load_device_config
+
 case "$COMMAND" in
+  stage)
+    cmd_stage "$@"
+    ;;
   init)
     cmd_init "$@"
     ;;
