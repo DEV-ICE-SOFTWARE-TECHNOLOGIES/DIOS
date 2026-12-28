@@ -33,7 +33,8 @@ pub fn render_homescreen(
     } else {
         cell_w
     };
-    let icon_sz = (58.0 * sx.min(sy).min(1.22)).max(44.0);
+    let base_icon = if vp.w >= 406.0 { 56.0 } else { 54.0 };
+    let icon_sz = (base_icon * sx.min(sy).min(1.22)).max(44.0);
     let dock_icon_sz = icon_sz;
 
     if !launcher.show_legacy_homescreen_widgets {

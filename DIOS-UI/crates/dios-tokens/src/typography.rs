@@ -116,11 +116,29 @@ impl M3TypeScale {
     pub const SETTINGS_SUMMARY_BOX_MIN_DP: f32 = 16.4;
     pub const SETTINGS_SUMMARY_BOX_MAX_DP: f32 = 19.0;
 
-    // TODO_VERIFY: exact M3E typescale sizes require font-metric check against Google Sans Flex
-    pub const HEADLINE_SP: f32 = 24.0;
+    // Verified AOSP-17 M3E typescale (`SettingsLib/SettingsTheme/res/values-v36/styles_expressive.xml:19-248`)
+    pub const DISPLAY_LARGE_SP: f32 = 57.0;
+    pub const DISPLAY_MEDIUM_SP: f32 = 45.0;
+    pub const DISPLAY_SMALL_SP: f32 = 36.0;
+    pub const HEADLINE_LARGE_SP: f32 = 32.0;
+    pub const HEADLINE_MEDIUM_SP: f32 = 28.0;
+    pub const HEADLINE_SMALL_SP: f32 = 24.0;
+    pub const TITLE_LARGE_SP: f32 = 22.0;
+    pub const TITLE_MEDIUM_SP: f32 = 16.0;
+    pub const TITLE_SMALL_SP: f32 = 14.0;
+    pub const BODY_LARGE_SP: f32 = 16.0;
+    pub const BODY_MEDIUM_SP: f32 = 14.0;
+    pub const BODY_SMALL_SP: f32 = 12.0;
+    pub const LABEL_LARGE_SP: f32 = 14.0;
+    pub const LABEL_MEDIUM_SP: f32 = 12.0;
+    pub const LABEL_SMALL_SP: f32 = 11.0;
+    // Verified from `packages/apps/Settings/res/values/dimens.xml:72-102`
+    pub const SETTINGS_SEARCH_BAR_SP: f32 = 20.0;
+
+    pub const HEADLINE_SP: f32 = Self::HEADLINE_SMALL_SP;
     pub const TITLE_SP: f32 = 18.0;
-    pub const BODY_SP: f32 = 14.0;
-    pub const LABEL_SP: f32 = 12.0;
+    pub const BODY_SP: f32 = Self::BODY_MEDIUM_SP;
+    pub const LABEL_SP: f32 = Self::LABEL_MEDIUM_SP;
 }
 
 /// Recommended line height (~1.36x leading).

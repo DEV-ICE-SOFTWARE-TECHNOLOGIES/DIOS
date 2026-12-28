@@ -86,7 +86,8 @@ pub(crate) fn render_shade_notifications(
         };
 
         if let Some(featured) = featured_opt {
-            let h = calc_card_height(featured, panels, true, card_w);
+            let expand_t = panels.notif_expand_progress(featured.id);
+            let h = calc_card_height(featured, panels, expand_t, card_w);
             let rect = Rect::new(card_x, y, card_w, h);
             render_notif_card(
                 canvas,
@@ -94,6 +95,7 @@ pub(crate) fn render_shade_notifications(
                 featured,
                 [M3ERadii::NOTIF_OUTER; 4],
                 true,
+                expand_t,
                 panels,
                 scheme,
                 sp,
@@ -105,9 +107,8 @@ pub(crate) fn render_shade_notifications(
         // Stacked alerting group with 28dp outer / 4dp inner / 2dp gap
         let alert_count = rest_alerting.len();
         for (idx, notif) in rest_alerting.iter().enumerate() {
-            let expanded = panels.expanded_notif_ids.contains(&notif.id)
-                || panels.replying_notif_id == Some(notif.id);
-            let h = calc_card_height(notif, panels, expanded, card_w);
+            let expand_t = panels.notif_expand_progress(notif.id);
+            let h = calc_card_height(notif, panels, expand_t, card_w);
             let radii = CornerRadii::segmented(
                 idx,
                 alert_count,
@@ -116,7 +117,9 @@ pub(crate) fn render_shade_notifications(
             )
             .to_array();
             let rect = Rect::new(card_x, y, card_w, h);
-            render_notif_card(canvas, rect, notif, radii, false, panels, scheme, sp, hits);
+            render_notif_card(
+                canvas, rect, notif, radii, false, expand_t, panels, scheme, sp, hits,
+            );
             y += h + NotificationGeometry::DIVIDER_HEIGHT_DP;
         }
 
@@ -151,9 +154,8 @@ pub(crate) fn render_shade_notifications(
 
             let silent_count = silent.len();
             for (idx, notif) in silent.iter().enumerate() {
-                let expanded = panels.expanded_notif_ids.contains(&notif.id)
-                    || panels.replying_notif_id == Some(notif.id);
-                let h = calc_card_height(notif, panels, expanded, card_w);
+                let expand_t = panels.notif_expand_progress(notif.id);
+                let h = calc_card_height(notif, panels, expand_t, card_w);
                 let radii = CornerRadii::segmented(
                     idx,
                     silent_count,
@@ -162,7 +164,9 @@ pub(crate) fn render_shade_notifications(
                 )
                 .to_array();
                 let rect = Rect::new(card_x, y, card_w, h);
-                render_notif_card(canvas, rect, notif, radii, false, panels, scheme, sp, hits);
+                render_notif_card(
+                    canvas, rect, notif, radii, false, expand_t, panels, scheme, sp, hits,
+                );
                 y += h + NotificationGeometry::DIVIDER_HEIGHT_DP;
             }
         }
@@ -261,24 +265,20 @@ pub(crate) fn render_shade_notifications(
 fn calc_card_height(
     notif: &NotificationItem,
     panels: &PanelsState,
-    expanded: bool,
+    expand_t: f32,
     card_w: f32,
 ) -> f32 {
-    let mut h = if expanded {
-        NotificationGeometry::ROW_EXPANDED_HEIGHT_DP
-    } else {
-        NotificationGeometry::ROW_COLLAPSED_HEIGHT_DP
-    };
-    if expanded {
-        let body_w = (card_w - 92.0).max(80.0);
-        let lines = wrap_lines(&notif.body, FontFace::PlexSansRegular, 13.0, body_w, 3);
-        if lines.len() > 1 {
-            h += (lines.len() - 1) as f32 * 16.0;
-        }
-        if !notif.actions.is_empty() {
-            h += 42.0;
-        }
+    let collapsed_h = NotificationGeometry::ROW_COLLAPSED_HEIGHT_DP;
+    let mut expanded_h = NotificationGeometry::ROW_EXPANDED_HEIGHT_DP;
+    let body_w = (card_w - 92.0).max(80.0);
+    let lines = wrap_lines(&notif.body, FontFace::PlexSansRegular, 13.0, body_w, 3);
+    if lines.len() > 1 {
+        expanded_h += (lines.len() - 1) as f32 * 16.0;
     }
+    if !notif.actions.is_empty() {
+        expanded_h += 42.0;
+    }
+    let mut h = collapsed_h + (expanded_h - collapsed_h) * expand_t.clamp(0.0, 1.0);
     if panels.replying_notif_id == Some(notif.id) {
         h += 42.0;
     }
@@ -292,6 +292,7 @@ fn render_notif_card(
     notif: &NotificationItem,
     radii: [f32; 4],
     featured: bool,
+    expand_t: f32,
     panels: &PanelsState,
     scheme: &M3ColorScheme,
     sp: &ShadePalette,
@@ -304,8 +305,8 @@ fn render_notif_card(
         .unwrap_or(0.0);
     let fade = (1.0 - (dx.abs() / (base_rect.w * 0.85))).clamp(0.15, 1.0);
     let rect = Rect::new(base_rect.x + dx, base_rect.y, base_rect.w, base_rect.h);
-    let expanded =
-        panels.expanded_notif_ids.contains(&notif.id) || panels.replying_notif_id == Some(notif.id);
+    let expanded = expand_t > 0.25 || panels.replying_notif_id == Some(notif.id);
+    let animating_expand = expand_t > 0.01 && expand_t < 0.99;
 
     let bg = if featured {
         sp.card_featured_bg
@@ -327,6 +328,9 @@ fn render_notif_card(
     .with_alpha_f32(fade);
 
     canvas.fill_rounded_rect(rect, radii, bg);
+    if animating_expand {
+        canvas.push_clip(rect);
+    }
 
     // 40×40dp circular app icon slot (TextureStore RGBA icon or clean colored circle fallback)
     let icon_sz = NotificationGeometry::ICON_SIZE_DP;
@@ -568,6 +572,9 @@ fn render_notif_card(
             rect: send_rect,
             action: HitAction::SendReplyNotif(notif.id),
         });
+    }
+    if animating_expand {
+        canvas.pop_clip();
     }
 }
 

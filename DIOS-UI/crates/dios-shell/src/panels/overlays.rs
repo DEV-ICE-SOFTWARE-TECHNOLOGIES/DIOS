@@ -11,16 +11,21 @@ use dios_widgets::{Canvas, CarbonIcon, TextAlign, TextureId, draw_icon};
 use crate::layouts::LayoutMetrics;
 use crate::{HitAction, HitRegion};
 
-// Canonical Pixel 17 overlay metrics (from `01-design-tokens-spec.toml` & `08`/`09` screenshots)
+// Canonical Pixel 17 overlay metrics (verified `SystemUI/res/values/dimens.xml:2228-2267` & `VolumeDialogSliderViewBinder.kt:224-238`)
 pub const VOLUME_CAPSULE_W_DP: f32 = 60.0;
-pub const VOLUME_CAPSULE_RIGHT_MARGIN_DP: f32 = 8.0;
+pub const VOLUME_CAPSULE_RIGHT_MARGIN_DP: f32 = 12.0;
+pub const VOLUME_CAPSULE_PAD_DP: f32 = 6.0;
+pub const VOLUME_COMPONENT_SPACING_DP: f32 = 4.0;
 pub const VOLUME_CAPSULE_RADIUS_DP: f32 = 30.0;
-pub const VOLUME_RINGER_BTN_DP: f32 = 44.0;
-pub const VOLUME_SLIDER_W_DP: f32 = 44.0;
+pub const VOLUME_RINGER_BTN_DP: f32 = 48.0;
+pub const VOLUME_SLIDER_W_DP: f32 = 40.0;
 pub const VOLUME_SLIDER_H_DP: f32 = 254.0;
 pub const VOLUME_THUMB_W_DP: f32 = 52.0;
 pub const VOLUME_THUMB_H_DP: f32 = 4.0;
-pub const VOLUME_MIXER_BTN_DP: f32 = 40.0;
+pub const VOLUME_MIXER_BTN_DP: f32 = 48.0;
+pub const VOLUME_TRACK_GAP_DP: f32 = 6.0;
+pub const VOLUME_TRACK_OUTER_RADIUS_DP: f32 = 12.0;
+pub const VOLUME_TRACK_INNER_RADIUS_DP: f32 = 2.0;
 
 pub const POWER_CARD_W_DP: f32 = 264.0;
 pub const POWER_CARD_H_DP: f32 = 318.1;
@@ -45,7 +50,8 @@ impl Default for VolumeOverlayState {
             visible: false,
             mixer_open: false,
             dragging_stream: None,
-            open_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialFast.params()),
+            // AOSP 17 `VolumeDialogViewBinder.kt:61-65`: SpringForce(700f, 0.9f)
+            open_spring: Spring1D::settled(0.0, M3Spring::StandardSpatialDefault.params()),
             mixer_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
             ttl_sec: 0.0,
             stream_value_overrides: [None; 4],
@@ -57,7 +63,7 @@ impl VolumeOverlayState {
     pub fn show(&mut self, mode: MotionMode, snap: bool) {
         self.visible = true;
         self.ttl_sec = 3.5;
-        self.open_spring.params = M3Spring::ExpressiveSpatialFast.resolve(mode);
+        self.open_spring.params = M3Spring::StandardSpatialDefault.resolve(mode);
         if snap || mode == MotionMode::Reduced {
             self.open_spring.snap(1.0);
         } else {
@@ -96,7 +102,7 @@ impl VolumeOverlayState {
         self.mixer_open = false;
         self.dragging_stream = None;
         self.ttl_sec = 0.0;
-        self.open_spring.params = M3Spring::ExpressiveSpatialFast.resolve(mode);
+        self.open_spring.params = M3Spring::StandardSpatialDefault.resolve(mode);
         self.mixer_spring.params = M3Spring::ExpressiveSpatialDefault.resolve(mode);
         if mode == MotionMode::Reduced {
             self.open_spring.snap(0.0);
@@ -317,10 +323,14 @@ pub fn render_volume_overlay(
     let capsule_t = (vol_state.open_spring.value * (1.0 - mixer_t * 0.85)).clamp(0.0, 1.0);
     if capsule_t > 0.02 && mixer_t < 0.75 {
         let slider_h = VOLUME_SLIDER_H_DP.min((vp.h - 190.0).max(96.0));
-        let cap_h =
-            10.0 + VOLUME_RINGER_BTN_DP + 10.0 + slider_h + 10.0 + VOLUME_MIXER_BTN_DP + 8.0;
-        let slide_x =
-            (1.0 - capsule_t) * (VOLUME_CAPSULE_W_DP + VOLUME_CAPSULE_RIGHT_MARGIN_DP + 16.0);
+        let cap_h = VOLUME_CAPSULE_PAD_DP
+            + VOLUME_RINGER_BTN_DP
+            + VOLUME_COMPONENT_SPACING_DP
+            + slider_h
+            + VOLUME_COMPONENT_SPACING_DP
+            + VOLUME_MIXER_BTN_DP
+            + VOLUME_CAPSULE_PAD_DP;
+        let slide_x = (1.0 - capsule_t) * (VOLUME_CAPSULE_W_DP + VOLUME_CAPSULE_RIGHT_MARGIN_DP);
         let cap_x = vp.x + vp.w - VOLUME_CAPSULE_RIGHT_MARGIN_DP - VOLUME_CAPSULE_W_DP + slide_x;
         let max_y = (vp.h - cap_h - 24.0).max(16.0);
         let min_y = 52.0_f32.min(max_y);
@@ -351,9 +361,9 @@ pub fn render_volume_overlay(
             op.border.with_alpha_f32(capsule_t),
         );
 
-        // Top circular Ringer-Mode button
+        // Top circular Ringer-Mode button (48dp)
         let ringer_x = cap_x + (VOLUME_CAPSULE_W_DP - VOLUME_RINGER_BTN_DP) * 0.5;
-        let ringer_y = cap_y + 10.0;
+        let ringer_y = cap_y + VOLUME_CAPSULE_PAD_DP;
         let ringer_rect = Rect::new(
             ringer_x,
             ringer_y,
@@ -373,8 +383,8 @@ pub fn render_volume_overlay(
         draw_icon(
             canvas,
             ringer_icon,
-            ringer_rect.x + 11.0,
-            ringer_rect.y + 11.0,
+            ringer_rect.x + (VOLUME_RINGER_BTN_DP - 22.0) * 0.5,
+            ringer_rect.y + (VOLUME_RINGER_BTN_DP - 22.0) * 0.5,
             22.0,
             ringer_fg.with_alpha_f32(capsule_t),
         );
@@ -383,13 +393,13 @@ pub fn render_volume_overlay(
             action: HitAction::VolumeCycleRinger,
         });
 
-        // Vertical M3E media volume slider
+        // Vertical M3E media volume slider (40dp track, 52×4dp thumb, 6dp gap, 12dp/2dp radii)
         let slider_x = cap_x + (VOLUME_CAPSULE_W_DP - VOLUME_SLIDER_W_DP) * 0.5;
-        let slider_y = ringer_y + VOLUME_RINGER_BTN_DP + 10.0;
+        let slider_y = ringer_y + VOLUME_RINGER_BTN_DP + VOLUME_COMPONENT_SPACING_DP;
         let vol = vol_state.stream_value_overrides[0]
             .unwrap_or(state.audio.media_volume)
             .clamp(0.0, 1.0);
-        let thumb_gap = 4.0;
+        let thumb_gap = VOLUME_TRACK_GAP_DP;
         let total_gap = VOLUME_THUMB_H_DP + thumb_gap * 2.0;
         let usable_h = (slider_h - total_gap).max(16.0);
         let fill_h = usable_h * vol;
@@ -399,7 +409,12 @@ pub fn render_volume_overlay(
         if unfilled_h >= 2.0 {
             canvas.fill_rounded_rect(
                 Rect::new(slider_x, slider_y, VOLUME_SLIDER_W_DP, unfilled_h),
-                [12.0, 12.0, 4.0, 4.0],
+                [
+                    VOLUME_TRACK_OUTER_RADIUS_DP,
+                    VOLUME_TRACK_OUTER_RADIUS_DP,
+                    VOLUME_TRACK_INNER_RADIUS_DP,
+                    VOLUME_TRACK_INNER_RADIUS_DP,
+                ],
                 op.track_unfilled.with_alpha_f32(capsule_t),
             );
         }
@@ -416,10 +431,15 @@ pub fn render_volume_overlay(
         if fill_h >= 2.0 {
             canvas.fill_rounded_rect(
                 Rect::new(slider_x, fill_y, VOLUME_SLIDER_W_DP, fill_h),
-                [4.0, 4.0, 12.0, 12.0],
+                [
+                    VOLUME_TRACK_INNER_RADIUS_DP,
+                    VOLUME_TRACK_INNER_RADIUS_DP,
+                    VOLUME_TRACK_OUTER_RADIUS_DP,
+                    VOLUME_TRACK_OUTER_RADIUS_DP,
+                ],
                 op.accent.with_alpha_f32(capsule_t),
             );
-            // Music note icon anchored cleanly inside the filled track (or just above if very low)
+            // 20dp Music note icon anchored cleanly inside the filled track (or just above if very low)
             let note_sz = 20.0;
             let (note_y, note_col) = if fill_h >= 34.0 {
                 (fill_y + 10.0, op.on_accent)
@@ -451,9 +471,9 @@ pub fn render_volume_overlay(
             action: HitAction::VolumeOverlayDrag,
         });
 
-        // Bottom Mixer button
+        // Bottom Mixer button (48dp)
         let mixer_btn_x = cap_x + (VOLUME_CAPSULE_W_DP - VOLUME_MIXER_BTN_DP) * 0.5;
-        let mixer_btn_y = slider_y + slider_h + 10.0;
+        let mixer_btn_y = slider_y + slider_h + VOLUME_COMPONENT_SPACING_DP;
         let mixer_rect = Rect::new(
             mixer_btn_x,
             mixer_btn_y,
@@ -463,8 +483,8 @@ pub fn render_volume_overlay(
         draw_icon(
             canvas,
             CarbonIcon::Sliders,
-            mixer_rect.x + 8.0,
-            mixer_rect.y + 8.0,
+            mixer_rect.x + (VOLUME_MIXER_BTN_DP - 24.0) * 0.5,
+            mixer_rect.y + (VOLUME_MIXER_BTN_DP - 24.0) * 0.5,
             24.0,
             op.accent.with_alpha_f32(capsule_t),
         );
@@ -483,7 +503,7 @@ pub fn render_volume_overlay(
         });
 
         let sheet_w = 379.4_f32.min(vp.w - 32.0);
-        let sheet_h = 472.0;
+        let sheet_h = 444.0;
         let sheet_x = vp.x + (vp.w - sheet_w) * 0.5;
         let sheet_y = vp.y + vp.h - 24.0 - 16.0 - sheet_h + (1.0 - mixer_t) * 60.0;
         let sheet_rect = Rect::new(sheet_x, sheet_y, sheet_w, sheet_h);
@@ -604,10 +624,11 @@ pub fn render_volume_overlay(
                 TextAlign::Right,
             );
 
-            let tr = Rect::new(sheet_x + 24.0, sy + 22.0, sheet_w - 48.0, 40.0);
+            // AOSP 17 `VolumeDialogSliderViewBinder.kt:232-238`: 32dp track, 3×40dp thumb, 6dp gap, 24dp icon
+            let tr = Rect::new(sheet_x + 24.0, sy + 22.0, sheet_w - 48.0, 32.0);
             let v = value.clamp(0.0, 1.0);
-            let thumb_w = 4.0;
-            let gap = 4.0;
+            let thumb_w = 3.0;
+            let gap = VOLUME_TRACK_GAP_DP;
             let usable = (tr.w - thumb_w - gap * 2.0).max(16.0);
             let fill_w = usable * v;
             let unfill_x = tr.x + fill_w + gap + thumb_w + gap;
@@ -616,19 +637,29 @@ pub fn render_volume_overlay(
             if fill_w >= 2.0 {
                 canvas.fill_rounded_rect(
                     Rect::new(tr.x, tr.y, fill_w, tr.h),
-                    [20.0, 4.0, 4.0, 20.0],
+                    [
+                        VOLUME_TRACK_OUTER_RADIUS_DP,
+                        VOLUME_TRACK_INNER_RADIUS_DP,
+                        VOLUME_TRACK_INNER_RADIUS_DP,
+                        VOLUME_TRACK_OUTER_RADIUS_DP,
+                    ],
                     op.accent.with_alpha_f32(mixer_t),
                 );
             }
             canvas.fill_rounded_rect(
-                Rect::new(tr.x + fill_w + gap, tr.y - 2.0, thumb_w, tr.h + 4.0),
-                [2.0; 4],
+                Rect::new(tr.x + fill_w + gap, tr.y - 4.0, thumb_w, 40.0),
+                [1.5; 4],
                 op.accent.with_alpha_f32(mixer_t),
             );
             if unfill_w >= 2.0 {
                 canvas.fill_rounded_rect(
                     Rect::new(unfill_x, tr.y, unfill_w, tr.h),
-                    [4.0, 20.0, 20.0, 4.0],
+                    [
+                        VOLUME_TRACK_INNER_RADIUS_DP,
+                        VOLUME_TRACK_OUTER_RADIUS_DP,
+                        VOLUME_TRACK_OUTER_RADIUS_DP,
+                        VOLUME_TRACK_INNER_RADIUS_DP,
+                    ],
                     op.track_unfilled.with_alpha_f32(mixer_t),
                 );
             }
@@ -640,16 +671,16 @@ pub fn render_volume_overlay(
             draw_icon(
                 canvas,
                 icon,
-                tr.x + 12.0,
-                tr.y + 11.0,
-                18.0,
+                tr.x + 8.0,
+                tr.y + 4.0,
+                24.0,
                 icon_col.with_alpha_f32(mixer_t),
             );
             hits.push(HitRegion {
-                rect: tr,
+                rect: Rect::new(tr.x, tr.y - 6.0, tr.w, tr.h + 12.0),
                 action: HitAction::VolumeMixerDrag(idx),
             });
-            sy += 72.0;
+            sy += 65.0;
         }
 
         // Bottom row: Live Caption toggle pill + Done pill

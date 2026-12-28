@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 use dios_ipc::{NotificationItem, NotificationSilo, SystemState};
 use dios_motion::{M3Spring, Spring1D, SpringParams};
 use dios_tokens::{
-    ACCENT_RAIL_W, BlurTokens, FontFace, M3ColorScheme, M3ERadii, MotionMode, Palette, Rect, Rgba,
-    TypeScale,
+    ACCENT_RAIL_W, BlurTokens, FontFace, M3ColorScheme, M3ERadii, MotionMode, Palette, QsGeometry,
+    Rect, Rgba, TypeScale,
 };
 use dios_widgets::{Canvas, CarbonTag, TagVariant, TextAlign, TextureId};
 
@@ -56,12 +56,17 @@ pub struct PanelsState {
     pub tile_morph_springs: [Spring1D; QS_TILE_COUNT],
     /// Active QS pager page (`0` or `1`).
     pub qs_page: usize,
+    /// Animated QS pager position (`0.0` = page 0, `1.0` = page 1).
+    pub qs_page_spring: Spring1D,
+    /// Smooth fade/flip spring for the brightness slider icon (`1.0` inside fill, `0.0` in track).
+    pub brightness_icon_flip_spring: Spring1D,
     pub replying_notif_id: Option<u64>,
     pub reply_buffer: String,
     pub active_silo_filter: Option<NotificationSilo>,
     pub undo_cassette: Vec<NotificationItem>,
     pub snooze_open_id: Option<u64>,
     pub expanded_notif_ids: HashSet<u64>,
+    pub notif_expand_springs: HashMap<u64, Spring1D>,
     pub swipe_offsets: HashMap<u64, Spring1D>,
     pub notif_scroll_y: f32,
     pub notif_scroll_vel: f32,
@@ -79,6 +84,11 @@ impl Default for PanelsState {
     fn default() -> Self {
         let mut expanded = HashSet::new();
         expanded.insert(1); // Match Pixel 17 dump: top card (`Pixel Setup`) expanded by default
+        let mut notif_expand_springs = HashMap::new();
+        notif_expand_springs.insert(
+            1,
+            Spring1D::settled(1.0, M3Spring::ExpressiveSpatialFast.params()),
+        );
         Self {
             active: ActivePanel::None,
             open_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
@@ -86,12 +96,18 @@ impl Default for PanelsState {
             tile_morph_springs: [Spring1D::settled(0.0, M3Spring::ExpressiveSpatialFast.params());
                 QS_TILE_COUNT],
             qs_page: 0,
+            qs_page_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
+            brightness_icon_flip_spring: Spring1D::settled(
+                1.0,
+                M3Spring::StandardEffectsFast.params(),
+            ),
             replying_notif_id: None,
             reply_buffer: String::new(),
             active_silo_filter: None,
             undo_cassette: Vec::new(),
             snooze_open_id: None,
             expanded_notif_ids: expanded,
+            notif_expand_springs,
             swipe_offsets: HashMap::new(),
             notif_scroll_y: 0.0,
             notif_scroll_vel: 0.0,
@@ -189,6 +205,78 @@ impl PanelsState {
         M3ERadii::QS_TILE_INACTIVE + (M3ERadii::QS_TILE_ACTIVE - M3ERadii::QS_TILE_INACTIVE) * t
     }
 
+    /// Current corner radius for a dual-target QS tile's `56dp` icon box (`28dp` pill <-> `16dp`).
+    pub fn tile_icon_corner_radius(&self, idx: usize) -> f32 {
+        let t = self
+            .tile_morph_springs
+            .get(idx)
+            .map(|s| s.value.clamp(0.0, 1.0))
+            .unwrap_or(0.0);
+        let inactive = QsGeometry::TILE_TOGGLE_TARGET_DP * 0.5;
+        inactive + (M3ERadii::QS_TILE_ACTIVE_ICON - inactive) * t
+    }
+
+    /// Selects a QS pager page with spring animation (or instant snap on `Reduced`).
+    pub fn set_qs_page(&mut self, page: usize, mode: MotionMode) {
+        let clamped = page.min(1);
+        self.qs_page = clamped;
+        self.qs_page_spring.params = M3Spring::ExpressiveSpatialDefault.resolve(mode);
+        let target = clamped as f32;
+        if mode == MotionMode::Reduced {
+            self.qs_page_spring.snap(target);
+        } else {
+            self.qs_page_spring.set_target(target);
+        }
+    }
+
+    /// Live QS pager position with direct-field-mutation guard for tests.
+    pub fn effective_qs_page_pos(&self) -> f32 {
+        let target = self.qs_page as f32;
+        if (self.qs_page_spring.target - target).abs() > 0.01 {
+            target
+        } else {
+            self.qs_page_spring.value.clamp(0.0, 1.0)
+        }
+    }
+
+    /// Toggles notification expansion with smooth spring animation.
+    pub fn toggle_notif_expand(&mut self, id: u64, mode: MotionMode) {
+        let now_expanded = if self.expanded_notif_ids.remove(&id) {
+            false
+        } else {
+            self.expanded_notif_ids.insert(id);
+            true
+        };
+        let target = if now_expanded { 1.0 } else { 0.0 };
+        let start = if now_expanded { 0.0 } else { 1.0 };
+        let spring = self
+            .notif_expand_springs
+            .entry(id)
+            .or_insert_with(|| Spring1D::settled(start, M3Spring::ExpressiveSpatialFast.params()));
+        spring.params = M3Spring::ExpressiveSpatialFast.resolve(mode);
+        if mode == MotionMode::Reduced {
+            spring.snap(target);
+        } else {
+            spring.set_target(target);
+        }
+    }
+
+    /// Animated expansion progress (`0.0` collapsed .. `1.0` expanded) for a notification card.
+    pub fn notif_expand_progress(&self, id: u64) -> f32 {
+        if self.replying_notif_id == Some(id) {
+            return 1.0;
+        }
+        let expected = if self.expanded_notif_ids.contains(&id) {
+            1.0
+        } else {
+            0.0
+        };
+        match self.notif_expand_springs.get(&id) {
+            Some(s) if (s.target - expected).abs() <= 0.01 => s.value.clamp(0.0, 1.0),
+            _ => expected,
+        }
+    }
+
     pub fn set_swipe_drag(&mut self, notif_id: u64, dx: f32) {
         let entry = self
             .swipe_offsets
@@ -240,10 +328,59 @@ impl PanelsState {
                     s.step_with_mode(dt_sec, mode);
                 }
             }
+            let br = self
+                .display_brightness_override
+                .unwrap_or(st.brightness)
+                .clamp(0.02, 1.0);
+            let flip_target = if br >= 0.18 { 1.0 } else { 0.0 };
+            self.brightness_icon_flip_spring.set_target(flip_target);
+            if mode == MotionMode::Reduced {
+                self.brightness_icon_flip_spring.snap(flip_target);
+            } else {
+                self.brightness_icon_flip_spring
+                    .step_with_mode(dt_sec, mode);
+            }
         } else {
             for s in &mut self.tile_morph_springs {
                 s.step_with_mode(dt_sec, mode);
             }
+            self.brightness_icon_flip_spring
+                .step_with_mode(dt_sec, mode);
+        }
+
+        let page_target = self.qs_page as f32;
+        if (self.qs_page_spring.target - page_target).abs() > 0.01 {
+            if mode == MotionMode::Reduced {
+                self.qs_page_spring.snap(page_target);
+            } else {
+                self.qs_page_spring.set_target(page_target);
+            }
+        }
+        self.qs_page_spring.step_with_mode(dt_sec, mode);
+
+        let mut pruned_expands = Vec::new();
+        for (&id, spring) in &mut self.notif_expand_springs {
+            let target =
+                if self.expanded_notif_ids.contains(&id) || self.replying_notif_id == Some(id) {
+                    1.0
+                } else {
+                    0.0
+                };
+            spring.set_target(target);
+            if mode == MotionMode::Reduced {
+                spring.snap(target);
+            } else {
+                spring.step_with_mode(dt_sec, mode);
+            }
+            if let Some(st) = state
+                && spring.is_settled()
+                && !st.notifications.iter().any(|n| n.id == id)
+            {
+                pruned_expands.push(id);
+            }
+        }
+        for id in pruned_expands {
+            self.notif_expand_springs.remove(&id);
         }
 
         self.notif_overscroll.step_with_mode(dt_sec, mode);
@@ -273,9 +410,12 @@ impl PanelsState {
     pub fn has_active_animations(&self) -> bool {
         self.dragging_shade
             || !self.shade_spring.is_settled()
+            || !self.qs_page_spring.is_settled()
+            || !self.brightness_icon_flip_spring.is_settled()
             || !self.notif_overscroll.is_settled()
             || self.notif_scroll_vel.abs() > 1.0
             || self.tile_morph_springs.iter().any(|s| !s.is_settled())
+            || self.notif_expand_springs.values().any(|s| !s.is_settled())
             || self.swipe_offsets.values().any(|s| !s.is_settled())
     }
 
@@ -284,9 +424,25 @@ impl PanelsState {
         self.shade_spring.snap(self.shade_spring.target);
         self.open_spring
             .snap(self.shade_spring.value.clamp(0.0, 1.0));
+        self.qs_page_spring.snap(self.qs_page as f32);
+        let br = self
+            .display_brightness_override
+            .unwrap_or(state.brightness)
+            .clamp(0.02, 1.0);
+        self.brightness_icon_flip_spring
+            .snap(if br >= 0.18 { 1.0 } else { 0.0 });
         let active_flags = qs::tile_active_flags(state);
         for (i, &is_on) in active_flags.iter().enumerate() {
             self.tile_morph_springs[i].snap(if is_on { 1.0 } else { 0.0 });
+        }
+        for (&id, spring) in &mut self.notif_expand_springs {
+            let target =
+                if self.expanded_notif_ids.contains(&id) || self.replying_notif_id == Some(id) {
+                    1.0
+                } else {
+                    0.0
+                };
+            spring.snap(target);
         }
     }
 }
@@ -329,6 +485,7 @@ pub(crate) struct ShadePalette {
     pub backdrop_tint_1: Rgba,
     pub backdrop_tint_2: Rgba,
     pub tile_inactive_bg: Rgba,
+    pub dual_target_active_bg: Rgba,
     pub tile_circle_bg: Rgba,
     pub tile_active_bg: Rgba,
     pub tile_active_fg: Rgba,
@@ -359,6 +516,7 @@ impl ShadePalette {
                     .neutral1_900
                     .lerp(scheme.surface_container, 0.35)
                     .with_alpha(178),
+                dual_target_active_bg: scheme.surface_effects.effect_1,
                 tile_circle_bg: Rgba::from_rgba(255, 240, 224, 28),
                 tile_active_bg: scheme.primary,
                 tile_active_fg: scheme.on_primary,
@@ -388,6 +546,7 @@ impl ShadePalette {
                     .with_alpha(212),
                 backdrop_tint_2: scheme.surface_effects.effect_2.with_alpha(48),
                 tile_inactive_bg: Rgba::from_rgba(246, 238, 232, 212),
+                dual_target_active_bg: scheme.surface_effects.effect_1,
                 tile_circle_bg: Rgba::from_rgba(255, 252, 248, 225),
                 tile_active_bg: scheme.primary,
                 tile_active_fg: scheme.on_primary,
@@ -409,6 +568,45 @@ impl ShadePalette {
             }
         }
     }
+
+    pub(crate) fn with_alpha_mul(&self, alpha: f32) -> Self {
+        let a = alpha.clamp(0.0, 1.0);
+        if a >= 0.999 {
+            return *self;
+        }
+        Self {
+            backdrop_tint_1: self.backdrop_tint_1.with_alpha_f32(a),
+            backdrop_tint_2: self.backdrop_tint_2.with_alpha_f32(a),
+            tile_inactive_bg: self.tile_inactive_bg.with_alpha_f32(a),
+            dual_target_active_bg: self.dual_target_active_bg.with_alpha_f32(a),
+            tile_circle_bg: self.tile_circle_bg.with_alpha_f32(a),
+            tile_active_bg: self.tile_active_bg.with_alpha_f32(a),
+            tile_active_fg: self.tile_active_fg.with_alpha_f32(a),
+            tile_unavailable_bg: self.tile_unavailable_bg.with_alpha_f32(a),
+            tile_unavailable_fg: self.tile_unavailable_fg.with_alpha_f32(a),
+            text_primary: self.text_primary.with_alpha_f32(a),
+            text_secondary: self.text_secondary.with_alpha_f32(a),
+            card_bg: self.card_bg.with_alpha_f32(a),
+            card_featured_bg: self.card_featured_bg.with_alpha_f32(a),
+            card_featured_fg: self.card_featured_fg.with_alpha_f32(a),
+            card_featured_sub: self.card_featured_sub.with_alpha_f32(a),
+            slider_fill: self.slider_fill.with_alpha_f32(a),
+            slider_track: self.slider_track.with_alpha_f32(a),
+            pill_bg: self.pill_bg.with_alpha_f32(a),
+            pill_fg: self.pill_fg.with_alpha_f32(a),
+            power_btn_bg: self.power_btn_bg.with_alpha_f32(a),
+            power_btn_fg: self.power_btn_fg.with_alpha_f32(a),
+            chevron_pill_bg: self.chevron_pill_bg.with_alpha_f32(a),
+        }
+    }
+}
+
+#[inline]
+pub(crate) fn range_progress(t: f32, start: f32, end: f32) -> f32 {
+    if end <= start {
+        return if t >= end { 1.0 } else { 0.0 };
+    }
+    ((t - start) / (end - start)).clamp(0.0, 1.0)
 }
 
 pub fn render_active_panel(
@@ -443,15 +641,53 @@ pub fn render_active_panel(
         action: HitAction::ClosePanel,
     });
 
-    // Slide the whole shade softly from slightly above when opening
-    let y_shift = (1.0 - open_t) * -48.0;
+    // Top-edge reveal clip + subtle pull-down parallax (`ToSingleShadeTransition.kt`)
+    let clipped = open_t < 0.995;
+    if clipped {
+        canvas.push_clip(Rect::new(
+            vp.x,
+            vp.y,
+            vp.w,
+            (vp.h * open_t.powf(0.65)).max(1.0),
+        ));
+    }
+
+    let y_shift = (1.0 - open_t) * -28.0;
     let side = 16.0_f32.min(vp.w * 0.04);
     let content_w = (vp.w - side * 2.0).max(220.0);
 
-    if expand_t < 0.5 {
-        // Collapsed Shade (05_qs_collapsed.png)
-        render_collapsed_header(canvas, vp, side, y_shift, state, scheme, &sp, hits);
-        let qqs_y = vp.y + 41.1 + y_shift;
+    // Continuous QQS <-> QS transition curves (`FromShadeToQuickSettingsTransition.kt`)
+    let collapsed_hdr_a = (1.0 - range_progress(expand_t, 0.0, 0.14)) * open_t;
+    let qqs_p = range_progress(expand_t, 0.0, 0.50);
+    let qqs_a = (1.0 - qqs_p) * open_t;
+    let qqs_y_off = -24.0 * qqs_p;
+
+    let expanded_hdr_a = range_progress(expand_t, 0.58, 1.0) * open_t;
+    let qs_p = range_progress(expand_t, 0.43, 1.0);
+    let qs_a = qs_p * open_t;
+    let qs_y_off = (1.0 - qs_p) * 28.0;
+    let footer_a = range_progress(expand_t, 0.90, 1.0) * open_t;
+
+    let mut ignored_hits = Vec::new();
+
+    if collapsed_hdr_a > 0.01 {
+        let sp_c = sp.with_alpha_mul(collapsed_hdr_a);
+        let h_out = if expand_t < 0.5 {
+            &mut *hits
+        } else {
+            &mut ignored_hits
+        };
+        render_collapsed_header(canvas, vp, side, y_shift, state, scheme, &sp_c, h_out);
+    }
+
+    if qqs_a > 0.01 {
+        let sp_q = sp.with_alpha_mul(qqs_a);
+        let h_out = if expand_t < 0.5 {
+            &mut *hits
+        } else {
+            &mut ignored_hits
+        };
+        let qqs_y = vp.y + 41.1 + y_shift + qqs_y_off;
         qs::render_collapsed_qqs(
             canvas,
             vp.x + side,
@@ -459,8 +695,8 @@ pub fn render_active_panel(
             content_w,
             state,
             panels,
-            &sp,
-            hits,
+            &sp_q,
+            h_out,
         );
         let notif_top = qqs_y + 168.0;
         let notif_bottom = vp.y + vp.h - 24.0;
@@ -471,15 +707,45 @@ pub fn render_active_panel(
             state,
             panels,
             scheme,
-            &sp,
-            hits,
+            &sp_q,
+            h_out,
         );
-    } else {
-        // Expanded QS (06_qs_expanded.png / 12_light_mode.png)
-        render_expanded_header(canvas, vp, side, y_shift, state, scheme, &sp, hits);
+    }
+
+    if expanded_hdr_a > 0.01 {
+        let sp_eh = sp.with_alpha_mul(expanded_hdr_a);
+        let h_out = if expand_t >= 0.5 {
+            &mut *hits
+        } else {
+            &mut ignored_hits
+        };
+        render_expanded_header(canvas, vp, side, y_shift, state, scheme, &sp_eh, h_out);
+    }
+
+    if qs_a > 0.01 {
+        let sp_qs = sp.with_alpha_mul(qs_a);
+        let h_out = if expand_t >= 0.5 {
+            &mut *hits
+        } else {
+            &mut ignored_hits
+        };
         qs::render_expanded_qs(
-            canvas, vp, side, y_shift, content_w, state, panels, scheme, &sp, hits,
+            canvas,
+            vp,
+            side,
+            y_shift + qs_y_off,
+            content_w,
+            state,
+            panels,
+            scheme,
+            &sp_qs,
+            footer_a,
+            h_out,
         );
+    }
+
+    if clipped {
+        canvas.pop_clip();
     }
 
     // Always keep the gestural home pill crisp above the shade backdrop

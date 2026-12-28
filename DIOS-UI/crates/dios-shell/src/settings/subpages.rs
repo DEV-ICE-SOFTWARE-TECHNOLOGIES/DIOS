@@ -6,8 +6,8 @@ use dios_tokens::Rect;
 use dios_widgets::Canvas;
 
 use super::widgets::{
-    GROUP_GAP_DP, draw_section_header, draw_setting_row, draw_slider_row, draw_subpage_header,
-    group_corner_radii,
+    GROUP_GAP_DP, draw_section_header, draw_setting_row, draw_setting_row_animated,
+    draw_slider_row, draw_subpage_header, group_corner_radii,
 };
 use super::{SettingsCategory, SettingsPalette, SettingsState};
 use crate::ShellConfig;
@@ -35,11 +35,13 @@ enum RowSpec<'a> {
     },
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_group(
     canvas: &mut Canvas,
     x: f32,
     mut y: f32,
     w: f32,
+    settings: &SettingsState,
     rows: &[RowSpec<'_>],
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
@@ -77,14 +79,14 @@ fn render_group(
                 checked,
                 action,
             } => {
-                draw_setting_row(
+                draw_setting_row_animated(
                     canvas,
                     rect,
                     radii,
                     title,
                     summary.as_deref(),
                     sp,
-                    Some(*checked),
+                    Some(settings.switch_progress(title, *checked)),
                     *action,
                     hits,
                 );
@@ -143,34 +145,34 @@ pub fn render_subpage(
 
     match settings.category {
         SettingsCategory::DisplayTouch => {
-            y = render_display_touch(canvas, x, y, w, config, state, sp, hits);
+            y = render_display_touch(canvas, x, y, w, config, state, settings, sp, hits);
         }
         SettingsCategory::NetworkInternet => {
-            y = render_network(canvas, x, y, w, state, sp, hits);
+            y = render_network(canvas, x, y, w, state, settings, sp, hits);
         }
         SettingsCategory::ConnectedDevices => {
-            y = render_connected_devices(canvas, x, y, w, state, sp, hits);
+            y = render_connected_devices(canvas, x, y, w, state, settings, sp, hits);
         }
         SettingsCategory::Apps => {
-            y = render_apps(canvas, x, y, w, state, viewport, sp, hits);
+            y = render_apps(canvas, x, y, w, state, settings, viewport, sp, hits);
         }
         SettingsCategory::Notifications => {
-            y = render_notifications(canvas, x, y, w, state, sp, hits);
+            y = render_notifications(canvas, x, y, w, state, settings, sp, hits);
         }
         SettingsCategory::SoundVibration => {
-            y = render_sound(canvas, x, y, w, config, state, sp, hits);
+            y = render_sound(canvas, x, y, w, config, state, settings, sp, hits);
         }
         SettingsCategory::Modes => {
-            y = render_modes(canvas, x, y, w, state, sp, hits);
+            y = render_modes(canvas, x, y, w, state, settings, sp, hits);
         }
         SettingsCategory::WallpaperStyle => {
-            y = render_wallpaper_style(canvas, x, y, w, config, sp, hits);
+            y = render_wallpaper_style(canvas, x, y, w, config, settings, sp, hits);
         }
         SettingsCategory::Battery => {
-            y = render_battery(canvas, x, y, w, state, sp, hits);
+            y = render_battery(canvas, x, y, w, state, settings, sp, hits);
         }
         SettingsCategory::SecurityPrivacy => {
-            y = render_security(canvas, x, y, w, state, sp, hits);
+            y = render_security(canvas, x, y, w, state, settings, sp, hits);
         }
         SettingsCategory::System => {
             y = render_system(canvas, x, y, w, config, state, settings, sp, hits);
@@ -190,6 +192,7 @@ fn render_display_touch(
     w: f32,
     config: &ShellConfig,
     state: &SystemState,
+    settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
@@ -217,7 +220,7 @@ fn render_display_touch(
             action: HitAction::ToggleEnhancedHdrBrightness,
         });
     }
-    y = render_group(canvas, x, y, w, &br_rows, sp, hits);
+    y = render_group(canvas, x, y, w, settings, &br_rows, sp, hits);
 
     // Lock display
     y = draw_section_header(canvas, x, y, w, "Lock display", sp);
@@ -242,7 +245,7 @@ fn render_display_touch(
             action: HitAction::CycleScreenTimeout,
         },
     ];
-    y = render_group(canvas, x, y, w, &lock_rows, sp, hits);
+    y = render_group(canvas, x, y, w, settings, &lock_rows, sp, hits);
 
     // Appearance
     y = draw_section_header(canvas, x, y, w, "Appearance", sp);
@@ -279,7 +282,7 @@ fn render_display_touch(
             action: HitAction::ToggleMotion,
         },
     ];
-    y = render_group(canvas, x, y, w, &app_rows, sp, hits);
+    y = render_group(canvas, x, y, w, settings, &app_rows, sp, hits);
 
     // Capability-gated `diosd-hw` hardware calibration controls (hidden if unsupported)
     let mut hw_rows = Vec::new();
@@ -329,15 +332,17 @@ fn render_display_touch(
         action: HitAction::SetDisplayKelvin,
     });
     y = draw_section_header(canvas, x, y, w, "Display hardware (diosd-hw)", sp);
-    render_group(canvas, x, y, w, &hw_rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &hw_rows, sp, hits)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_network(
     canvas: &mut Canvas,
     x: f32,
     mut y: f32,
     w: f32,
     state: &SystemState,
+    settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
@@ -396,15 +401,17 @@ fn render_network(
             action: HitAction::NoOp,
         },
     ];
-    render_group(canvas, x, y, w, &rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &rows, sp, hits)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_connected_devices(
     canvas: &mut Canvas,
     x: f32,
     mut y: f32,
     w: f32,
     state: &SystemState,
+    settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
@@ -440,7 +447,7 @@ fn render_connected_devices(
             action: HitAction::NoOp,
         });
     }
-    render_group(canvas, x, y, w, &rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -450,6 +457,7 @@ fn render_apps(
     mut y: f32,
     w: f32,
     state: &SystemState,
+    settings: &SettingsState,
     viewport: &AppViewportState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
@@ -475,15 +483,17 @@ fn render_apps(
             action: HitAction::ViewportToggleMonoFocus,
         },
     ];
-    render_group(canvas, x, y, w, &rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &rows, sp, hits)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_notifications(
     canvas: &mut Canvas,
     x: f32,
     mut y: f32,
     w: f32,
     state: &SystemState,
+    settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
@@ -514,7 +524,7 @@ fn render_notifications(
             action: HitAction::ToggleNotifLedPulse,
         });
     }
-    render_group(canvas, x, y, w, &rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -525,6 +535,7 @@ fn render_sound(
     w: f32,
     config: &ShellConfig,
     state: &SystemState,
+    settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
@@ -555,7 +566,7 @@ fn render_sound(
             action: HitAction::VolumeMixerDrag(3),
         },
     ];
-    y = render_group(canvas, x, y, w, &vol_rows, sp, hits);
+    y = render_group(canvas, x, y, w, settings, &vol_rows, sp, hits);
 
     y = draw_section_header(canvas, x, y, w, "Audio & haptics", sp);
     let mut rows = vec![
@@ -605,15 +616,17 @@ fn render_sound(
         summary: Some(state.audio_pro.bt_codec.label().to_string()),
         action: HitAction::CycleBtCodec,
     });
-    render_group(canvas, x, y, w, &rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &rows, sp, hits)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_modes(
     canvas: &mut Canvas,
     x: f32,
     mut y: f32,
     w: f32,
     state: &SystemState,
+    settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
@@ -631,15 +644,17 @@ fn render_modes(
             action: HitAction::CycleDeviceMode,
         },
     ];
-    render_group(canvas, x, y, w, &rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &rows, sp, hits)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_wallpaper_style(
     canvas: &mut Canvas,
     x: f32,
     mut y: f32,
     w: f32,
     config: &ShellConfig,
+    settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
@@ -662,15 +677,17 @@ fn render_wallpaper_style(
             action: HitAction::NextChapter,
         },
     ];
-    render_group(canvas, x, y, w, &rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &rows, sp, hits)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_battery(
     canvas: &mut Canvas,
     x: f32,
     mut y: f32,
     w: f32,
     state: &SystemState,
+    settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
@@ -691,7 +708,7 @@ fn render_battery(
             action: HitAction::ToggleBatterySaver,
         },
     ];
-    y = render_group(canvas, x, y, w, &core_rows, sp, hits);
+    y = render_group(canvas, x, y, w, settings, &core_rows, sp, hits);
 
     // Strictly capability-gated `diosd-hw` charging controls
     let mut hw_rows = Vec::new();
@@ -728,17 +745,19 @@ fn render_battery(
             action: HitAction::CyclePerfProfile,
         });
         y = draw_section_header(canvas, x, y, w, "Battery hardware (diosd-hw)", sp);
-        y = render_group(canvas, x, y, w, &hw_rows, sp, hits);
+        y = render_group(canvas, x, y, w, settings, &hw_rows, sp, hits);
     }
     y
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_security(
     canvas: &mut Canvas,
     x: f32,
     mut y: f32,
     w: f32,
     state: &SystemState,
+    settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
@@ -768,7 +787,7 @@ fn render_security(
             action: HitAction::ToggleMicKillSwitch,
         },
     ];
-    render_group(canvas, x, y, w, &rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -822,7 +841,7 @@ fn render_system(
             action: HitAction::TogglePocketGuard,
         });
     }
-    y = render_group(canvas, x, y, w, &rows, sp, hits);
+    y = render_group(canvas, x, y, w, settings, &rows, sp, hits);
 
     y = draw_section_header(canvas, x, y, w, "Backup (dios-config.toml)", sp);
     let toml_rows = [
@@ -842,5 +861,5 @@ fn render_system(
             action: HitAction::SettingsToggleModified,
         },
     ];
-    render_group(canvas, x, y, w, &toml_rows, sp, hits)
+    render_group(canvas, x, y, w, settings, &toml_rows, sp, hits)
 }

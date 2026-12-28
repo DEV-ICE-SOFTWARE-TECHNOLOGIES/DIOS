@@ -167,16 +167,17 @@ pub(crate) fn render_expanded_qs(
     panels: &PanelsState,
     scheme: &M3ColorScheme,
     sp: &ShadePalette,
+    footer_alpha: f32,
     hits: &mut Vec<HitRegion>,
 ) {
     let x = vp.x + side;
 
-    // 1. M3E Brightness Slider (y = 150.1dp, h = 52.2dp)
+    // 1. M3E Brightness Slider (52dp touch container, 40dp track, 52×4dp thumb)
     let slider_rect = Rect::new(
         x,
         vp.y + 150.1 + y_shift,
         w,
-        QsGeometry::BRIGHTNESS_SLIDER_HEIGHT_DP,
+        QsGeometry::BRIGHTNESS_SLIDER_CONTAINER_HEIGHT_DP,
     );
     render_m3e_brightness_slider(
         canvas,
@@ -184,30 +185,68 @@ pub(crate) fn render_expanded_qs(
         panels
             .display_brightness_override
             .unwrap_or(state.brightness),
+        panels,
         sp,
         hits,
     );
 
-    // 2. QS Tile Grid (y = 232.4dp, h = 312.0dp)
+    // 2. QS Tile Grid (y = 232.4dp, h = 312.0dp) with spring-driven horizontal pager slide
     let grid_y = vp.y + 232.4 + y_shift;
     let gap = QsGeometry::TILE_GAP_H_DP;
     let large_w = (w - gap) * 0.5;
     let small_w = (w - gap * 3.0) * 0.25;
     let tile_h = QsGeometry::TILE_LARGE_HEIGHT_DP;
+    let grid_h = 4.0 * tile_h + 3.0 * gap;
+    let page_pos = panels.effective_qs_page_pos();
+    let page_stride = w + 16.0;
+    let mut ignored_hits = Vec::new();
 
-    if panels.qs_page == 0 {
+    canvas.push_clip(Rect::new(x, grid_y, w, grid_h));
+    if page_pos < 0.99 {
+        let p0_hits = if page_pos < 0.5 {
+            &mut *hits
+        } else {
+            &mut ignored_hits
+        };
         render_qs_page_0(
-            canvas, x, grid_y, large_w, small_w, tile_h, gap, state, panels, sp, hits,
-        );
-    } else {
-        render_qs_page_1(
-            canvas, x, grid_y, large_w, small_w, tile_h, gap, state, panels, sp, hits,
+            canvas,
+            x - page_pos * page_stride,
+            grid_y,
+            large_w,
+            small_w,
+            tile_h,
+            gap,
+            state,
+            panels,
+            sp,
+            p0_hits,
         );
     }
+    if page_pos > 0.01 {
+        let p1_hits = if page_pos >= 0.5 {
+            &mut *hits
+        } else {
+            &mut ignored_hits
+        };
+        render_qs_page_1(
+            canvas,
+            x + (1.0 - page_pos) * page_stride,
+            grid_y,
+            large_w,
+            small_w,
+            tile_h,
+            gap,
+            state,
+            panels,
+            sp,
+            p1_hits,
+        );
+    }
+    canvas.pop_clip();
 
     // 3. Pager strip: build label | page dots | edit button
-    let strip_y = grid_y + 4.0 * tile_h + 3.0 * gap;
-    render_pager_strip(canvas, x, strip_y, w, state, panels, sp, hits);
+    let strip_y = grid_y + grid_h;
+    render_pager_strip(canvas, x, strip_y, w, state, page_pos, sp, hits);
 
     let mut next_y = strip_y + 56.0;
 
@@ -247,51 +286,54 @@ pub(crate) fn render_expanded_qs(
         render_media_card(canvas, media_rect, state, scheme, sp, hits);
     }
 
-    // 6. Footer Actions (y = 815.6dp, Settings + accented Power button)
-    let footer_y = vp.y + (vp.h - 75.8).max(next_y + 10.0) + y_shift;
-    let btn_sz = 44.0;
-    let power_x = vp.x + vp.w - side - btn_sz;
-    let settings_x = power_x - 10.0 - btn_sz;
+    // 6. Footer Actions (Settings + accented Power button, fade on 0.90..1.0)
+    if footer_alpha > 0.01 {
+        let sp_f = sp.with_alpha_mul(footer_alpha);
+        let footer_y = vp.y + (vp.h - 75.8).max(next_y + 10.0) + y_shift;
+        let btn_sz = 44.0;
+        let power_x = vp.x + vp.w - side - btn_sz;
+        let settings_x = power_x - 10.0 - btn_sz;
 
-    let settings_rect = Rect::new(settings_x, footer_y, btn_sz, btn_sz);
-    canvas.fill_circle(
-        settings_rect.x + btn_sz * 0.5,
-        settings_rect.y + btn_sz * 0.5,
-        btn_sz * 0.5,
-        sp.tile_inactive_bg,
-    );
-    draw_icon(
-        canvas,
-        CarbonIcon::Gear,
-        settings_rect.x + 11.0,
-        settings_rect.y + 11.0,
-        22.0,
-        sp.text_primary,
-    );
-    hits.push(HitRegion {
-        rect: settings_rect,
-        action: HitAction::OpenSettings,
-    });
+        let settings_rect = Rect::new(settings_x, footer_y, btn_sz, btn_sz);
+        canvas.fill_circle(
+            settings_rect.x + btn_sz * 0.5,
+            settings_rect.y + btn_sz * 0.5,
+            btn_sz * 0.5,
+            sp_f.tile_inactive_bg,
+        );
+        draw_icon(
+            canvas,
+            CarbonIcon::Gear,
+            settings_rect.x + 11.0,
+            settings_rect.y + 11.0,
+            22.0,
+            sp_f.text_primary,
+        );
+        hits.push(HitRegion {
+            rect: settings_rect,
+            action: HitAction::OpenSettings,
+        });
 
-    let power_rect = Rect::new(power_x, footer_y, btn_sz, btn_sz);
-    canvas.fill_circle(
-        power_rect.x + btn_sz * 0.5,
-        power_rect.y + btn_sz * 0.5,
-        btn_sz * 0.5,
-        sp.power_btn_bg,
-    );
-    draw_icon(
-        canvas,
-        CarbonIcon::Power,
-        power_rect.x + 11.0,
-        power_rect.y + 11.0,
-        22.0,
-        sp.power_btn_fg,
-    );
-    hits.push(HitRegion {
-        rect: power_rect,
-        action: HitAction::OpenPowerMenu,
-    });
+        let power_rect = Rect::new(power_x, footer_y, btn_sz, btn_sz);
+        canvas.fill_circle(
+            power_rect.x + btn_sz * 0.5,
+            power_rect.y + btn_sz * 0.5,
+            btn_sz * 0.5,
+            sp_f.power_btn_bg,
+        );
+        draw_icon(
+            canvas,
+            CarbonIcon::Power,
+            power_rect.x + 11.0,
+            power_rect.y + 11.0,
+            22.0,
+            sp_f.power_btn_fg,
+        );
+        hits.push(HitRegion {
+            rect: power_rect,
+            action: HitAction::OpenPowerMenu,
+        });
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -615,51 +657,88 @@ fn render_large_tile(
     hits: &mut Vec<HitRegion>,
 ) {
     let radius = panels.tile_corner_radius(spec.morph_idx);
-    let (bg, fg, sub_fg) = if spec.unavailable {
+    let icon_sz = QsGeometry::TILE_LARGE_ICON_DP;
+
+    // AOSP 17 `Tile.kt:544-565`: active dual-target tiles keep `surfaceEffect1` on the card
+    // and paint ONLY the `56×56dp` icon box `primary` (morphing radius `28dp <-> 16dp`).
+    let (bg, icon_fg, label_fg, sub_fg) = if spec.unavailable {
         (
             sp.tile_unavailable_bg,
             sp.tile_unavailable_fg,
             sp.tile_unavailable_fg,
+            sp.tile_unavailable_fg,
         )
+    } else if spec.dual_target {
+        if spec.active {
+            (
+                sp.dual_target_active_bg,
+                sp.tile_active_fg,
+                sp.text_primary,
+                sp.text_secondary,
+            )
+        } else {
+            (
+                sp.tile_inactive_bg,
+                sp.text_primary,
+                sp.text_primary,
+                sp.text_secondary,
+            )
+        }
     } else if spec.active {
         (
             sp.tile_active_bg,
             sp.tile_active_fg,
+            sp.tile_active_fg,
             sp.tile_active_fg.with_alpha(205),
         )
     } else {
-        (sp.tile_inactive_bg, sp.text_primary, sp.text_secondary)
+        (
+            sp.tile_inactive_bg,
+            sp.text_primary,
+            sp.text_primary,
+            sp.text_secondary,
+        )
     };
 
     canvas.fill_rounded_rect(rect, [radius; 4], bg);
 
-    let icon_sz = 22.0;
-    let icon_cx = if spec.dual_target {
-        let circle_d = QsGeometry::TILE_TOGGLE_TARGET_DP;
-        let circle_x = rect.x + 8.0;
-        let circle_y = rect.y + (rect.h - circle_d) * 0.5;
-        let circle_bg = if spec.active {
-            sp.tile_active_fg.with_alpha(38)
+    let (icon_cx, text_x, text_w) = if spec.dual_target {
+        let box_d = QsGeometry::TILE_TOGGLE_TARGET_DP;
+        let box_x = rect.x + 8.0;
+        let box_y = rect.y + (rect.h - box_d) * 0.5;
+        let box_r = panels.tile_icon_corner_radius(spec.morph_idx);
+        let box_bg = if spec.unavailable {
+            sp.tile_unavailable_bg
+        } else if spec.active {
+            sp.tile_active_bg
         } else {
             sp.tile_circle_bg
         };
-        canvas.fill_circle(
-            circle_x + circle_d * 0.5,
-            circle_y + circle_d * 0.5,
-            circle_d * 0.5,
-            circle_bg,
-        );
+        canvas.fill_rounded_rect(Rect::new(box_x, box_y, box_d, box_d), [box_r; 4], box_bg);
         hits.push(HitRegion {
-            rect: Rect::new(circle_x, circle_y, circle_d, circle_d),
+            rect: Rect::new(box_x, box_y, box_d, box_d),
             action: spec.action,
         });
-        circle_x + circle_d * 0.5
+        let right_action = spec.expand_action.unwrap_or(spec.action);
+        hits.push(HitRegion {
+            rect: Rect::new(box_x + box_d + 2.0, rect.y, rect.w - box_d - 10.0, rect.h),
+            action: right_action,
+        });
+        (
+            box_x + box_d * 0.5,
+            box_x + box_d + 6.0,
+            (rect.w - 78.0).max(20.0),
+        )
     } else {
         hits.push(HitRegion {
             rect,
             action: spec.action,
         });
-        rect.x + 36.0
+        (
+            rect.x + 12.0 + icon_sz * 0.5,
+            rect.x + 50.0,
+            (rect.w - 62.0).max(20.0),
+        )
     };
 
     let icon_cy = rect.y + rect.h * 0.5;
@@ -669,19 +748,9 @@ fn render_large_tile(
         icon_cx - icon_sz * 0.5,
         icon_cy - icon_sz * 0.5,
         icon_sz,
-        fg,
+        icon_fg,
     );
 
-    if spec.dual_target {
-        let right_action = spec.expand_action.unwrap_or(spec.action);
-        hits.push(HitRegion {
-            rect: Rect::new(rect.x + 66.0, rect.y, rect.w - 66.0, rect.h),
-            action: right_action,
-        });
-    }
-
-    let text_x = rect.x + 70.0;
-    let text_w = (rect.w - 82.0).max(20.0);
     if let Some(sub) = spec.subtitle {
         canvas.draw_text(
             Rect::new(text_x, rect.y + 17.0, text_w, 20.0),
@@ -693,7 +762,7 @@ fn render_large_tile(
             ),
             FontFace::PlexSansMedium,
             M3TypeScale::QS_TILE_LABEL_SP,
-            fg,
+            label_fg,
             TextAlign::Left,
         );
         canvas.draw_text(
@@ -715,7 +784,7 @@ fn render_large_tile(
             ),
             FontFace::PlexSansMedium,
             M3TypeScale::QS_TILE_LABEL_SP,
-            fg,
+            label_fg,
             TextAlign::Left,
         );
     }
@@ -759,12 +828,20 @@ fn render_m3e_brightness_slider(
     canvas: &mut Canvas,
     rect: Rect,
     value: f32,
+    panels: &PanelsState,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
 ) {
     let v = value.clamp(0.02, 1.0);
-    let thumb_w = 4.0;
-    let gap = 5.0;
+    let track_h = QsGeometry::BRIGHTNESS_SLIDER_HEIGHT_DP;
+    let track_y = rect.y + (rect.h - track_h) * 0.5;
+    let thumb_w = QsGeometry::BRIGHTNESS_THUMB_WIDTH_DP;
+    let thumb_h = QsGeometry::BRIGHTNESS_THUMB_HEIGHT_DP;
+    let thumb_y = rect.y + (rect.h - thumb_h) * 0.5;
+    let gap = QsGeometry::BRIGHTNESS_GAP_DP;
+    let outer_r = QsGeometry::BRIGHTNESS_OUTER_RADIUS_DP;
+    let inner_r = QsGeometry::BRIGHTNESS_INNER_RADIUS_DP;
+
     let total_gap = thumb_w + gap * 2.0;
     let usable = (rect.w - total_gap).max(20.0);
     let fill_w = (usable * v).clamp(16.0, usable - 16.0);
@@ -772,40 +849,54 @@ fn render_m3e_brightness_slider(
     let track_x = thumb_x + thumb_w + gap;
     let track_w = (rect.x + rect.w - track_x).max(16.0);
 
-    // Left active fill track (pill left, tight inner radius right)
+    // Left active fill track (12dp outer, 2dp inner)
     canvas.fill_rounded_rect(
-        Rect::new(rect.x, rect.y, fill_w, rect.h),
-        [14.0, 4.0, 4.0, 14.0],
+        Rect::new(rect.x, track_y, fill_w, track_h),
+        [outer_r, inner_r, inner_r, outer_r],
         sp.slider_fill,
     );
-    // Vertical M3E thumb bar
+    // Vertical M3E thumb bar (4×52dp)
     canvas.fill_pill(
-        Rect::new(thumb_x, rect.y - 1.5, thumb_w, rect.h + 3.0),
+        Rect::new(thumb_x, thumb_y, thumb_w, thumb_h),
         sp.slider_fill,
     );
-    // Right inactive track
+    // Right inactive track (2dp inner, 12dp outer)
     canvas.fill_rounded_rect(
-        Rect::new(track_x, rect.y, track_w, rect.h),
-        [4.0, 14.0, 14.0, 4.0],
+        Rect::new(track_x, track_y, track_w, track_h),
+        [inner_r, outer_r, outer_r, inner_r],
         sp.slider_track,
     );
 
-    // Right-aligned BrightnessAuto icon (flips to on_primary when active fill passes behind it)
-    let isz = 22.0;
-    let icon_x = rect.x + rect.w - isz - 14.0;
-    let icon_col = if rect.x + fill_w > icon_x + isz * 0.45 {
-        sp.tile_active_fg
+    // 28dp BrightnessAuto icon flips smoothly between active fill end and inactive track start
+    let isz = QsGeometry::BRIGHTNESS_ICON_DP;
+    let icon_pad = 6.0;
+    let icon_y = track_y + (track_h - isz) * 0.5;
+    let want_inside = if fill_w >= 40.0 { 1.0 } else { 0.0 };
+    let flip_t = if (panels.brightness_icon_flip_spring.target - want_inside).abs() > 0.01 {
+        want_inside
     } else {
-        sp.text_primary
+        panels.brightness_icon_flip_spring.value.clamp(0.0, 1.0)
     };
-    draw_icon(
-        canvas,
-        CarbonIcon::BrightnessAuto,
-        icon_x,
-        rect.y + (rect.h - isz) * 0.5,
-        isz,
-        icon_col,
-    );
+    if flip_t > 0.02 && fill_w >= 34.0 {
+        draw_icon(
+            canvas,
+            CarbonIcon::BrightnessAuto,
+            rect.x + fill_w - isz - icon_pad,
+            icon_y,
+            isz,
+            sp.tile_active_fg.with_alpha_f32(flip_t),
+        );
+    }
+    if 1.0 - flip_t > 0.02 {
+        draw_icon(
+            canvas,
+            CarbonIcon::BrightnessAuto,
+            track_x + icon_pad,
+            icon_y,
+            isz,
+            sp.text_primary.with_alpha_f32(1.0 - flip_t),
+        );
+    }
 
     hits.push(HitRegion {
         rect,
@@ -820,7 +911,7 @@ fn render_pager_strip(
     y: f32,
     w: f32,
     state: &SystemState,
-    panels: &PanelsState,
+    page_pos: f32,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
 ) {
@@ -839,28 +930,22 @@ fn render_pager_strip(
         TextAlign::Left,
     );
 
-    // Center page indicator pills
+    // Center page indicator pills (smoothly morphed with `qs_page_spring`)
     let cx = x + w * 0.5;
     let cy = y + strip_h * 0.5;
-    let dot0_w = if panels.qs_page == 0 { 16.0 } else { 6.0 };
-    let dot1_w = if panels.qs_page == 1 { 16.0 } else { 6.0 };
+    let p_t = page_pos.clamp(0.0, 1.0);
+    let dot0_w = 6.0 + 10.0 * (1.0 - p_t);
+    let dot1_w = 6.0 + 10.0 * p_t;
     let gap = 6.0;
     let start_x = cx - (dot0_w + gap + dot1_w) * 0.5;
+    let inactive_col = sp.text_secondary.with_alpha(120);
     canvas.fill_pill(
         Rect::new(start_x, cy - 3.0, dot0_w, 6.0),
-        if panels.qs_page == 0 {
-            sp.text_primary
-        } else {
-            sp.text_secondary.with_alpha(120)
-        },
+        inactive_col.lerp(sp.text_primary, 1.0 - p_t),
     );
     canvas.fill_pill(
         Rect::new(start_x + dot0_w + gap, cy - 3.0, dot1_w, 6.0),
-        if panels.qs_page == 1 {
-            sp.text_primary
-        } else {
-            sp.text_secondary.with_alpha(120)
-        },
+        inactive_col.lerp(sp.text_primary, p_t),
     );
     hits.push(HitRegion {
         rect: Rect::new(cx - 32.0, y, 64.0, strip_h),

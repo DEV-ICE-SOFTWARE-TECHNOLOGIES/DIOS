@@ -12,7 +12,10 @@ pub mod homepage;
 pub mod subpages;
 pub mod widgets;
 
+use std::collections::HashMap;
+
 use dios_ipc::{DeviceMode, SystemState};
+use dios_motion::{M3Spring, Spring1D};
 use dios_tokens::{FontFace, M3ColorScheme, MotionMode, Palette, Rect, Rgba, ThemeId};
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
@@ -286,7 +289,7 @@ pub struct ModifiedEntry {
     pub current_val: String,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SettingsState {
     pub domain: SettingsDomain,
     pub category: SettingsCategory,
@@ -298,6 +301,29 @@ pub struct SettingsState {
     pub scroll_offset: f32,
     pub toml_status: Option<String>,
     pub last_exported_toml: Option<String>,
+    pub detail_spring: Spring1D,
+    pub switch_springs: HashMap<&'static str, Spring1D>,
+    switches_initialized: bool,
+}
+
+impl Default for SettingsState {
+    fn default() -> Self {
+        Self {
+            domain: SettingsDomain::default(),
+            category: SettingsCategory::default(),
+            compact_detail_open: false,
+            extended_mode: false,
+            modified_only: false,
+            search_query: String::new(),
+            search_focused: false,
+            scroll_offset: 0.0,
+            toml_status: None,
+            last_exported_toml: None,
+            detail_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
+            switch_springs: HashMap::new(),
+            switches_initialized: false,
+        }
+    }
 }
 
 impl SettingsState {
@@ -311,6 +337,126 @@ impl SettingsState {
         self.domain = dom;
         self.category = dom.default_category();
         self.scroll_offset = 0.0;
+    }
+
+    pub fn set_detail_open(&mut self, open: bool, mode: MotionMode) {
+        self.compact_detail_open = open;
+        self.detail_spring.params = M3Spring::ExpressiveSpatialDefault.resolve(mode);
+        let target = if open { 1.0 } else { 0.0 };
+        if mode == MotionMode::Reduced {
+            self.detail_spring.snap(target);
+        } else {
+            self.detail_spring.set_target(target);
+        }
+    }
+
+    /// Direct-mutation guard so tests setting `compact_detail_open` directly render cleanly.
+    pub fn effective_detail_t(&self) -> f32 {
+        let expected = if self.compact_detail_open { 1.0 } else { 0.0 };
+        if (self.detail_spring.target - expected).abs() > 0.01 {
+            expected
+        } else {
+            self.detail_spring.value.clamp(0.0, 1.0)
+        }
+    }
+
+    pub fn switch_progress(&self, key: &str, checked: bool) -> f32 {
+        let expected = if checked { 1.0 } else { 0.0 };
+        match self.switch_springs.get(key) {
+            Some(s) if (s.target - expected).abs() <= 0.01 => s.value.clamp(0.0, 1.0),
+            _ => expected,
+        }
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        !self.detail_spring.is_settled() || self.switch_springs.values().any(|s| !s.is_settled())
+    }
+
+    pub fn tick_with_state(
+        &mut self,
+        dt_sec: f32,
+        mode: MotionMode,
+        config: &ShellConfig,
+        state: &SystemState,
+        viewport: &AppViewportState,
+    ) {
+        let d_target = if self.compact_detail_open { 1.0 } else { 0.0 };
+        if (self.detail_spring.target - d_target).abs() > 0.01 {
+            self.detail_spring.params = M3Spring::ExpressiveSpatialDefault.resolve(mode);
+            if mode == MotionMode::Reduced {
+                self.detail_spring.snap(d_target);
+            } else {
+                self.detail_spring.set_target(d_target);
+            }
+        }
+        self.detail_spring.step_with_mode(dt_sec, mode);
+
+        let prof = viewport.active_profile();
+        let pairs: [(&'static str, bool); 33] = [
+            ("Adaptive brightness", state.display_pro.adaptive_brightness),
+            (
+                "Enhanced HDR brightness",
+                state.display_pro.enhanced_hdr_brightness,
+            ),
+            ("Always-on display", state.display_pro.aod_enabled),
+            ("Dark theme", config.theme.is_dark()),
+            (
+                "Expressive motion",
+                config.motion_mode != MotionMode::Reduced,
+            ),
+            ("Extra dim", state.display_pro.extra_dim),
+            ("True-Tone adaptive", state.display_pro.true_tone),
+            ("Hardware DC-Dimming", state.display_pro.dc_dimming),
+            ("Dynamic Hz pacer", state.display_pro.dynamic_hz_pacer),
+            ("Internet (Wi-Fi)", state.network.wifi_enabled),
+            ("Mobile data", state.network.mobile_data_enabled),
+            ("Airplane mode", state.network.airplane_mode),
+            ("Hotspot & tethering", state.network.hotspot_enabled),
+            ("VPN", state.network.vpn_active),
+            ("Bluetooth", state.network.bluetooth_enabled),
+            ("NFC", state.network.nfc_enabled),
+            ("Quick Share", state.quick_share_enabled),
+            ("Force dark in apps", prof.force_dark),
+            ("Monochrome focus", prof.mono_focus),
+            (
+                "Dimmed LED pulse (diosd-hw)",
+                state.sensors_hw.notif_led_pulse,
+            ),
+            ("Live Caption", state.audio.live_caption_enabled),
+            ("Spatial Audio", state.audio_pro.spatial_audio),
+            ("Head tracking", state.audio_pro.head_tracking),
+            ("USB-DAC bit-perfect", state.audio_pro.usb_dac_bit_perfect),
+            ("Do Not Disturb", state.dnd_enabled),
+            ("Battery Saver", state.battery_saver),
+            ("Slow charge", state.power_hw.slow_charge),
+            ("Bypass charging", state.power_hw.bypass_charging),
+            ("Location", state.location_enabled),
+            (
+                "Camera access kill-switch",
+                !state.telemetry.cam_kill_switch,
+            ),
+            (
+                "Microphone access kill-switch",
+                !state.telemetry.mic_kill_switch,
+            ),
+            ("Flip to Shhh", state.sensors_hw.flip_to_shhh),
+            ("Pocket guard", state.sensors_hw.pocket_guard),
+        ];
+
+        for (key, checked) in pairs {
+            let target = if checked { 1.0 } else { 0.0 };
+            let entry = self.switch_springs.entry(key).or_insert_with(|| {
+                Spring1D::settled(target, M3Spring::ExpressiveSpatialFast.params())
+            });
+            if !self.switches_initialized || mode == MotionMode::Reduced {
+                entry.snap(target);
+            } else {
+                entry.params = M3Spring::ExpressiveSpatialFast.resolve(mode);
+                entry.set_target(target);
+                entry.step_with_mode(dt_sec, mode);
+            }
+        }
+        self.switches_initialized = true;
     }
 }
 
@@ -957,12 +1103,43 @@ pub fn render_settings(
         subpages::render_subpage(
             canvas, detail, config, state, settings, viewport, &sp, false, hits,
         );
-    } else if settings.compact_detail_open {
-        subpages::render_subpage(
-            canvas, body, config, state, settings, viewport, &sp, true, hits,
-        );
     } else {
-        homepage::render_homepage(canvas, body, config, state, settings, &sp, false, hits);
+        let detail_t = settings.effective_detail_t();
+        if detail_t <= 0.01 {
+            homepage::render_homepage(canvas, body, config, state, settings, &sp, false, hits);
+        } else if detail_t >= 0.99 {
+            subpages::render_subpage(
+                canvas, body, config, state, settings, viewport, &sp, true, hits,
+            );
+        } else {
+            // Shared-Axis-X compact transition (`homepage` slides left, `subpage` glides in)
+            let mut ignored_hits = Vec::new();
+            let home_area = Rect::new(body.x - detail_t * body.w * 0.25, body.y, body.w, body.h);
+            let sub_x = body.x + (1.0 - detail_t) * body.w * 0.35;
+            let sub_area = Rect::new(sub_x, body.y, body.w, body.h);
+
+            let home_hits = if settings.compact_detail_open {
+                &mut ignored_hits
+            } else {
+                &mut *hits
+            };
+            homepage::render_homepage(
+                canvas, home_area, config, state, settings, &sp, false, home_hits,
+            );
+
+            canvas.fill_rect(
+                Rect::new(sub_x, body.y, body.w, body.h),
+                sp.bg.with_alpha_f32(detail_t),
+            );
+            let sub_hits = if settings.compact_detail_open {
+                &mut *hits
+            } else {
+                &mut ignored_hits
+            };
+            subpages::render_subpage(
+                canvas, sub_area, config, state, settings, viewport, &sp, true, sub_hits,
+            );
+        }
     }
 
     draw_gestural_home_pill(canvas, vp, sp.is_dark, 0.0);

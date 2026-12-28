@@ -17,7 +17,7 @@ pub mod systembar;
 pub mod viewport;
 pub mod xray;
 
-use aod::render_aod;
+use aod::{render_aod, render_aod_with_alpha};
 use carbon_pie::{CarbonPieAction, CarbonPieState, render_carbon_pie};
 use config_toml::{export_dios_config_toml, import_dios_config_toml};
 use dialer::{DialerState, DialerTab, render_dialer, render_incall_overlay};
@@ -32,7 +32,10 @@ use launcher::{
     render_app_drawer, render_homescreen, render_open_folder, render_recents,
 };
 use layouts::{HoneycombLayout, LayoutMetrics, NavMode, ShellLayout};
-use lockscreen::{LockscreenState, ThumbSide, render_lockscreen};
+use lockscreen::{
+    LockscreenState, ThumbSide, has_lockscreen_content_below, render_lockscreen,
+    render_lockscreen_unlock_exit,
+};
 use magnetic_edge::{MagneticEdgeState, render_magnetic_edge};
 use panels::{
     ActivePanel, HudState, InlineExpand, PanelsState, PowerMenuState, ScreenshotHudState,
@@ -546,6 +549,8 @@ impl DiosShell {
             || self.screenshot_hud.has_active_animations()
             || self.launcher.has_active_animations()
             || self.recents.has_active_animations()
+            || self.lockscreen.has_active_animations()
+            || self.settings.has_active_animations()
             || self.xray.has_active_animations()
             || self.hud.is_visible()
             || self.deconstructor.is_active()
@@ -611,8 +616,9 @@ impl DiosShell {
             self.recents.select_mode = false;
             self.recents.focus_index(0, self.config.motion_mode);
         }
-        self.pending_screen = Some(target);
-        self.deconstructor.trigger(self.config.motion_mode);
+        self.screen = target;
+        self.pending_screen = None;
+        self.hits.clear();
         self.sonic.emit(SonicCue::TileDeconstruct);
     }
 
@@ -692,7 +698,7 @@ impl DiosShell {
         backend.send(BridgeCommand::Lock);
         self.panels.close(self.config.motion_mode);
         self.ime.visible = false;
-        self.lockscreen.pin_open = false;
+        self.lockscreen.set_pin_open(false, self.config.motion_mode);
         self.lockscreen.emergency_notice = false;
         self.lockscreen.clear_credential();
         self.navigate_to(ShellScreen::Lockscreen);
@@ -721,6 +727,17 @@ impl DiosShell {
         self.hud.tick(dt_sec);
         self.launcher.tick(dt_sec, self.config.motion_mode);
         self.recents.tick_with_mode(dt_sec, self.config.motion_mode);
+        let has_ls_content = has_lockscreen_content_below(backend.state());
+        let is_aod_now = self.screen == ShellScreen::Aod || backend.state().keyguard.dozing;
+        self.lockscreen
+            .tick(dt_sec, self.config.motion_mode, has_ls_content, is_aod_now);
+        self.settings.tick_with_state(
+            dt_sec,
+            self.config.motion_mode,
+            &self.config,
+            backend.state(),
+            &self.app_viewport,
+        );
         self.torch_send_cooldown_sec = (self.torch_send_cooldown_sec - dt_sec.max(0.0)).max(0.0);
         self.brightness_drag.tick(dt_sec);
         for d in &mut self.volume_drags {
@@ -751,8 +768,9 @@ impl DiosShell {
             && self.pending_screen.is_none()
         {
             self.lockscreen.clear_credential();
-            self.lockscreen.pin_open = false;
+            self.lockscreen.set_pin_open(false, self.config.motion_mode);
             self.lockscreen.emergency_notice = false;
+            self.lockscreen.trigger_unlock_fade(self.config.motion_mode);
             self.screen = ShellScreen::Homescreen;
         }
         if self.deconstructor.tick(dt_sec)
@@ -856,8 +874,9 @@ impl DiosShell {
         });
         if !backend.state().is_locked() {
             self.lockscreen.clear_credential();
-            self.lockscreen.pin_open = false;
+            self.lockscreen.set_pin_open(false, self.config.motion_mode);
             self.lockscreen.emergency_notice = false;
+            self.lockscreen.trigger_unlock_fade(self.config.motion_mode);
             self.sonic.emit(SonicCue::LockscreenUnlock);
             self.navigate_to(ShellScreen::Homescreen);
         } else {
@@ -1426,14 +1445,15 @@ impl DiosShell {
             self.pointer_down = None;
             if backend.state().keyguard.credential_type == dios_ipc::CredentialType::None {
                 self.lockscreen.clear_credential();
-                self.lockscreen.pin_open = false;
+                self.lockscreen.set_pin_open(false, self.config.motion_mode);
                 self.lockscreen.emergency_notice = false;
+                self.lockscreen.trigger_unlock_fade(self.config.motion_mode);
                 backend.send(BridgeCommand::DismissKeyguard);
                 self.sonic.emit(SonicCue::LockscreenUnlock);
                 self.navigate_to(ShellScreen::Homescreen);
             } else {
                 self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
-                self.lockscreen.pin_open = true;
+                self.lockscreen.set_pin_open(true, self.config.motion_mode);
                 self.sonic.emit(SonicCue::PanelOpen);
             }
             return;
@@ -1793,13 +1813,12 @@ impl DiosShell {
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::ToggleQsPage => {
-                    self.panels.qs_page = if self.panels.qs_page == 0 { 1 } else { 0 };
+                    let next = if self.panels.qs_page == 0 { 1 } else { 0 };
+                    self.panels.set_qs_page(next, self.config.motion_mode);
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::ToggleNotifExpand(id) => {
-                    if !self.panels.expanded_notif_ids.remove(&id) {
-                        self.panels.expanded_notif_ids.insert(id);
-                    }
+                    self.panels.toggle_notif_expand(id, self.config.motion_mode);
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::ClearSilentNotifications => {
@@ -2359,7 +2378,7 @@ impl DiosShell {
                 HitAction::LockscreenRadial(idx) => {
                     self.sonic.emit(SonicCue::RadialSelect);
                     match idx {
-                        0 => self.lockscreen.pin_open = true,
+                        0 => self.lockscreen.set_pin_open(true, self.config.motion_mode),
                         1 => {
                             backend.send(BridgeCommand::LaunchCameraSecure);
                             self.hud.show("CAMERA", "SECURE LAUNCH", None);
@@ -2376,20 +2395,21 @@ impl DiosShell {
                 HitAction::LockscreenOpenPin => {
                     if backend.state().keyguard.credential_type == dios_ipc::CredentialType::None {
                         self.lockscreen.clear_credential();
-                        self.lockscreen.pin_open = false;
+                        self.lockscreen.set_pin_open(false, self.config.motion_mode);
                         self.lockscreen.emergency_notice = false;
+                        self.lockscreen.trigger_unlock_fade(self.config.motion_mode);
                         backend.send(BridgeCommand::DismissKeyguard);
                         self.sonic.emit(SonicCue::LockscreenUnlock);
                         self.navigate_to(ShellScreen::Homescreen);
                     } else {
                         self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
                         self.lockscreen.emergency_notice = false;
-                        self.lockscreen.pin_open = true;
+                        self.lockscreen.set_pin_open(true, self.config.motion_mode);
                         self.sonic.emit(SonicCue::PanelOpen);
                     }
                 }
                 HitAction::LockscreenClosePin => {
-                    self.lockscreen.pin_open = false;
+                    self.lockscreen.set_pin_open(false, self.config.motion_mode);
                     self.lockscreen.emergency_notice = false;
                     self.lockscreen.clear_credential();
                     self.sonic.emit(SonicCue::PanelClose);
@@ -2421,8 +2441,9 @@ impl DiosShell {
                         backend.send(BridgeCommand::RequestBiometricPrompt);
                         if !backend.state().is_locked() {
                             self.lockscreen.clear_credential();
-                            self.lockscreen.pin_open = false;
+                            self.lockscreen.set_pin_open(false, self.config.motion_mode);
                             self.lockscreen.emergency_notice = false;
+                            self.lockscreen.trigger_unlock_fade(self.config.motion_mode);
                             self.sonic.emit(SonicCue::LockscreenUnlock);
                             self.navigate_to(ShellScreen::Homescreen);
                         } else {
@@ -2431,7 +2452,7 @@ impl DiosShell {
                         }
                     } else {
                         self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
-                        self.lockscreen.pin_open = true;
+                        self.lockscreen.set_pin_open(true, self.config.motion_mode);
                         self.sonic.emit(SonicCue::PinError);
                     }
                 }
@@ -2532,12 +2553,12 @@ impl DiosShell {
                 }
                 HitAction::SettingsSelectDomain(dom) => {
                     self.settings.select_domain(dom);
-                    self.settings.compact_detail_open = true;
+                    self.settings.set_detail_open(true, self.config.motion_mode);
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::SettingsSelectCategory(cat) => {
                     self.settings.select_category(cat);
-                    self.settings.compact_detail_open = true;
+                    self.settings.set_detail_open(true, self.config.motion_mode);
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::ToggleAdaptiveBrightness => {
@@ -2559,7 +2580,8 @@ impl DiosShell {
                     });
                 }
                 HitAction::SettingsBackToList => {
-                    self.settings.compact_detail_open = false;
+                    self.settings
+                        .set_detail_open(false, self.config.motion_mode);
                     self.sonic.emit(SonicCue::NavBack);
                 }
                 HitAction::SettingsToggleExtended => {
@@ -2797,7 +2819,8 @@ impl DiosShell {
                     } else if self.screen == ShellScreen::Settings
                         && self.settings.compact_detail_open
                     {
-                        self.settings.compact_detail_open = false;
+                        self.settings
+                            .set_detail_open(false, self.config.motion_mode);
                     } else if !backend.state().locked && self.screen != ShellScreen::Homescreen {
                         self.navigate_to(ShellScreen::Homescreen);
                     }
@@ -2832,7 +2855,6 @@ impl DiosShell {
 
         let pal = self.palette();
         let state = backend.state();
-        let vp = (metrics.viewport.w, metrics.viewport.h);
 
         let active_screen = if self.screen == ShellScreen::Aod || state.keyguard.dozing {
             ShellScreen::Aod
@@ -2842,31 +2864,50 @@ impl DiosShell {
             self.screen
         };
 
-        // Pure Stufe-1 Pixel-17 AOD: zero Stage-2 telemetry, Carbon tags, or touch pointer.
+        let m3_scheme = self.m3_scheme();
+        // Smooth AOD <-> Lockscreen cross-fade when `doze_spring` is transitioning
         if active_screen == ShellScreen::Aod {
             let drift = self.aura_bg.burn_in_drift();
-            render_aod(
-                canvas,
-                &pal,
-                &metrics,
-                state,
-                drift,
-                self.config.screensaver_active,
-                &mut self.hits,
-            );
+            let doze_t = self.lockscreen.doze_progress(true);
+            if doze_t < 0.99 {
+                let mut ignored_hits = Vec::new();
+                render_lockscreen(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    &self.lockscreen,
+                    &m3_scheme,
+                    0.0,
+                    &mut ignored_hits,
+                );
+                render_aod_with_alpha(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    drift,
+                    self.config.screensaver_active,
+                    doze_t,
+                    &mut self.hits,
+                );
+            } else {
+                render_aod(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    drift,
+                    self.config.screensaver_active,
+                    &mut self.hits,
+                );
+            }
             return;
         }
 
-        let m3_scheme = self.m3_scheme();
         match active_screen {
             ShellScreen::Aod => {}
             ShellScreen::Lockscreen => {
-                let xf0 = self
-                    .deconstructor
-                    .transform_for(0, metrics.content_area, vp);
-                let xf1 = self
-                    .deconstructor
-                    .transform_for(1, metrics.content_area, vp);
                 render_lockscreen(
                     canvas,
                     &pal,
@@ -2875,10 +2916,23 @@ impl DiosShell {
                     &self.lockscreen,
                     &m3_scheme,
                     self.panels.shade_fraction(),
-                    [xf0, xf1],
                     &mut self.hits,
                 );
-                canvas.clear_tile_transform();
+                let doze_t = self.lockscreen.doze_progress(false);
+                if doze_t > 0.01 {
+                    let drift = self.aura_bg.burn_in_drift();
+                    let mut ignored_hits = Vec::new();
+                    render_aod_with_alpha(
+                        canvas,
+                        &pal,
+                        &metrics,
+                        state,
+                        drift,
+                        self.config.screensaver_active,
+                        doze_t,
+                        &mut ignored_hits,
+                    );
+                }
             }
             ShellScreen::Homescreen => {
                 render_homescreen(
@@ -2972,6 +3026,17 @@ impl DiosShell {
             ShellScreen::AppViewport => {
                 render_app_viewport(canvas, &pal, &metrics, &self.app_viewport, &mut self.hits);
             }
+        }
+
+        if active_screen == ShellScreen::Homescreen && self.lockscreen.unlock_spring.value > 0.01 {
+            render_lockscreen_unlock_exit(
+                canvas,
+                &pal,
+                &metrics,
+                state,
+                &self.lockscreen,
+                &m3_scheme,
+            );
         }
 
         if state.call.phase != CallPhase::Idle {
@@ -3199,22 +3264,47 @@ impl DiosShell {
 
         let pal = self.palette();
         let state = backend.state();
-        let vp = (metrics.viewport.w, metrics.viewport.h);
         let incall_active = state.call.phase != CallPhase::Idle;
         let is_locked = state.is_locked();
         let is_aod = self.screen == ShellScreen::Aod || state.keyguard.dozing;
 
+        let m3_scheme = self.m3_scheme();
         if is_aod {
             let drift = self.aura_bg.burn_in_drift();
-            render_aod(
-                canvas,
-                &pal,
-                &metrics,
-                state,
-                drift,
-                self.config.screensaver_active,
-                &mut self.hits,
-            );
+            let doze_t = self.lockscreen.doze_progress(true);
+            if doze_t < 0.99 {
+                let mut ignored_hits = Vec::new();
+                render_lockscreen(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    &self.lockscreen,
+                    &m3_scheme,
+                    0.0,
+                    &mut ignored_hits,
+                );
+                render_aod_with_alpha(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    drift,
+                    self.config.screensaver_active,
+                    doze_t,
+                    &mut self.hits,
+                );
+            } else {
+                render_aod(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    drift,
+                    self.config.screensaver_active,
+                    &mut self.hits,
+                );
+            }
             return OverlayCompositeState {
                 opaque_background: true,
                 interactive_fullscreen: true,
@@ -3228,15 +3318,8 @@ impl DiosShell {
             };
         }
 
-        let m3_scheme = self.m3_scheme();
         if is_locked {
             self.screen = ShellScreen::Lockscreen;
-            let xf0 = self
-                .deconstructor
-                .transform_for(0, metrics.content_area, vp);
-            let xf1 = self
-                .deconstructor
-                .transform_for(1, metrics.content_area, vp);
             render_lockscreen(
                 canvas,
                 &pal,
@@ -3245,10 +3328,23 @@ impl DiosShell {
                 &self.lockscreen,
                 &m3_scheme,
                 self.panels.shade_fraction(),
-                [xf0, xf1],
                 &mut self.hits,
             );
-            canvas.clear_tile_transform();
+            let doze_t = self.lockscreen.doze_progress(false);
+            if doze_t > 0.01 {
+                let drift = self.aura_bg.burn_in_drift();
+                let mut ignored_hits = Vec::new();
+                render_aod_with_alpha(
+                    canvas,
+                    &pal,
+                    &metrics,
+                    state,
+                    drift,
+                    self.config.screensaver_active,
+                    doze_t,
+                    &mut ignored_hits,
+                );
+            }
             if incall_active {
                 render_incall_overlay(canvas, &pal, &metrics, state, &self.dialer, &mut self.hits);
             }
@@ -3291,6 +3387,17 @@ impl DiosShell {
                     lockscreen: true,
                 },
             };
+        }
+
+        if !is_locked && self.lockscreen.unlock_spring.value > 0.01 {
+            render_lockscreen_unlock_exit(
+                canvas,
+                &pal,
+                &metrics,
+                state,
+                &self.lockscreen,
+                &m3_scheme,
+            );
         }
 
         let incall_fullscreen = incall_active
@@ -4714,5 +4821,164 @@ mod tests {
             shell.tick(1.0 / 60.0, &mut backend);
         }
         assert!(!shell.has_active_animations());
+    }
+
+    #[test]
+    fn p73_dual_target_qs_tile_morphs_icon_box_and_uses_surface_effect1() {
+        use dios_tokens::{M3ERadii, QsGeometry};
+        use dios_widgets::DrawCmd;
+
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::default();
+        shell.set_logical_size(411.43, 891.43);
+        let mut canvas = Canvas::new(411.43, 891.43);
+
+        backend.send(BridgeCommand::SetWifi(false));
+        shell.toggle_quick_settings();
+        shell.panels.snap_all_springs(backend.state());
+        let inactive_icon_r = QsGeometry::TILE_TOGGLE_TARGET_DP * 0.5;
+        assert!((shell.panels.tile_icon_corner_radius(0) - inactive_icon_r).abs() < 0.01);
+
+        backend.send(BridgeCommand::SetWifi(true));
+        shell.panels.snap_all_springs(backend.state());
+        assert!(
+            (shell.panels.tile_icon_corner_radius(0) - M3ERadii::QS_TILE_ACTIVE_ICON).abs() < 0.01
+        );
+
+        let scheme = shell.m3_scheme();
+        shell.render(&mut canvas, &backend);
+        let has_surface_effect1 = canvas.commands().iter().any(|c| match c {
+            DrawCmd::FillRoundedRect { color, rect, .. } => {
+                *color == scheme.surface_effects.effect_1 && rect.w > 150.0 && rect.h >= 70.0
+            }
+            _ => false,
+        });
+        assert!(
+            has_surface_effect1,
+            "active dual-target QS tile must fill outer card with surface_effects.effect_1"
+        );
+        let has_primary_icon_box = canvas.commands().iter().any(|c| match c {
+            DrawCmd::FillRoundedRect {
+                color, rect, radii, ..
+            } => {
+                *color == scheme.primary
+                    && (rect.w - 56.0).abs() < 0.5
+                    && (rect.h - 56.0).abs() < 0.5
+                    && (radii[0] - M3ERadii::QS_TILE_ACTIVE_ICON).abs() < 0.5
+            }
+            _ => false,
+        });
+        assert!(
+            has_primary_icon_box,
+            "active dual-target QS tile must paint 56dp icon box primary with 16dp radius"
+        );
+    }
+
+    #[test]
+    fn p73_qs_qqs_continuous_crossfade_and_pager_spring() {
+        use dios_widgets::DrawCmd;
+
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Expressive,
+            ..ShellConfig::default()
+        });
+        shell.set_logical_size(411.43, 891.43);
+        let mut canvas = Canvas::new(411.43, 891.43);
+
+        // Mid-transition shade_fraction = 1.46 (expand_t = 0.46) lies inside 0.43..0.50 overlap
+        shell
+            .panels
+            .set_shade_fraction(1.46, true, MotionMode::Expressive);
+        shell.render(&mut canvas, &backend);
+        let sees_clear_all = canvas
+            .commands()
+            .iter()
+            .any(|c| matches!(c, DrawCmd::DrawText { text, .. } if text == "Clear all"));
+        let sees_build_label = canvas
+            .commands()
+            .iter()
+            .any(|c| matches!(c, DrawCmd::DrawText { text, .. } if text.contains("17 (")));
+        assert!(
+            sees_clear_all && sees_build_label,
+            "mid-transition shade_fraction=1.46 must cross-fade both QQS and QS"
+        );
+
+        // ToggleQsPage animates `qs_page_spring` instead of popping
+        shell
+            .panels
+            .set_shade_fraction(2.0, true, MotionMode::Expressive);
+        shell.render(&mut canvas, &backend);
+        let pager_pos = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.action == HitAction::ToggleQsPage)
+            .unwrap()
+            .rect
+            .center();
+        shell.handle_click(pager_pos.0, pager_pos.1, &mut backend);
+        assert_eq!(shell.panels.qs_page, 1);
+        assert!(shell.panels.has_active_animations());
+        shell.tick(0.032, &mut backend);
+        let mid = shell.panels.effective_qs_page_pos();
+        assert!(
+            mid > 0.01 && mid < 0.99,
+            "expected smooth pager spring mid-flight, got {mid}"
+        );
+    }
+
+    #[test]
+    fn p73_navigate_to_is_immediate_without_deconstructor_stall() {
+        let mut shell = DiosShell::default();
+        assert_eq!(shell.screen, ShellScreen::Homescreen);
+        shell.navigate_to(ShellScreen::Settings);
+        assert_eq!(shell.screen, ShellScreen::Settings);
+        assert!(shell.pending_screen.is_none());
+        assert!(!shell.deconstructor.is_active());
+    }
+
+    #[test]
+    fn p73_lockscreen_bouncer_doze_and_settings_springs_track_and_settle() {
+        let mut backend = MockBackend::new();
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Expressive,
+            ..ShellConfig::default()
+        });
+        // Prime initializers cleanly so shell starts settled
+        shell.panels.snap_all_springs(backend.state());
+        shell.tick(0.016, &mut backend);
+        assert!(!shell.has_active_animations());
+
+        // Bouncer spring
+        shell.lockscreen.set_pin_open(true, MotionMode::Expressive);
+        assert!(shell.has_active_animations());
+        for _ in 0..180 {
+            shell.tick(1.0 / 60.0, &mut backend);
+        }
+        assert!(!shell.lockscreen.has_active_animations());
+
+        // Unlock fade spring
+        shell.lockscreen.trigger_unlock_fade(MotionMode::Expressive);
+        assert!(shell.lockscreen.has_active_animations());
+        for _ in 0..180 {
+            shell.tick(1.0 / 60.0, &mut backend);
+        }
+        assert!(!shell.lockscreen.has_active_animations());
+
+        // Settings Shared-Axis-X detail spring & switch spring
+        shell.settings.set_detail_open(true, MotionMode::Expressive);
+        assert!(shell.settings.has_active_animations());
+        backend.send(BridgeCommand::SetWifi(
+            !backend.state().network.wifi_enabled,
+        ));
+        shell.tick(0.016, &mut backend);
+        assert!(shell.settings.has_active_animations());
+        for _ in 0..180 {
+            shell.tick(1.0 / 60.0, &mut backend);
+        }
+        assert!(!shell.settings.has_active_animations());
     }
 }

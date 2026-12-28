@@ -29,24 +29,42 @@ impl AodState {
 
 pub fn render_aod(
     canvas: &mut Canvas,
+    pal: &Palette,
+    metrics: &LayoutMetrics,
+    state: &SystemState,
+    drift: (f32, f32),
+    screensaver: bool,
+    hits: &mut Vec<HitRegion>,
+) {
+    render_aod_with_alpha(canvas, pal, metrics, state, drift, screensaver, 1.0, hits);
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_aod_with_alpha(
+    canvas: &mut Canvas,
     _pal: &Palette,
     metrics: &LayoutMetrics,
     state: &SystemState,
     drift: (f32, f32),
     _screensaver: bool,
+    alpha: f32,
     hits: &mut Vec<HitRegion>,
 ) {
+    let a = alpha.clamp(0.0, 1.0);
+    if a <= 0.01 {
+        return;
+    }
     let vp = metrics.viewport;
     // Pure #000000 OLED canvas (no Stage-2 scrim/tags/telemetry).
-    canvas.fill_rect(vp, Rgba::rgb(0, 0, 0));
+    canvas.fill_rect(vp, Rgba::rgb(0, 0, 0).with_alpha_f32(a));
 
     let dx = drift.0.clamp(-6.0, 6.0);
     let dy = drift.1.clamp(-6.0, 6.0);
 
-    let fg_clock = Rgba::rgb(236, 224, 212);
-    let fg_muted = Rgba::rgb(176, 168, 160);
-    let fg_icon = Rgba::rgb(208, 200, 192);
-    let fg_foot = Rgba::rgb(172, 166, 160);
+    let fg_clock = Rgba::rgb(236, 224, 212).with_alpha_f32(a);
+    let fg_muted = Rgba::rgb(176, 168, 160).with_alpha_f32(a);
+    let fg_icon = Rgba::rgb(208, 200, 192).with_alpha_f32(a);
+    let fg_foot = Rgba::rgb(172, 166, 160).with_alpha_f32(a);
 
     // Upper-center slim stacked or single-line Pixel 17 AOD clock
     let clock_w = (vp.w - 48.0).min(360.0);
@@ -131,10 +149,12 @@ pub fn render_aod(
     }
 
     // Wake-from-AOD full-screen tap hit region (placed below UDFPS ring so ring takes precedence).
-    hits.push(HitRegion {
-        rect: vp,
-        action: HitAction::WakeFromAod,
-    });
+    if a >= 0.5 {
+        hits.push(HitRegion {
+            rect: vp,
+            action: HitAction::WakeFromAod,
+        });
+    }
 
     // Centered UDFPS fingerprint ring (only when biometric is allowed: unlocked CE + no lockout)
     if state.keyguard.can_use_biometric() {
@@ -144,19 +164,27 @@ pub fn render_aod(
         let udfps_max_y = (vp.y + vp.h - 108.0).max(vp.y + 180.0);
         let udfps_min_y = (vp.y + 240.0).min(udfps_max_y);
         let udfps_cy = vp.y + (vp.h * 0.756).clamp(udfps_min_y - vp.y, udfps_max_y - vp.y) + dy;
-        canvas.stroke_circle(udfps_cx, udfps_cy, udfps_r, 1.5, Rgba::rgb(176, 176, 176));
+        canvas.stroke_circle(
+            udfps_cx,
+            udfps_cy,
+            udfps_r,
+            1.5,
+            Rgba::rgb(176, 176, 176).with_alpha_f32(a),
+        );
         draw_icon(
             canvas,
             CarbonIcon::Fingerprint,
             udfps_cx - 17.0,
             udfps_cy - 17.0,
             34.0,
-            Rgba::rgb(212, 212, 212),
+            Rgba::rgb(212, 212, 212).with_alpha_f32(a),
         );
-        hits.push(HitRegion {
-            rect: Rect::new(udfps_cx - udfps_r, udfps_cy - udfps_r, udfps_d, udfps_d),
-            action: HitAction::TriggerBiometric,
-        });
+        if a >= 0.5 {
+            hits.push(HitRegion {
+                rect: Rect::new(udfps_cx - udfps_r, udfps_cy - udfps_r, udfps_d, udfps_d),
+                action: HitAction::TriggerBiometric,
+            });
+        }
     }
 
     // Bottom muted battery / charging indication

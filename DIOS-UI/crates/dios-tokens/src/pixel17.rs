@@ -305,11 +305,17 @@ impl QsGeometry {
     pub const TILE_GAP_H_DP: f32 = 8.0;
     pub const TILE_GAP_V_DP: f32 = 8.0;
     pub const TILE_TOGGLE_TARGET_DP: f32 = 56.0;
-    pub const TILE_LARGE_ICON_DP: f32 = 28.2;
+    pub const TILE_LARGE_ICON_DP: f32 = 28.0;
     pub const TILE_SMALL_ICON_DP: f32 = 32.0;
     pub const BRIGHTNESS_SLIDER_WIDTH_DP: f32 = 379.4;
-    pub const BRIGHTNESS_SLIDER_HEIGHT_DP: f32 = 52.2;
-    pub const BRIGHTNESS_THUMB_HEIGHT_DP: f32 = 44.0;
+    pub const BRIGHTNESS_SLIDER_HEIGHT_DP: f32 = 40.0;
+    pub const BRIGHTNESS_SLIDER_CONTAINER_HEIGHT_DP: f32 = 52.0;
+    pub const BRIGHTNESS_THUMB_WIDTH_DP: f32 = 4.0;
+    pub const BRIGHTNESS_THUMB_HEIGHT_DP: f32 = 52.0;
+    pub const BRIGHTNESS_ICON_DP: f32 = 28.0;
+    pub const BRIGHTNESS_OUTER_RADIUS_DP: f32 = 12.0;
+    pub const BRIGHTNESS_INNER_RADIUS_DP: f32 = 2.0;
+    pub const BRIGHTNESS_GAP_DP: f32 = 6.0;
     pub const EXPANDED_HEADER_HEIGHT_DP: f32 = 120.0;
 }
 
@@ -354,7 +360,7 @@ impl LauncherGeometry {
     pub const FOLDER_CONTENT_DP: (f32, f32) = (208.0, 117.7);
     pub const FOLDER_FOOTER_HEIGHT_DP: f32 = 56.0;
     pub const FOLDER_FOOTER_HORIZ_PADDING_DP: f32 = 24.0;
-    pub const DRAWER_SEARCH_BAR_DP: (f32, f32) = (352.0, 62.9);
+    pub const DRAWER_SEARCH_BAR_DP: (f32, f32) = (352.0, 48.0);
     pub const DRAWER_HEADER_PILL_RADIUS_DP: f32 = 12.0;
     pub const DRAWER_RESULT_GROUP_RADIUS_DP: f32 = 20.0;
     pub const DRAWER_RESULT_ITEM_RADIUS_DP: f32 = 4.0;
@@ -370,6 +376,10 @@ pub struct OverlayGeometry;
 
 impl OverlayGeometry {
     pub const VOLUME_DIALOG_WIDTH_DP: f32 = 60.0;
+    pub const VOLUME_RIGHT_MARGIN_DP: f32 = 12.0;
+    pub const VOLUME_COMPONENT_SPACING_DP: f32 = 4.0;
+    pub const VOLUME_BUTTON_SIZE_DP: f32 = 48.0;
+    pub const VOLUME_TRACK_WIDTH_DP: f32 = 40.0;
     pub const VOLUME_SLIDER_WIDTH_DP: f32 = 52.0;
     pub const VOLUME_SLIDER_HEIGHT_DP: f32 = 254.0;
     pub const VOLUME_BG_MARGIN_DP: f32 = 6.0;

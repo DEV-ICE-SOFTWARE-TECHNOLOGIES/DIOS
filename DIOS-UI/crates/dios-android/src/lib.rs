@@ -104,7 +104,9 @@ impl<B: SystemBackend> AndroidShellRuntime<B> {
                 .set_drawer_fraction(0.0, false, self.shell.config.motion_mode);
             self.shell.navigate_to(ShellScreen::Homescreen);
         } else if self.shell.lockscreen.pin_open {
-            self.shell.lockscreen.pin_open = false;
+            self.shell
+                .lockscreen
+                .set_pin_open(false, self.shell.config.motion_mode);
             self.shell.lockscreen.emergency_notice = false;
             self.shell.lockscreen.clear_credential();
         } else if self.shell.panels.active != dios_shell::panels::ActivePanel::None {
@@ -112,7 +114,9 @@ impl<B: SystemBackend> AndroidShellRuntime<B> {
         } else if self.shell.screen == ShellScreen::Settings
             && self.shell.settings.compact_detail_open
         {
-            self.shell.settings.compact_detail_open = false;
+            self.shell
+                .settings
+                .set_detail_open(false, self.shell.config.motion_mode);
         } else if !self.backend.state().is_locked()
             && self.shell.pending_screen.unwrap_or(self.shell.screen) != ShellScreen::Homescreen
         {

@@ -98,12 +98,12 @@ pub fn render_app_drawer(
         lp.drawer_handle.with_alpha_f32(frac),
     );
 
-    // Search bar pill (search_container_all_apps: 352×54dp recessed at y=77.0dp)
+    // Search bar pill (`all_apps_search_bar_field_height = 48dp`, top padding `36dp`)
     let search_w = (352.0 * sx).min(vp.w - 32.0);
-    let search_h = 54.0;
+    let search_h = 48.0;
     let search_rect = Rect::new(
         vp.x + (vp.w - search_w) * 0.5,
-        sheet_top + 35.9,
+        sheet_top + 36.0,
         search_w,
         search_h,
     );
@@ -124,7 +124,8 @@ pub fn render_app_drawer(
     let is_cmd = trimmed.starts_with('>');
     let apps = filtered_drawer_apps(state, search_query);
 
-    let list_top = sheet_top + 100.0;
+    // `all_apps_header_bottom_padding = 14dp`
+    let list_top = sheet_top + 36.0 + search_h + 14.0;
     let list_rect = Rect::new(vp.x, list_top, vp.w, (vp.y + vp.h - list_top).max(60.0));
     canvas.push_clip(list_rect);
 
@@ -170,7 +171,8 @@ pub fn render_app_drawer(
     let cols = if metrics.is_master_detail { 6 } else { 4 };
     let cell_w = (vp.w - side_pad * 2.0) / cols as f32;
     let cell_h = 104.4 * sy.min(1.15);
-    let icon_sz = (58.0 * sx.min(1.18)).max(44.0);
+    let base_icon = if vp.w >= 406.0 { 56.0 } else { 54.0 };
+    let icon_sz = (base_icon * sx.min(1.18)).max(44.0);
 
     // Predicted apps row + "All apps" divider (exact match to 03_app_drawer.xml when query empty)
     if trimmed.is_empty() && !state.launcher.predicted_apps.is_empty() {

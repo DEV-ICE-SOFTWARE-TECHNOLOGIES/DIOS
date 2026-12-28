@@ -96,21 +96,41 @@ pub fn draw_section_header(
 
 /// Renders an authentic Android 17 M3E Switch (`52×32dp`, `✓` when ON, `×` when OFF).
 pub fn draw_m3e_switch(canvas: &mut Canvas, x: f32, y: f32, checked: bool, sp: &SettingsPalette) {
+    draw_m3e_switch_animated(canvas, x, y, if checked { 1.0 } else { 0.0 }, sp);
+}
+
+/// Renders an animated Android 17 M3E Switch (`t` in `0.0` OFF .. `1.0` ON).
+pub fn draw_m3e_switch_animated(canvas: &mut Canvas, x: f32, y: f32, t: f32, sp: &SettingsPalette) {
+    let t = t.clamp(0.0, 1.0);
     let w = 52.0;
     let h = 32.0;
     let r = Rect::new(x, y, w, h);
 
-    if checked {
-        canvas.fill_rounded_rect(r, [16.0; 4], sp.switch_on_track);
-        let thumb_sz = 24.0;
-        let tx = x + w - thumb_sz - 4.0;
-        let ty = y + 4.0;
-        canvas.fill_rounded_rect(
-            Rect::new(tx, ty, thumb_sz, thumb_sz),
-            [12.0; 4],
-            sp.switch_on_thumb,
+    let track_bg = sp.switch_off_track.lerp(sp.switch_on_track, t);
+    canvas.fill_rounded_rect(r, [16.0; 4], track_bg);
+    if t < 0.99 {
+        canvas.stroke_rounded_rect(
+            r,
+            [16.0; 4],
+            1.8,
+            sp.switch_off_outline.with_alpha_f32(1.0 - t),
         );
-        // Checkmark inside thumb
+    }
+
+    let thumb_sz = 24.0;
+    let tx = x + 4.0 + 20.0 * t;
+    let ty = y + 4.0;
+    let thumb_col = sp.switch_off_thumb.lerp(sp.switch_on_thumb, t);
+    canvas.fill_rounded_rect(Rect::new(tx, ty, thumb_sz, thumb_sz), [12.0; 4], thumb_col);
+
+    // Cross-fade × -> ✓ glyph inside gliding thumb
+    if t < 0.98 {
+        let off_icon = sp.switch_off_icon.with_alpha_f32(1.0 - t);
+        canvas.stroke_line(tx + 8.2, ty + 8.2, tx + 15.8, ty + 15.8, 1.8, off_icon);
+        canvas.stroke_line(tx + 15.8, ty + 8.2, tx + 8.2, ty + 15.8, 1.8, off_icon);
+    }
+    if t > 0.02 {
+        let on_icon = sp.switch_on_icon.with_alpha_f32(t);
         canvas.stroke_polyline(
             &[
                 (tx + 6.5, ty + 12.2),
@@ -119,35 +139,7 @@ pub fn draw_m3e_switch(canvas: &mut Canvas, x: f32, y: f32, checked: bool, sp: &
             ],
             false,
             2.0,
-            sp.switch_on_icon,
-        );
-    } else {
-        canvas.fill_rounded_rect(r, [16.0; 4], sp.switch_off_track);
-        canvas.stroke_rounded_rect(r, [16.0; 4], 1.8, sp.switch_off_outline);
-        let thumb_sz = 24.0;
-        let tx = x + 4.0;
-        let ty = y + 4.0;
-        canvas.fill_rounded_rect(
-            Rect::new(tx, ty, thumb_sz, thumb_sz),
-            [12.0; 4],
-            sp.switch_off_thumb,
-        );
-        // × glyph inside thumb
-        canvas.stroke_line(
-            tx + 8.2,
-            ty + 8.2,
-            tx + 15.8,
-            ty + 15.8,
-            1.8,
-            sp.switch_off_icon,
-        );
-        canvas.stroke_line(
-            tx + 15.8,
-            ty + 8.2,
-            tx + 8.2,
-            ty + 15.8,
-            1.8,
-            sp.switch_off_icon,
+            on_icon,
         );
     }
 }
@@ -165,9 +157,35 @@ pub fn draw_setting_row(
     action: HitAction,
     hits: &mut Vec<HitRegion>,
 ) {
+    draw_setting_row_animated(
+        canvas,
+        rect,
+        radii,
+        title,
+        summary,
+        sp,
+        switch_checked.map(|c| if c { 1.0 } else { 0.0 }),
+        action,
+        hits,
+    );
+}
+
+/// Renders a single M3E grouped row with an animated switch progress (`0.0..=1.0`).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_setting_row_animated(
+    canvas: &mut Canvas,
+    rect: Rect,
+    radii: [f32; 4],
+    title: &str,
+    summary: Option<&str>,
+    sp: &SettingsPalette,
+    switch_progress: Option<f32>,
+    action: HitAction,
+    hits: &mut Vec<HitRegion>,
+) {
     canvas.fill_rounded_rect(rect, radii, sp.card_bg);
 
-    let right_reserve = if switch_checked.is_some() {
+    let right_reserve = if switch_progress.is_some() {
         116.0
     } else {
         20.0
@@ -204,7 +222,7 @@ pub fn draw_setting_row(
         );
     }
 
-    if let Some(checked) = switch_checked {
+    if let Some(t) = switch_progress {
         let sw_x = rect.x + rect.w - 18.0 - 52.0;
         let sw_y = rect.y + (rect.h - 32.0) * 0.5;
         let div_x = sw_x - 14.0;
@@ -225,7 +243,7 @@ pub fn draw_setting_row(
             1.0,
             sp.divider,
         );
-        draw_m3e_switch(canvas, sw_x, sw_y, checked, sp);
+        draw_m3e_switch_animated(canvas, sw_x, sw_y, t, sp);
     }
 
     hits.push(HitRegion { rect, action });

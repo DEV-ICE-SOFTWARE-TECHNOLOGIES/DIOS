@@ -430,8 +430,8 @@ impl CosmicTextEngine {
             return;
         }
         let px_logical = req.size.max(8.0);
-        let px_raster = (px_logical * req.scale).clamp(8.0, 260.0);
-        let inv_scale = 1.0 / req.scale.max(0.75);
+        let px_raster = (px_logical * req.scale).clamp(8.0, 384.0);
+        let inv_scale = px_logical / px_raster;
 
         let shaped = self.get_or_shape(req.face, px_raster, req.text);
         let text_w = shaped.line_w * inv_scale;
@@ -514,5 +514,45 @@ mod tests {
                 "expected color emoji glyph when NotoColorEmoji.ttf is present"
             );
         }
+    }
+
+    #[test]
+    fn hidpi_display_text_clamp_preserves_logical_size() {
+        let px_logical = 196.0_f32;
+        let scale = 3.5_f32;
+        let px_raster = (px_logical * scale).clamp(8.0, 384.0);
+        let inv_scale = px_logical / px_raster;
+        assert_eq!(px_raster, 384.0);
+        assert!((px_raster * inv_scale - px_logical).abs() < 0.001);
+
+        // Verify a 196dp glyph rasterized at the clamp renders at true logical height (> 100dp, not ~74dp).
+        let mut fs = build_font_system();
+        let mut swash = SwashCache::new();
+        let mut buf = Buffer::new(&mut fs, Metrics::new(px_raster, line_height(px_raster)));
+        buf.set_wrap(Wrap::None);
+        let attrs = Attrs::new().family(FontFace::PlexSansLight.family());
+        buf.set_text("12", &attrs, Shaping::Advanced, None);
+        buf.shape_until_scroll(&mut fs, false);
+        let run = buf.layout_runs().next().expect("shaped display clock");
+        let max_logical_h = run
+            .glyphs
+            .iter()
+            .filter_map(|g| {
+                let phys = g.physical((0.0, 0.0), 1.0);
+                swash
+                    .get_image(&mut fs, phys.cache_key)
+                    .as_ref()
+                    .map(|img| img.placement.height as f32 * inv_scale)
+            })
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_logical_h > 100.0,
+            "expected logical height > 100dp for 196dp clock at 3.5x, got {max_logical_h}"
+        );
+
+        // Normal sizes remain bit-identical to 1.0 / scale.
+        let normal_logical = 14.0_f32;
+        let normal_raster = (normal_logical * scale).clamp(8.0, 384.0);
+        assert!((normal_logical / normal_raster - 1.0 / scale).abs() < 1e-6);
     }
 }
