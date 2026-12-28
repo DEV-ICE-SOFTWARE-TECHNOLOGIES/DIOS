@@ -63,10 +63,11 @@ PRODUCT_PACKAGES += \
     hostapd \
     wpa_supplicant
 
-# DIOS SM8850 Rootdir (fstab, init, ueventd)
+# DIOS SM8850 Rootdir (fstab, init, ueventd, clean ConfigFS USB)
 PRODUCT_PACKAGES += \
     dios_fstab.qcom \
     dios_init.sm8850.rc \
+    dios_init.usb.rc \
     dios_ueventd.rc
 
 PRODUCT_COPY_FILES += \

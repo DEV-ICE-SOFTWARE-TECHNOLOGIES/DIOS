@@ -6,5 +6,9 @@
 <resources>
     <string-array name="config_skuSupportsSecureNfc" translatable="false">
         <item>myron</item>
+        <item>myron_eea</item>
+        <item>myron_gl</item>
+        <item>myron_global</item>
+        <item>myron_in</item>
     </string-array>
 </resources>

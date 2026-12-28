@@ -1,0 +1,26 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# POCO F8 Ultra (myron) NFC SKU & RF config mapping for EEA / Global / CN.
+# Ensures /data/vendor/nfc and Clean-AOSP-17 SKU properties match NXP SN220x HAL.
+#
+
+on post-fs-data
+    mkdir /data/vendor/nfc 0770 nfc nfc
+
+on init && property:ro.boot.hwc=EEA
+    setprop ro.dios.nfc.sku eea
+    setprop ro.dios.nfc.rf_conf /odm/etc/libnfc-nxp_RF.conf
+
+on init && property:ro.boot.hwc=GL
+    setprop ro.dios.nfc.sku gl
+    setprop ro.dios.nfc.rf_conf /odm/etc/libnfc-nxp_RF.conf
+
+on init && property:ro.boot.hwc=GLOBAL
+    setprop ro.dios.nfc.sku global
+    setprop ro.dios.nfc.rf_conf /odm/etc/libnfc-nxp_RF.conf
+
+on init && property:ro.boot.hwc=CN
+    setprop ro.dios.nfc.sku cn
+    setprop ro.dios.nfc.rf_conf /odm/etc/libnfc-nxp_RF.conf

@@ -6,7 +6,7 @@ use crate::state::{
     DisplayProState, FolderEntry, HomescreenItem, HomescreenItemKind, HwCapabilities,
     KeyguardState, LauncherSnapshot, MediaSessionState, NetworkState, NotificationItem,
     NotificationSilo, PowerHardwareState, RecentTaskInfo, RingerMode, ScreenshotRecord,
-    SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
+    SensorHardwareState, SystemState, TelemetrySnapshot, TouchHardwareState, WifiNetworkEntry,
 };
 
 pub trait SystemBackend {
@@ -373,6 +373,7 @@ impl MockBackend {
                     flip_to_shhh: true,
                     pocket_guard: true,
                     haptics: true,
+                    xiaomi_touch: false,
                 },
                 display_pro: DisplayProState::default(),
                 audio_pro: AudioProState {
@@ -401,6 +402,7 @@ impl MockBackend {
                 },
                 power_hw: PowerHardwareState::default(),
                 sensors_hw: SensorHardwareState::default(),
+                touch_hw: TouchHardwareState::default(),
                 device_mode: DeviceMode::Normal,
                 battery_saver: false,
                 location_enabled: true,
@@ -1146,6 +1148,26 @@ impl SystemBackend for MockBackend {
             BridgeCommand::SetPocketGuard(on) => self.state.sensors_hw.pocket_guard = on,
             BridgeCommand::SetHapticStrength(v) => {
                 self.state.sensors_hw.haptic_strength = v.clamp(0.0, 1.0);
+            }
+            BridgeCommand::SetDt2w(on) => {
+                if self.state.hw_caps.xiaomi_touch {
+                    self.state.touch_hw.dt2w = on;
+                }
+            }
+            BridgeCommand::SetSt2w(on) => {
+                if self.state.hw_caps.xiaomi_touch {
+                    self.state.touch_hw.st2w = on;
+                }
+            }
+            BridgeCommand::SetSofod(on) => {
+                if self.state.hw_caps.xiaomi_touch {
+                    self.state.touch_hw.sofod = on;
+                }
+            }
+            BridgeCommand::SetHtsr(on) => {
+                if self.state.hw_caps.xiaomi_touch {
+                    self.state.touch_hw.htsr = on;
+                }
             }
             BridgeCommand::SetDeviceMode(mode) => {
                 self.state.device_mode = mode;
@@ -1913,5 +1935,57 @@ mod tests {
         backend.send(BridgeCommand::SetEnhancedHdrBrightness(false));
         assert!(!backend.state().display_pro.adaptive_brightness);
         assert!(!backend.state().display_pro.enhanced_hdr_brightness);
+    }
+
+    #[test]
+    fn xiaomi_touch_ipc_backward_compat_and_gating() {
+        let mut backend = MockBackend::new();
+        assert!(!backend.state().hw_caps.xiaomi_touch);
+        assert!(!backend.state().touch_hw.dt2w);
+
+        // Legacy JSON missing `xiaomi_touch` and `touch_hw` deserializes safely.
+        let mut val: serde_json::Value =
+            serde_json::to_value(backend.state()).expect("state to value");
+        if let Some(obj) = val.as_object_mut() {
+            obj.remove("touch_hw");
+            if let Some(caps) = obj.get_mut("hw_caps").and_then(|v| v.as_object_mut()) {
+                caps.remove("xiaomi_touch");
+            }
+        }
+        let legacy: SystemState = serde_json::from_value(val).expect("legacy touch json");
+        assert!(!legacy.hw_caps.xiaomi_touch);
+        assert!(!legacy.touch_hw.dt2w);
+        assert!(!legacy.touch_hw.st2w);
+        assert!(!legacy.touch_hw.sofod);
+        assert!(!legacy.touch_hw.htsr);
+
+        // Round-trip commands.
+        for cmd in [
+            BridgeCommand::SetDt2w(true),
+            BridgeCommand::SetSt2w(true),
+            BridgeCommand::SetSofod(true),
+            BridgeCommand::SetHtsr(true),
+        ] {
+            let enc = serde_json::to_string(&cmd).expect("encode");
+            let dec: BridgeCommand = serde_json::from_str(&enc).expect("decode");
+            assert_eq!(dec, cmd);
+        }
+
+        // Defensively gated when xiaomi_touch is unavailable.
+        backend.send(BridgeCommand::SetDt2w(true));
+        backend.send(BridgeCommand::SetHtsr(true));
+        assert!(!backend.state().touch_hw.dt2w);
+        assert!(!backend.state().touch_hw.htsr);
+
+        // Updates cleanly when xiaomi_touch capability is active.
+        backend.state.hw_caps.xiaomi_touch = true;
+        backend.send(BridgeCommand::SetDt2w(true));
+        backend.send(BridgeCommand::SetSt2w(true));
+        backend.send(BridgeCommand::SetSofod(true));
+        backend.send(BridgeCommand::SetHtsr(true));
+        assert!(backend.state().touch_hw.dt2w);
+        assert!(backend.state().touch_hw.st2w);
+        assert!(backend.state().touch_hw.sofod);
+        assert!(backend.state().touch_hw.htsr);
     }
 }

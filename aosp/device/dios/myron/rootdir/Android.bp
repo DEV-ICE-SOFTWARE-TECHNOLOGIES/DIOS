@@ -1,0 +1,12 @@
+//
+// SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+prebuilt_etc {
+    name: "dios_init.myron.nfc.rc",
+    filename: "init.dios.myron.nfc.rc",
+    src: "etc/init.dios.myron.nfc.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}

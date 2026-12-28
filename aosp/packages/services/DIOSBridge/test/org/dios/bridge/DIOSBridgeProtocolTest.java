@@ -189,6 +189,15 @@ public final class DIOSBridgeProtocolTest {
 
         DIOSBridgeProtocol.ParsedCommand enhHdr = DIOSBridgeProtocol.parseCommand("{\"SetEnhancedHdrBrightness\":true}");
         assertTrue("SetEnhancedHdrBrightness".equals(enhHdr.name) && enhHdr.boolArg, "SetEnhancedHdrBrightness");
+
+        DIOSBridgeProtocol.ParsedCommand dt2w = DIOSBridgeProtocol.parseCommand("{\"SetDt2w\":true}");
+        assertTrue("SetDt2w".equals(dt2w.name) && dt2w.boolArg, "SetDt2w");
+        DIOSBridgeProtocol.ParsedCommand st2w = DIOSBridgeProtocol.parseCommand("{\"SetSt2w\":false}");
+        assertTrue("SetSt2w".equals(st2w.name) && !st2w.boolArg, "SetSt2w");
+        DIOSBridgeProtocol.ParsedCommand sofod = DIOSBridgeProtocol.parseCommand("{\"SetSofod\":true}");
+        assertTrue("SetSofod".equals(sofod.name) && sofod.boolArg, "SetSofod");
+        DIOSBridgeProtocol.ParsedCommand htsr = DIOSBridgeProtocol.parseCommand("{\"SetHtsr\":true}");
+        assertTrue("SetHtsr".equals(htsr.name) && htsr.boolArg, "SetHtsr");
     }
 
     private static void testEncodeBridgeEvents() throws IOException {
@@ -203,6 +212,8 @@ public final class DIOSBridgeProtocolTest {
         assertTrue(stateJson.contains("\"audio_pro\":"), "audio_pro field");
         assertTrue(stateJson.contains("\"power_hw\":"), "power_hw field");
         assertTrue(stateJson.contains("\"sensors_hw\":"), "sensors_hw field");
+        assertTrue(stateJson.contains("\"xiaomi_touch\":false"), "xiaomi_touch field");
+        assertTrue(stateJson.contains("\"touch_hw\":{\"dt2w\":false,\"st2w\":false,\"sofod\":false,\"htsr\":false}"), "touch_hw field");
         assertTrue(stateJson.contains("\"device_mode\":\"Normal\""), "device_mode field");
         assertTrue(stateJson.contains("\"build_label\":\"17 (CP4A.261205.010)\""), "build_label field");
         assertTrue(stateJson.contains("\"media\":{\"active\":true"), "media field");

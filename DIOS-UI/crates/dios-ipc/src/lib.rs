@@ -18,5 +18,5 @@ pub use state::{
     GammaCurve, HomescreenItem, HomescreenItemKind, HwCapabilities, KeyguardState,
     LauncherSnapshot, MediaSessionState, NetworkState, NotificationItem, NotificationSilo,
     PerfProfile, PowerHardwareState, RecentTaskInfo, RingerMode, ScreenshotRecord,
-    SensorHardwareState, SystemState, TelemetrySnapshot, WifiNetworkEntry,
+    SensorHardwareState, SystemState, TelemetrySnapshot, TouchHardwareState, WifiNetworkEntry,
 };

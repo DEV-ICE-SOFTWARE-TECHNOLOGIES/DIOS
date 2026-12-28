@@ -297,6 +297,30 @@ public final class DIOSCommandExecutor {
                     collector.sensorsHwState.hapticStrength = (float) cmd.numberArg;
                 }
             }
+            case "SetDt2w" -> {
+                synchronized (collector.touchHwState) {
+                    collector.touchHwState.dt2w = cmd.boolArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetDt2w\",\"enabled\":" + cmd.boolArg + "}");
+            }
+            case "SetSt2w" -> {
+                synchronized (collector.touchHwState) {
+                    collector.touchHwState.st2w = cmd.boolArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetSt2w\",\"enabled\":" + cmd.boolArg + "}");
+            }
+            case "SetSofod" -> {
+                synchronized (collector.touchHwState) {
+                    collector.touchHwState.sofod = cmd.boolArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetSofod\",\"enabled\":" + cmd.boolArg + "}");
+            }
+            case "SetHtsr" -> {
+                synchronized (collector.touchHwState) {
+                    collector.touchHwState.htsr = cmd.boolArg;
+                }
+                forwardToDiosd("{\"cmd\":\"SetHtsr\",\"enabled\":" + cmd.boolArg + "}");
+            }
             case "SetDeviceMode" -> {
                 collector.deviceMode = cmd.strArg;
                 boolean dnd = "Dnd".equals(cmd.strArg) || "Bedtime".equals(cmd.strArg);

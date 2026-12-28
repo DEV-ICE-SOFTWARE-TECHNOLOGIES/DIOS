@@ -30,6 +30,7 @@ pub struct HwCapabilities {
     pub flip_to_shhh: bool,
     pub pocket_guard: bool,
     pub haptics: bool,
+    pub xiaomi_touch: bool,
 }
 
 impl HwCapabilities {
@@ -70,6 +71,7 @@ impl HwCapabilities {
 
         let (true_tone_sensor, back_tap, flip_to_shhh, pocket_guard) = probe_sensors(sysroot);
         let usb_dac_connected = probe_usb_dac(sysroot);
+        let xiaomi_touch = crate::touch::is_xiaomi_touch_available(sysroot);
 
         Self {
             wide_gamut_p3,
@@ -92,6 +94,7 @@ impl HwCapabilities {
             flip_to_shhh,
             pocket_guard,
             haptics,
+            xiaomi_touch,
         }
     }
 
@@ -119,7 +122,8 @@ impl HwCapabilities {
                 "\"back_tap\":{},",
                 "\"flip_to_shhh\":{},",
                 "\"pocket_guard\":{},",
-                "\"haptics\":{}",
+                "\"haptics\":{},",
+                "\"xiaomi_touch\":{}",
                 "}}"
             ),
             self.wide_gamut_p3,
@@ -142,6 +146,7 @@ impl HwCapabilities {
             self.flip_to_shhh,
             self.pocket_guard,
             self.haptics,
+            self.xiaomi_touch,
         )
     }
 }
@@ -172,6 +177,10 @@ pub struct HwControlState {
     pub pocket_guard: bool,
     pub haptic_strength: f32,
     pub device_mode: String,
+    pub dt2w: bool,
+    pub st2w: bool,
+    pub sofod: bool,
+    pub htsr: bool,
 }
 
 impl Default for HwControlState {
@@ -200,6 +209,10 @@ impl Default for HwControlState {
             pocket_guard: true,
             haptic_strength: 0.85,
             device_mode: String::from("Normal"),
+            dt2w: false,
+            st2w: false,
+            sofod: false,
+            htsr: false,
         }
     }
 }
@@ -231,7 +244,11 @@ impl HwControlState {
                 "\"flip_to_shhh\":{},",
                 "\"pocket_guard\":{},",
                 "\"haptic_strength\":{:.2},",
-                "\"device_mode\":\"{}\"",
+                "\"device_mode\":\"{}\",",
+                "\"dt2w\":{},",
+                "\"st2w\":{},",
+                "\"sofod\":{},",
+                "\"htsr\":{}",
                 "}}"
             ),
             escape_json(&self.color_profile),
@@ -259,6 +276,10 @@ impl HwControlState {
             self.pocket_guard,
             self.haptic_strength,
             escape_json(&self.device_mode),
+            self.dt2w,
+            self.st2w,
+            self.sofod,
+            self.htsr,
         )
     }
 }

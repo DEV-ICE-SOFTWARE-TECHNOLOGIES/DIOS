@@ -86,6 +86,7 @@ public final class DIOSStateCollector {
     private volatile boolean diosdSlowCharge;
     private volatile boolean diosdBypassCharging;
     private volatile boolean diosdHbmPeakBrightness;
+    private volatile boolean diosdXiaomiTouch;
     private volatile boolean lastZramEnabled;
 
     public final DIOSBridgeProtocol.DisplayProRecord displayProState =
@@ -96,6 +97,8 @@ public final class DIOSStateCollector {
             new DIOSBridgeProtocol.PowerHwRecord();
     public final DIOSBridgeProtocol.SensorsHwRecord sensorsHwState =
             new DIOSBridgeProtocol.SensorsHwRecord();
+    public final DIOSBridgeProtocol.TouchHwRecord touchHwState =
+            new DIOSBridgeProtocol.TouchHwRecord();
     public volatile String deviceMode = "Normal";
     public volatile boolean vpnActive;
     public volatile String privateDns = "AUTO";
@@ -998,6 +1001,7 @@ public final class DIOSStateCollector {
                 diosdSlowCharge = parseJsonBool(json, "slow_charge", false);
                 diosdBypassCharging = parseJsonBool(json, "bypass_charging", false);
                 diosdHbmPeakBrightness = parseJsonBool(json, "hbm_peak_brightness", false);
+                diosdXiaomiTouch = parseJsonBool(json, "xiaomi_touch", false);
                 diosdCapsProbed = true;
             }
         }
@@ -1006,6 +1010,7 @@ public final class DIOSStateCollector {
         caps.slowCharge = diosdSlowCharge;
         caps.bypassCharging = diosdBypassCharging;
         caps.hbmPeakBrightness = diosdHbmPeakBrightness;
+        caps.xiaomiTouch = diosdXiaomiTouch;
 
         synchronized (displayProState) {
             s.displayPro.colorProfile = displayProState.colorProfile;
@@ -1045,6 +1050,12 @@ public final class DIOSStateCollector {
             s.sensorsHw.flipToShhh = sensorsHwState.flipToShhh;
             s.sensorsHw.pocketGuard = sensorsHwState.pocketGuard;
             s.sensorsHw.hapticStrength = sensorsHwState.hapticStrength;
+        }
+        synchronized (touchHwState) {
+            s.touchHw.dt2w = touchHwState.dt2w;
+            s.touchHw.st2w = touchHwState.st2w;
+            s.touchHw.sofod = touchHwState.sofod;
+            s.touchHw.htsr = touchHwState.htsr;
         }
     }
 

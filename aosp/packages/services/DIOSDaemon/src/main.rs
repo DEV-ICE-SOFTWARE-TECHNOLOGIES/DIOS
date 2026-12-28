@@ -7,6 +7,7 @@ mod ipc;
 mod probe;
 mod sysctl;
 mod telemetry;
+mod touch;
 mod zram;
 
 use std::path::PathBuf;

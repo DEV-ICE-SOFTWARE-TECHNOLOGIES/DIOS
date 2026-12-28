@@ -350,6 +350,63 @@ prepare_source_dir() {
   unpack_super_and_images "$img_dir"
 }
 
+stage_nfc_sku_configs() {
+  local src_base sub f rel base mapped_rel dst_file already existing
+  local nfc_staged=0
+  local has_rf_conf=false
+
+  for existing in "${myron_files[@]}"; do
+    if [[ "$existing" == "odm/etc/libnfc-nxp_RF.conf" ]]; then
+      has_rf_conf=true
+      break
+    fi
+  done
+
+  for src_base in "$SRC_DIR/odm/etc" "$SRC_DIR/vendor/etc"; do
+    [[ -d "$src_base" ]] || continue
+    for sub in "" "nfc" "nfc/eea" "nfc/gl" "nfc/global" "nfc/cn"; do
+      local scan_dir="$src_base"
+      [[ -n "$sub" ]] && scan_dir="$src_base/$sub"
+      [[ -d "$scan_dir" ]] || continue
+      for f in "$scan_dir"/libnfc-nxp_RF*.conf "$scan_dir"/libnfc-nxp*.conf "$scan_dir"/libnfc-nci*.conf; do
+        [[ -f "$f" ]] || continue
+        base="$(basename -- "$f")"
+        rel="${f#"$src_base"/}"
+        mapped_rel="odm/etc/$rel"
+        dst_file="$MYRON_VENDOR_DIR/proprietary/$mapped_rel"
+
+        already=false
+        for existing in "${myron_files[@]}"; do
+          if [[ "$existing" == "$mapped_rel" ]]; then
+            already=true
+            break
+          fi
+        done
+
+        if [[ "$already" == false ]]; then
+          mkdir -p "$(dirname -- "$dst_file")"
+          cp -f "$f" "$dst_file"
+          myron_files+=("$mapped_rel")
+          nfc_staged=$((nfc_staged + 1))
+        fi
+
+        if [[ "$base" == "libnfc-nxp_RF.conf" || "$base" == *"libnfc-nxp_RF"*eea*.conf || "$base" == *"libnfc-nxp_RF"*EEA*.conf ]]; then
+          if [[ "$has_rf_conf" == false && "$mapped_rel" != "odm/etc/libnfc-nxp_RF.conf" ]]; then
+            mkdir -p "$MYRON_VENDOR_DIR/proprietary/odm/etc"
+            cp -f "$f" "$MYRON_VENDOR_DIR/proprietary/odm/etc/libnfc-nxp_RF.conf"
+            myron_files+=("odm/etc/libnfc-nxp_RF.conf")
+            has_rf_conf=true
+            nfc_staged=$((nfc_staged + 1))
+            log "Mapped fallback NFC RF config: $mapped_rel -> odm/etc/libnfc-nxp_RF.conf"
+          fi
+        fi
+      done
+    done
+  done
+
+  log "NFC RF/SKU configs staged (EEA/GL/CN scan): ${nfc_staged} extra file(s), libnfc-nxp_RF.conf present=${has_rf_conf}"
+}
+
 extract_blobs() {
   local found_count=0
   local missing_count=0
@@ -455,6 +512,8 @@ extract_blobs() {
   if [[ "$has_prebuilt_vendor" == true ]]; then
     use_prebuilt_images=true
   fi
+
+  stage_nfc_sku_configs
 
   write_vendor_makefiles "$COMMON_VENDOR_DIR" "sm8850-common-vendor.mk" "$use_prebuilt_images" "${common_files[@]}"
   write_vendor_makefiles "$MYRON_VENDOR_DIR" "myron-vendor.mk" "$use_prebuilt_images" "${myron_files[@]}"

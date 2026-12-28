@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# Clean-Room SM8850 property types for DIOS NPU readiness and Treble VA flags.
+# Clean-Room SM8850 property types for DIOS NPU readiness, NFC SKU, and Treble VA flags.
 #
 
 system_public_prop(dios_sm8850_npu_prop)
+system_public_prop(dios_sm8850_nfc_prop)
 vendor_restricted_prop(dios_sm8850_va_prop)

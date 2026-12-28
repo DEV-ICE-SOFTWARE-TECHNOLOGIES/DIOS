@@ -49,11 +49,12 @@ PRODUCT_PACKAGES += \
     android.hardware.security.keymint3-service.strongbox.nxp \
     android.hardware.weaver3-service.nxp
 
-# Hardware-only RROs (no third-party SystemUI / Settings / Pixel-vendor RROs)
+# Hardware-only RROs & myron NFC SKU init (no third-party SystemUI / Settings RROs)
 PRODUCT_PACKAGES += \
     DIOSFrameworksResMyron \
     DIOSNfcOverlayMyron \
-    DIOSWifiOverlayMyron
+    DIOSWifiOverlayMyron \
+    dios_init.myron.nfc.rc
 
 # Device hardware properties (POCO F8 Ultra: 1200x2608 @ 480dpi, 120 Hz LTPO, Ultrasonic UDFPS)
 PRODUCT_ODM_PROPERTIES += \

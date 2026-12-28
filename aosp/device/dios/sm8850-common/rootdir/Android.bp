@@ -25,3 +25,11 @@ prebuilt_etc {
     src: "etc/ueventd.dios.rc",
     vendor: true,
 }
+
+prebuilt_etc {
+    name: "dios_init.usb.rc",
+    filename: "init.dios.usb.rc",
+    src: "etc/init.dios.usb.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}

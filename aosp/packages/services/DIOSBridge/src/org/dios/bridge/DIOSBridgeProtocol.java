@@ -138,6 +138,7 @@ public final class DIOSBridgeProtocol {
         public boolean flipToShhh;
         public boolean pocketGuard;
         public boolean haptics = true;
+        public boolean xiaomiTouch;
     }
 
     public static final class DisplayProRecord {
@@ -190,6 +191,13 @@ public final class DIOSBridgeProtocol {
         public boolean slowCharge;
         public boolean bypassCharging;
         public String perfProfile = "Balanced";
+    }
+
+    public static final class TouchHwRecord {
+        public boolean dt2w;
+        public boolean st2w;
+        public boolean sofod;
+        public boolean htsr;
     }
 
     public static final class SensorsHwRecord {
@@ -274,6 +282,7 @@ public final class DIOSBridgeProtocol {
         public final AudioProRecord audioPro = new AudioProRecord();
         public final PowerHwRecord powerHw = new PowerHwRecord();
         public final SensorsHwRecord sensorsHw = new SensorsHwRecord();
+        public final TouchHwRecord touchHw = new TouchHwRecord();
         public String deviceMode = "Normal";
         public boolean batterySaver;
         public boolean locationEnabled;
@@ -423,6 +432,10 @@ public final class DIOSBridgeProtocol {
             case "SetNotifLedPulse":
             case "SetFlipToShhh":
             case "SetPocketGuard":
+            case "SetDt2w":
+            case "SetSt2w":
+            case "SetSofod":
+            case "SetHtsr":
             case "SetBatterySaver":
             case "SetLocationEnabled":
             case "SetQuickShare":
@@ -767,6 +780,7 @@ public final class DIOSBridgeProtocol {
                 .append(",\"flip_to_shhh\":").append(s.hwCaps.flipToShhh)
                 .append(",\"pocket_guard\":").append(s.hwCaps.pocketGuard)
                 .append(",\"haptics\":").append(s.hwCaps.haptics)
+                .append(",\"xiaomi_touch\":").append(s.hwCaps.xiaomiTouch)
                 .append('}');
 
         sb.append(",\"display_pro\":{")
@@ -825,6 +839,13 @@ public final class DIOSBridgeProtocol {
         sb.append(",\"flip_to_shhh\":").append(s.sensorsHw.flipToShhh)
                 .append(",\"pocket_guard\":").append(s.sensorsHw.pocketGuard)
                 .append(",\"haptic_strength\":").append(fmtFloat(s.sensorsHw.hapticStrength))
+                .append('}');
+
+        sb.append(",\"touch_hw\":{")
+                .append("\"dt2w\":").append(s.touchHw.dt2w)
+                .append(",\"st2w\":").append(s.touchHw.st2w)
+                .append(",\"sofod\":").append(s.touchHw.sofod)
+                .append(",\"htsr\":").append(s.touchHw.htsr)
                 .append('}');
 
         sb.append(",\"device_mode\":");

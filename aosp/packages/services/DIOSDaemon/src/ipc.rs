@@ -16,6 +16,7 @@ use crate::hw::{
 };
 use crate::probe::{escape_json, HardwareProfile};
 use crate::telemetry::{collect_telemetry, CpuSampler};
+use crate::touch::{set_touch_feature, TouchFeature};
 
 pub const MAX_FRAME_BYTES: usize = 1024 * 1024;
 
@@ -232,9 +233,61 @@ pub fn handle_request(raw: &str, ctx: &DaemonContext) -> String {
         );
     }
 
+    if let Some((feature, resp_type)) = if trimmed.contains("SetDt2w") {
+        Some((TouchFeature::Dt2w, "Dt2wSet"))
+    } else if trimmed.contains("SetSt2w") {
+        Some((TouchFeature::St2w, "St2wSet"))
+    } else if trimmed.contains("SetSofod") {
+        Some((TouchFeature::Sofod, "SofodSet"))
+    } else if trimmed.contains("SetHtsr") {
+        Some((TouchFeature::Htsr, "HtsrSet"))
+    } else {
+        None
+    } {
+        let enabled = extract_bool_field(trimmed, "enabled").unwrap_or(false);
+        return apply_touch_cmd(ctx, feature, enabled, resp_type);
+    }
+
+    if trimmed.contains("SetTouchFeature") {
+        let name = extract_str_field(trimmed, "feature").unwrap_or("");
+        let Some(feature) = TouchFeature::from_name(name) else {
+            return format!(
+                "{{\"type\":\"Error\",\"message\":\"unknown touch feature: {}\"}}",
+                escape_json(name)
+            );
+        };
+        let enabled = extract_bool_field(trimmed, "enabled").unwrap_or(false);
+        return apply_touch_cmd(ctx, feature, enabled, "TouchFeatureSet");
+    }
+
     format!(
         "{{\"type\":\"Error\",\"message\":\"unknown command: {}\"}}",
         escape_json(trimmed)
+    )
+}
+
+fn apply_touch_cmd(
+    ctx: &DaemonContext,
+    feature: TouchFeature,
+    enabled: bool,
+    resp_type: &str,
+) -> String {
+    let supported = ctx.hw_caps.xiaomi_touch;
+    let applied = set_touch_feature(&ctx.sysroot, feature, enabled, ctx.dry_run);
+    let mut guard = match ctx.hw_state.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    if supported {
+        match feature {
+            TouchFeature::Dt2w => guard.dt2w = enabled,
+            TouchFeature::St2w => guard.st2w = enabled,
+            TouchFeature::Sofod => guard.sofod = enabled,
+            TouchFeature::Htsr => guard.htsr = enabled,
+        }
+    }
+    format!(
+        "{{\"type\":\"{resp_type}\",\"enabled\":{enabled},\"applied\":{applied},\"supported\":{supported}}}"
     )
 }
 
@@ -380,6 +433,23 @@ mod tests {
 
         let mode = handle_request("{\"cmd\":\"SetDeviceMode\",\"mode\":\"Gaming\"}", &ctx);
         assert!(mode.contains("\"mode\":\"Gaming\""));
+
+        let dt2w = handle_request("{\"cmd\":\"SetDt2w\",\"enabled\":true}", &ctx);
+        assert!(dt2w.contains("\"supported\":false") && dt2w.contains("\"applied\":false"));
+        let st2w = handle_request("{\"cmd\":\"SetSt2w\",\"enabled\":true}", &ctx);
+        assert!(st2w.contains("\"supported\":false") && st2w.contains("\"applied\":false"));
+        let sofod = handle_request("{\"cmd\":\"SetSofod\",\"enabled\":true}", &ctx);
+        assert!(sofod.contains("\"supported\":false") && sofod.contains("\"applied\":false"));
+        let htsr = handle_request("{\"cmd\":\"SetHtsr\",\"enabled\":true}", &ctx);
+        assert!(htsr.contains("\"supported\":false") && htsr.contains("\"applied\":false"));
+        let generic = handle_request(
+            "{\"cmd\":\"SetTouchFeature\",\"feature\":\"dt2w\",\"enabled\":true}",
+            &ctx,
+        );
+        assert!(
+            generic.contains("\"type\":\"TouchFeatureSet\"")
+                && generic.contains("\"supported\":false")
+        );
 
         let frame = encode_frame(prof.as_bytes()).expect("encode frame");
         assert_eq!(frame.len(), 4 + prof.len());

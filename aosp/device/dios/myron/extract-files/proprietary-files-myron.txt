@@ -76,6 +76,11 @@ common:vendor/lib64/libsdmutils.so
 # Biometrics (Ultrasonic UDFPS — Goodix US2)
 myron:odm/lib64/hw/fingerprint.goodix_us2.so
 
+# NFC (NXP SN220x / EEA & Global RF configs)
+myron:odm/etc/libnfc-nci.conf
+myron:odm/etc/libnfc-nxp.conf
+myron:odm/etc/libnfc-nxp_RF.conf
+
 # Radio / IMS / QMI / Power
 common:vendor/bin/pm-service
 common:vendor/bin/pd-mapper

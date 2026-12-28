@@ -518,6 +518,8 @@ pub struct HwCapabilities {
     pub flip_to_shhh: bool,
     pub pocket_guard: bool,
     pub haptics: bool,
+    #[serde(default)]
+    pub xiaomi_touch: bool,
 }
 
 impl Default for HwCapabilities {
@@ -544,6 +546,7 @@ impl Default for HwCapabilities {
             flip_to_shhh: false,
             pocket_guard: false,
             haptics: true,
+            xiaomi_touch: false,
         }
     }
 }
@@ -643,6 +646,15 @@ impl Default for PowerHardwareState {
             perf_profile: PerfProfile::Balanced,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TouchHardwareState {
+    pub dt2w: bool,
+    pub st2w: bool,
+    pub sofod: bool,
+    pub htsr: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -761,6 +773,8 @@ pub struct SystemState {
     #[serde(default)]
     pub sensors_hw: SensorHardwareState,
     #[serde(default)]
+    pub touch_hw: TouchHardwareState,
+    #[serde(default)]
     pub device_mode: DeviceMode,
     #[serde(default)]
     pub battery_saver: bool,
@@ -870,6 +884,7 @@ impl SystemState {
             audio_pro: AudioProState::default(),
             power_hw: PowerHardwareState::default(),
             sensors_hw: SensorHardwareState::default(),
+            touch_hw: TouchHardwareState::default(),
             device_mode: DeviceMode::Normal,
             battery_saver: false,
             location_enabled: false,
@@ -955,6 +970,10 @@ pub enum BridgeCommand {
     SetFlipToShhh(bool),
     SetPocketGuard(bool),
     SetHapticStrength(f32),
+    SetDt2w(bool),
+    SetSt2w(bool),
+    SetSofod(bool),
+    SetHtsr(bool),
     SetDeviceMode(DeviceMode),
     SetBatterySaver(bool),
     SetLocationEnabled(bool),
