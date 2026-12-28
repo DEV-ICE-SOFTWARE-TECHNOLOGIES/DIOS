@@ -7,7 +7,7 @@
 # Generates gitignored vendor/xiaomi/{myron,sm8850-common} trees including:
 #   - Extracted reference blobs (Qualcomm Hexagon HTP V81 / QNN, FastRPC, UDFPS, DLKMs)
 #   - Complete prebuilt Android 17 hardware partition images under vendor/xiaomi/myron/prebuilt/
-#     (Image, boot.img, dtbo.img, vendor_boot.img, vendor.img, odm.img, vendor_dlkm.img, system_dlkm.img)
+#     (Image, dtb, boot.img, dtbo.img, vendor_boot.img, vendor.img, odm.img, vendor_dlkm.img, system_dlkm.img)
 #
 
 set -euo pipefail
@@ -27,7 +27,7 @@ Usage: extract-myron-vendor.sh --firmware <path> [OPTIONS]
 
 Options:
   --firmware <path>     Path to Stock HyperOS Fastboot .tgz/.tar.gz, payload.bin, OTA .zip,
-                        or extracted directory containing vendor/, odm/, vendor_dlkm/, Image, dtbo.img
+                        or extracted directory containing vendor/, odm/, vendor_dlkm/, Image, dtb, dtbo.img
   --aosp-root <path>    Target AOSP source tree (default: <DIOS_ROOT>/aosp-src)
   --manifest <path>     Override proprietary file list (default: proprietary-files-myron.txt)
   --keep-workdir        Keep temporary NVMe extraction directory under out/tmp/ after run
@@ -135,6 +135,98 @@ unpack_fs_image() {
   fi
 }
 
+extract_boot_artifacts() {
+  local img_dir="$1"
+  local prebuilt_stage="$2"
+  local boot_img="$img_dir/boot.img"
+  local vboot_img="$img_dir/vendor_boot.img"
+
+  if [[ -f "$boot_img" ]]; then
+    local boot_out="$WORK_DIR/boot"
+    mkdir -p "$boot_out"
+    if command -v unpack_bootimg >/dev/null 2>&1; then
+      log "Extracting kernel Image from boot.img via unpack_bootimg..."
+      unpack_bootimg --boot_img "$boot_img" --out "$boot_out" >/dev/null
+    else
+      log "Extracting kernel Image from boot.img via Python header v3/v4 parser..."
+      python3 - "$boot_img" "$boot_out/kernel" <<'PY'
+import struct, sys
+
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "rb") as f:
+    hdr = f.read(64)
+    if len(hdr) < 44 or hdr[:8] != b"ANDROID!":
+        sys.stderr.write("Unsupported boot.img magic\n")
+        sys.exit(1)
+    kernel_size = struct.unpack_from("<I", hdr, 8)[0]
+    header_version = struct.unpack_from("<I", hdr, 40)[0]
+    if header_version < 3:
+        sys.stderr.write(f"Unsupported boot header version {header_version} (expected >= 3)\n")
+        sys.exit(1)
+    if kernel_size == 0:
+        sys.stderr.write("boot.img contains empty kernel\n")
+        sys.exit(1)
+    f.seek(4096)
+    data = f.read(kernel_size)
+if len(data) != kernel_size:
+    sys.stderr.write("Truncated kernel payload in boot.img\n")
+    sys.exit(1)
+with open(dst, "wb") as out:
+    out.write(data)
+PY
+    fi
+    if [[ -f "$boot_out/kernel" ]]; then
+      cp -f "$boot_out/kernel" "$prebuilt_stage/Image"
+      cp -f "$boot_out/kernel" "$SRC_DIR/Image"
+    fi
+  fi
+
+  if [[ -f "$vboot_img" ]]; then
+    local vboot_out="$WORK_DIR/vendor_boot"
+    mkdir -p "$vboot_out"
+    if command -v unpack_bootimg >/dev/null 2>&1; then
+      log "Extracting dtb from vendor_boot.img via unpack_bootimg..."
+      unpack_bootimg --boot_img "$vboot_img" --out "$vboot_out" >/dev/null
+    else
+      log "Extracting dtb from vendor_boot.img via Python header v3/v4 parser..."
+      python3 - "$vboot_img" "$vboot_out/dtb" <<'PY'
+import struct, sys
+
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "rb") as f:
+    hdr = f.read(2128)
+    if len(hdr) < 2112 or hdr[:8] != b"VNDRBOOT":
+        sys.stderr.write("Unsupported vendor_boot.img magic\n")
+        sys.exit(1)
+    header_version = struct.unpack_from("<I", hdr, 8)[0]
+    page_size = struct.unpack_from("<I", hdr, 12)[0]
+    vendor_ramdisk_size = struct.unpack_from("<I", hdr, 24)[0]
+    header_size = struct.unpack_from("<I", hdr, 2096)[0]
+    dtb_size = struct.unpack_from("<I", hdr, 2100)[0]
+    if header_version < 3 or page_size == 0:
+        sys.stderr.write(f"Unsupported vendor_boot header v{header_version}\n")
+        sys.exit(1)
+    if dtb_size == 0:
+        sys.exit(0)
+    def align(val, ps):
+        return ((val + ps - 1) // ps) * ps
+    dtb_offset = align(header_size, page_size) + align(vendor_ramdisk_size, page_size)
+    f.seek(dtb_offset)
+    data = f.read(dtb_size)
+if len(data) != dtb_size:
+    sys.stderr.write("Truncated dtb payload in vendor_boot.img\n")
+    sys.exit(1)
+with open(dst, "wb") as out:
+    out.write(data)
+PY
+    fi
+    if [[ -f "$vboot_out/dtb" ]]; then
+      cp -f "$vboot_out/dtb" "$prebuilt_stage/dtb"
+      cp -f "$vboot_out/dtb" "$SRC_DIR/dtb"
+    fi
+  fi
+}
+
 unpack_super_and_images() {
   local img_dir="$1"
   SRC_DIR="$WORK_DIR/fs"
@@ -191,16 +283,7 @@ unpack_super_and_images() {
     fi
   done
 
-  if [[ -f "$img_dir/boot.img" ]] && command -v unpack_bootimg >/dev/null 2>&1; then
-    local boot_out="$WORK_DIR/boot"
-    mkdir -p "$boot_out"
-    log "Extracting kernel Image from boot.img via unpack_bootimg..."
-    unpack_bootimg --boot_img "$img_dir/boot.img" --out "$boot_out" >/dev/null
-    if [[ -f "$boot_out/kernel" ]]; then
-      cp -f "$boot_out/kernel" "$prebuilt_stage/Image"
-      cp -f "$boot_out/kernel" "$SRC_DIR/Image"
-    fi
-  fi
+  extract_boot_artifacts "$img_dir" "$prebuilt_stage"
 }
 
 prepare_source_dir() {
@@ -273,6 +356,7 @@ extract_blobs() {
   local myron_files=()
   local common_files=()
   local has_prebuilt_kernel=false
+  local has_prebuilt_dtb=false
   local has_prebuilt_dtbo=false
   local has_prebuilt_vendor_boot=false
   local has_prebuilt_vendor=false
@@ -340,7 +424,7 @@ extract_blobs() {
   done < "$MANIFEST"
 
   if [[ "$DRY_RUN" == true ]]; then
-    log "[dry-run] Would stage prebuilt images (Image, boot.img, dtbo.img, vendor_boot.img, vendor.img, odm.img, vendor_dlkm.img, system_dlkm.img)"
+    log "[dry-run] Would stage prebuilt images (Image, dtb, boot.img, dtbo.img, vendor_boot.img, vendor.img, odm.img, vendor_dlkm.img, system_dlkm.img)"
     log "[dry-run] Would generate vendor makefiles under:"
     log "[dry-run]   $COMMON_VENDOR_DIR"
     log "[dry-run]   $MYRON_VENDOR_DIR"
@@ -350,11 +434,12 @@ extract_blobs() {
   # Stage complete Android 17 prebuilt hardware partition images when available.
   local prebuilt_stage="$SRC_DIR/prebuilt_images"
   if [[ -d "$prebuilt_stage" ]]; then
-    for img in Image boot.img dtbo.img vendor_boot.img vendor.img odm.img vendor_dlkm.img system_dlkm.img; do
+    for img in Image dtb boot.img dtbo.img vendor_boot.img vendor.img odm.img vendor_dlkm.img system_dlkm.img; do
       if [[ -f "$prebuilt_stage/$img" ]]; then
         mv -f "$prebuilt_stage/$img" "$MYRON_VENDOR_DIR/prebuilt/$img"
         case "$img" in
           Image) has_prebuilt_kernel=true ;;
+          dtb) has_prebuilt_dtb=true ;;
           dtbo.img) has_prebuilt_dtbo=true ;;
           vendor_boot.img) has_prebuilt_vendor_boot=true ;;
           vendor.img) has_prebuilt_vendor=true ;;
@@ -384,6 +469,7 @@ EOF
 # SPDX-License-Identifier: Apache-2.0
 EOF
   if [[ "$has_prebuilt_kernel" == true ]]; then
+    printf 'TARGET_NO_KERNEL := false\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
     printf 'TARGET_PREBUILT_KERNEL := vendor/xiaomi/myron/prebuilt/Image\n' >> "$MYRON_VENDOR_DIR/BoardConfigVendor.mk"
   fi
   if [[ "$has_prebuilt_dtbo" == true ]]; then
@@ -408,7 +494,7 @@ EOF
   log "Extraction complete: $found_count extracted, $missing_count missing."
   log "Generated: $COMMON_VENDOR_DIR/sm8850-common-vendor.mk (${#common_files[@]} reference files, prebuilt_vendor=$use_prebuilt_images)"
   log "Generated: $MYRON_VENDOR_DIR/myron-vendor.mk (${#myron_files[@]} reference files, prebuilt_vendor=$use_prebuilt_images)"
-  log "Prebuilt images: kernel=$has_prebuilt_kernel dtbo=$has_prebuilt_dtbo vendor_boot=$has_prebuilt_vendor_boot vendor=$has_prebuilt_vendor odm=$has_prebuilt_odm vendor_dlkm=$has_prebuilt_vendor_dlkm system_dlkm=$has_prebuilt_system_dlkm"
+  log "Prebuilt images: kernel=$has_prebuilt_kernel dtb=$has_prebuilt_dtb dtbo=$has_prebuilt_dtbo vendor_boot=$has_prebuilt_vendor_boot vendor=$has_prebuilt_vendor odm=$has_prebuilt_odm vendor_dlkm=$has_prebuilt_vendor_dlkm system_dlkm=$has_prebuilt_system_dlkm"
 }
 
 write_vendor_makefiles() {

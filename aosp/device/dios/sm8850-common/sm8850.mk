@@ -12,8 +12,7 @@ $(call inherit-product, frameworks/native/build/phone-xhdpi-6144-dalvik-heap.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/generic_ramdisk.mk)
 $(call inherit-product, packages/modules/Virtualization/apex/product_packages.mk)
 
-# Optional open QCOM platform definitions & extracted HyperOS vendor tree
-$(call inherit-product-if-exists, hardware/qcom-caf/common/common.mk)
+# Extracted HyperOS vendor tree (local, gitignored)
 $(call inherit-product-if-exists, vendor/xiaomi/sm8850-common/sm8850-common-vendor.mk)
 
 # Shipping API & Dynamic Partitions

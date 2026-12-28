@@ -66,7 +66,8 @@ BOARD_SYSTEM_EXTIMAGE_PARTITION_RESERVED_SIZE := 268435456
 BOARD_SYSTEMIMAGE_PARTITION_RESERVED_SIZE := 268435456
 endif
 
-# Prebuilt kernel / DTBO fallback from extracted HyperOS firmware (when present)
+# Prebuilt GKI 6.12 kernel / DTBO from extracted HyperOS firmware
+TARGET_NO_KERNEL := false
 ifneq ($(wildcard vendor/xiaomi/myron/prebuilt/Image),)
 TARGET_PREBUILT_KERNEL := vendor/xiaomi/myron/prebuilt/Image
 endif

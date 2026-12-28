@@ -35,6 +35,13 @@ pub fn apply_sysctls(sysroot: &Path, dry_run: bool) -> SysctlReport {
         }
     }
 
+    let mglru_path = sysroot.join("sys/kernel/mm/lru_gen/enabled");
+    if write_sysctl(&mglru_path, "7", dry_run) {
+        applied += 1;
+    } else {
+        skipped += 1;
+    }
+
     let avail_path = sysroot.join("proc/sys/net/ipv4/tcp_available_congestion_control");
     let bbr_supported = read_to_string_opt(&avail_path)
         .map(|s| s.split_whitespace().any(|tok| tok == "bbr"))
@@ -78,9 +85,12 @@ mod tests {
         let root = std::env::temp_dir().join(format!("diosd_sysctl_test_{nanos}"));
         let vm_dir = root.join("proc/sys/vm");
         let net_ipv4 = root.join("proc/sys/net/ipv4");
+        let mglru_dir = root.join("sys/kernel/mm/lru_gen");
         fs::create_dir_all(&vm_dir).expect("create vm dir");
         fs::create_dir_all(&net_ipv4).expect("create net dir");
+        fs::create_dir_all(&mglru_dir).expect("create mglru dir");
         fs::write(vm_dir.join("swappiness"), "60").expect("seed swappiness");
+        fs::write(mglru_dir.join("enabled"), "0").expect("seed mglru");
         fs::write(
             net_ipv4.join("tcp_available_congestion_control"),
             "cubic bbr",
@@ -89,10 +99,14 @@ mod tests {
         fs::write(net_ipv4.join("tcp_congestion_control"), "cubic").expect("seed tcp cc");
 
         let report = apply_sysctls(&root, false);
-        assert_eq!(report.applied, 2);
+        assert_eq!(report.applied, 3);
         assert_eq!(
             fs::read_to_string(vm_dir.join("swappiness")).expect("read swappiness"),
             "100"
+        );
+        assert_eq!(
+            fs::read_to_string(mglru_dir.join("enabled")).expect("read mglru"),
+            "7"
         );
         assert_eq!(
             fs::read_to_string(net_ipv4.join("tcp_congestion_control")).expect("read cc"),

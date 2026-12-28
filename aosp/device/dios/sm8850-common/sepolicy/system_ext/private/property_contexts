@@ -1,0 +1,10 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Clean-Room SM8850 property context labels.
+#
+
+ro.dios.npu.                        u:object_r:dios_sm8850_npu_prop:s0
+ro.vendor.qti.va_aosp.support       u:object_r:dios_sm8850_va_prop:s0 exact bool
+ro.vendor.qti.va_odm.support        u:object_r:dios_sm8850_va_prop:s0 exact bool

@@ -24,14 +24,21 @@ pub fn compute_zram_size_bytes(ram_total_mb: u32) -> u64 {
     half_bytes.clamp(ONE_GIB, EIGHT_GIB)
 }
 
-/// Selects `lz4` if advertised in `comp_algorithm`, otherwise `lzo-rle`.
+/// Selects `lz4` if advertised in `comp_algorithm`, else `zstd`, otherwise `lzo-rle`.
 pub fn select_algorithm(comp_algorithm_contents: Option<&str>) -> String {
     if let Some(content) = comp_algorithm_contents {
-        if content.split_whitespace().any(|tok| {
+        let mut has_zstd = false;
+        for tok in content.split_whitespace() {
             let clean = tok.trim_matches(|c| c == '[' || c == ']');
-            clean == "lz4"
-        }) {
-            return String::from("lz4");
+            if clean == "lz4" {
+                return String::from("lz4");
+            }
+            if clean == "zstd" {
+                has_zstd = true;
+            }
+        }
+        if has_zstd {
+            return String::from("zstd");
         }
     }
     String::from("lzo-rle")
@@ -146,8 +153,9 @@ mod tests {
     }
 
     #[test]
-    fn picks_lz4_when_supported() {
+    fn picks_lz4_then_zstd_then_lzo_rle() {
         assert_eq!(select_algorithm(Some("lzo [lzo-rle] lz4 zstd")), "lz4");
+        assert_eq!(select_algorithm(Some("lzo [lzo-rle] zstd")), "zstd");
         assert_eq!(select_algorithm(Some("[lzo-rle] lzo")), "lzo-rle");
         assert_eq!(select_algorithm(None), "lzo-rle");
     }

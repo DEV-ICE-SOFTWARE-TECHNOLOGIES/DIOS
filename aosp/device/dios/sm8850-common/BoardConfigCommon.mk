@@ -92,11 +92,8 @@ TARGET_RECOVERY_FSTAB := $(COMMON_PATH)/rootdir/etc/fstab.qcom
 # RIL
 ENABLE_VENDOR_RIL_SERVICE := true
 
-# SEPolicy (strict Enforcing; never permissive)
-ifneq ($(wildcard device/qcom/sepolicy_vndr/sm8850/SEPolicy.mk),)
-include device/qcom/sepolicy_vndr/sm8850/SEPolicy.mk
+# SEPolicy (strict Enforcing; 100% self-contained DIOS Clean-Room SM8850 policy)
 BOARD_VENDOR_SEPOLICY_DIRS += $(COMMON_PATH)/sepolicy/vendor
-endif
 SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(COMMON_PATH)/sepolicy/system_ext/private
 
 # Verified Boot (AVB2 RSA-4096; ready for avb_custom_key in Phase 5)
@@ -122,13 +119,6 @@ BOARD_AVB_VBMETA_SYSTEM_ROLLBACK_INDEX_LOCATION := 2
 # VINTF (API 36 / 202504 vendor interface level)
 DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE += \
     $(COMMON_PATH)/vintf/compatibility_matrix.sm8850.xml
-ifneq ($(wildcard hardware/qcom-caf/common/vendor_framework_compatibility_matrix.xml),)
-DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE += \
-    hardware/qcom-caf/common/vendor_framework_compatibility_matrix.xml
-endif
-ifneq ($(wildcard hardware/qcom-caf/common/compatibility_matrix_aidl.xml),)
-DEVICE_MATRIX_FILE := hardware/qcom-caf/common/compatibility_matrix_aidl.xml
-endif
 
 DEVICE_MANIFEST_SKUS := canoe
 DEVICE_MANIFEST_CANOE_FILES += \

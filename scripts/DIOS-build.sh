@@ -26,8 +26,6 @@ DEV_NAME=""
 DEV_SOC_COMMON=""
 DEV_DIR=""
 DEV_MANIFESTS=()
-DEV_KERNEL_OVERLAY=""
-DEV_KERNEL_REPO=""
 DEV_BUILD_TARGET=""
 DEV_VENDOR_CHECK_FILE=""
 DEV_EXTRACT_SCRIPT=""
@@ -48,7 +46,7 @@ Global Options:
 
 Commands:
   devices                   List all registered devices from devices.toml with manifest/vendor status
-  stage                     Mirror aosp/ overlay, sync device manifests & apply optional kernel patches
+  stage                     Mirror aosp/ overlay and sync optional device manifests
   init                      Initialize Clean AOSP checkout in aosp-src/ and stage DIOS modules
   sync                      Sync AOSP source tree and refresh DIOS module staging
   clean [--installclean|--rust]
@@ -164,8 +162,6 @@ out("DEV_LUNCH", d["lunch_target"])
 out("DEV_SOC_COMMON", d.get("soc_common", ""))
 out("DEV_DIR", d["device_dir"])
 out("DEV_MANIFESTS", " ".join(d.get("manifests", [])))
-out("DEV_KERNEL_OVERLAY", d.get("kernel_overlay", ""))
-out("DEV_KERNEL_REPO", d.get("kernel_repo", ""))
 out("DEV_BUILD_TARGET", d["build_target"])
 out("DEV_VENDOR_CHECK_FILE", d.get("vendor_check_file", ""))
 out("DEV_EXTRACT_SCRIPT", d.get("extract_script", ""))
@@ -181,8 +177,6 @@ PY
       DEV_SOC_COMMON) DEV_SOC_COMMON="$v" ;;
       DEV_DIR) DEV_DIR="$v" ;;
       DEV_MANIFESTS) manifests_str="$v" ;;
-      DEV_KERNEL_OVERLAY) DEV_KERNEL_OVERLAY="$v" ;;
-      DEV_KERNEL_REPO) DEV_KERNEL_REPO="$v" ;;
       DEV_BUILD_TARGET) DEV_BUILD_TARGET="$v" ;;
       DEV_VENDOR_CHECK_FILE) DEV_VENDOR_CHECK_FILE="$v" ;;
       DEV_EXTRACT_SCRIPT) DEV_EXTRACT_SCRIPT="$v" ;;
@@ -230,7 +224,7 @@ rows = []
 for dev_id, d in devices.items():
     manifests = d.get("manifests", [])
     if not manifests:
-        m_status = "N/A"
+        m_status = "Self-Contained (0 external repos)"
     elif all(os.path.isfile(os.path.join(root, m)) for m in manifests):
         m_status = f"OK ({len(manifests)})"
     else:
@@ -243,7 +237,7 @@ for dev_id, d in devices.items():
     elif os.path.isfile(os.path.join(aosp_dir, v_file)):
         v_status = "READY"
     else:
-        v_status = "MISSING"
+        v_status = "EXTRACT NEEDED"
 
     marker = "*" if dev_id == default_dev else " "
     rows.append((
@@ -286,18 +280,20 @@ stage_local_manifests() {
   fi
 
   mkdir -p "$dst_dir"
-  # Remove manifests not belonging to the currently staged device to prevent conflicts.
+  # Remove manifests not belonging to the currently staged device (or all when empty).
   local existing base keep
   for existing in "$dst_dir"/*.xml; do
     [[ -e "$existing" ]] || continue
     base="$(basename -- "$existing")"
     keep=false
-    for d in "${desired[@]}"; do
-      if [[ "$base" == "$d" ]]; then
-        keep=true
-        break
-      fi
-    done
+    if (( ${#desired[@]} > 0 )); then
+      for d in "${desired[@]}"; do
+        if [[ "$base" == "$d" ]]; then
+          keep=true
+          break
+        fi
+      done
+    fi
     if [[ "$keep" == false ]]; then
       rm -f "$existing"
     fi
@@ -305,30 +301,6 @@ stage_local_manifests() {
 
   for m in "${DEV_MANIFESTS[@]}"; do
     cp -f "$DIOS_ROOT/$m" "$dst_dir/$(basename -- "$m")"
-  done
-}
-
-apply_kernel_patches() {
-  [[ -n "$DEV_KERNEL_OVERLAY" && -n "$DEV_KERNEL_REPO" ]] || return 0
-  local patch_dir="$DIOS_ROOT/$DEV_KERNEL_OVERLAY/patches"
-  local kdir="$DIOS_ROOT/aosp-src/$DEV_KERNEL_REPO"
-  [[ -d "$patch_dir" && -d "$kdir/.git" || -L "$kdir/.git" ]] || return 0
-
-  local p
-  for p in "$patch_dir"/*.patch; do
-    [[ -f "$p" ]] || continue
-    if [[ "$DRY_RUN" == true ]]; then
-      log "[dry-run] Would apply kernel patch (if not applied): $p -> $kdir"
-      continue
-    fi
-    if git -C "$kdir" apply --reverse --check "$p" >/dev/null 2>&1; then
-      log "Kernel patch already applied: $(basename -- "$p")"
-    elif git -C "$kdir" apply --check "$p" >/dev/null 2>&1; then
-      log "Applying kernel patch: $(basename -- "$p")"
-      git -C "$kdir" apply "$p"
-    else
-      warn "Kernel patch failed applicability check: $(basename -- "$p")"
-    fi
   done
 }
 
@@ -384,7 +356,7 @@ link_dios_modules() {
 
   # Remove stale GSI/vendor paths moved or replaced to prevent Soong errors.
   local stale
-  for stale in "device/dios/gsi/fonts" "device/dios/gsi/overlays" "vendor/dios/Android.bp"; do
+  for stale in "device/dios/gsi/fonts" "device/dios/gsi/overlays" "vendor/dios/Android.bp" "vendor/dios/qti-compat"; do
     if [[ -e "$aosp_dir/$stale" || -L "$aosp_dir/$stale" ]]; then
       if [[ "$DRY_RUN" == true ]]; then
         log "[dry-run] Remove stale staged path: $aosp_dir/$stale"
@@ -400,7 +372,6 @@ link_dios_modules() {
   done
 
   stage_local_manifests
-  apply_kernel_patches
 
   local shell_so="$DIOS_ROOT/DIOS-UI/target/aarch64-linux-android/release/libdios_android.so"
   local shell_jni_dst="$aosp_dir/packages/apps/DIOSShell/jni/arm64-v8a/libdios_android.so"

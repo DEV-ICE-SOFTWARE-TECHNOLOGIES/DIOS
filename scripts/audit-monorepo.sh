@@ -28,7 +28,7 @@ check_blobs_and_sizes() {
   local blob_hits="" size_hits="" file sz
   while IFS= read -r -d '' file; do
     case "$file" in
-      *.apk|*.so|*.ko|*.jar|*.img|*.zip|*.xz|*.tgz|*.tar.gz|*.jks|*.keystore|*.pem|*.pk8|*.p12)
+      *.apk|*.so|*.ko|*.jar|*.img|*.dtb|*.zip|*.xz|*.tgz|*.tar.gz|*.jks|*.keystore|*.pem|*.pk8|*.p12)
         blob_hits="${blob_hits}  $file"$'\n'
         ;;
     esac
@@ -77,13 +77,19 @@ check_internal_leaks() {
   fi
 }
 
-# 3. Clean-AOSP-17 Lineage-Free Guard in vendor/dios and device/dios
-check_clean_aosp() {
-  if grep -rnI -i "lineage" aosp/vendor/dios/ aosp/device/dios/ >/dev/null 2>&1; then
+# 3. Zero-Third-Party-Repos Guard (Clean AOSP 17 + DIOS monorepo + local extract-files only)
+check_zero_third_party_repos() {
+  local pattern='lolipuru|LineageOS|K90PM|device/qcom/sepolicy|kernel/xiaomi|qcom-caf'
+  local hits=""
+  hits="$(grep -rnIE -i --exclude='audit-monorepo.sh' "$pattern" manifests/ devices.toml scripts/ aosp/ 2>/dev/null || true)"
+  if [[ -n "$hits" ]]; then
+    printf '%s\n' "$hits" >&2
+    fail "Forbidden third-party ROM/kernel repo reference detected"
+  elif grep -rnI -i "lineage" aosp/vendor/dios/ aosp/device/dios/ >/dev/null 2>&1; then
     grep -rnI -i "lineage" aosp/vendor/dios/ aosp/device/dios/ >&2 || true
-    fail "Forbidden third-party ROM reference found in aosp/vendor/dios/ or aosp/device/dios/"
+    fail "Forbidden 'lineage' reference found in aosp/vendor/dios/ or aosp/device/dios/"
   else
-    pass "Clean-AOSP-17 lineage-free guard (aosp/vendor/dios, aosp/device/dios)"
+    pass "Zero-Third-Party-Repos & lineage-free guard"
   fi
 }
 
@@ -123,10 +129,6 @@ for dev_id, d in devices.items():
         if not os.path.isfile(os.path.join(root, m)):
             sys.stderr.write(f"Device '{dev_id}' manifest missing: {m}\n")
             sys.exit(1)
-    ko = d.get("kernel_overlay", "")
-    if ko and not os.path.isdir(os.path.join(root, ko)):
-        sys.stderr.write(f"Device '{dev_id}' kernel_overlay missing: {ko}\n")
-        sys.exit(1)
     es = d.get("extract_script", "")
     if es and not os.path.isfile(os.path.join(root, es)):
         sys.stderr.write(f"Device '{dev_id}' extract_script missing: {es}\n")
@@ -199,7 +201,7 @@ check_shell() {
 
 check_blobs_and_sizes
 check_internal_leaks
-check_clean_aosp
+check_zero_third_party_repos
 check_devices_toml
 check_xml
 check_shell
