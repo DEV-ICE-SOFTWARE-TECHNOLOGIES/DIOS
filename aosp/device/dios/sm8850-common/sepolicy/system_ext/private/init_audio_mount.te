@@ -1,0 +1,9 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Allow init to bind-mount stock /vendor/etc/audio/audio_module_config_primary.xml
+# over ODM's proprietary audio config on post-fs (strict Enforcing).
+#
+
+allow init vendor_configs_file:file mounton;

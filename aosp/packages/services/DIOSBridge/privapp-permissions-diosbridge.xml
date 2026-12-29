@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <permissions>
     <privapp-permissions package="org.dios.bridge">
+        <permission name="org.dios.permission.AURAD_IPC" />
         <permission name="android.permission.STATUS_BAR_SERVICE" />
         <permission name="android.permission.INTERNAL_SYSTEM_WINDOW" />
         <permission name="android.permission.CONTROL_KEYGUARD" />

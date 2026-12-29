@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+    SPDX-License-Identifier: Apache-2.0
+-->
+<permissions>
+    <!-- Dedicated system_ext reserved GID (AID_SYSTEM_EXT_RESERVED_START = 7500)
+         granted exclusively to platform-signed DIOS apps holding org.dios.permission.AURAD_IPC
+         for 0660 /dev/socket/aurad IPC access (never 0666, never system GID 1000). -->
+    <permission name="org.dios.permission.AURAD_IPC">
+        <group gid="7500" />
+    </permission>
+</permissions>

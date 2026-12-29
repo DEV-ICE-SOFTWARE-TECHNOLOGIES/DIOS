@@ -9,5 +9,6 @@
     <overlay
         android:isStatic="true"
         android:priority="700"
+        android:targetName="NfcCustomization"
         android:targetPackage="com.android.nfc" />
 </manifest>

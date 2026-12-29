@@ -10,3 +10,11 @@ prebuilt_etc {
     sub_dir: "init",
     system_ext_specific: true,
 }
+
+prebuilt_etc {
+    name: "dios_init.myron.audio.rc",
+    filename: "init.dios.myron.audio.rc",
+    src: "etc/init.dios.myron.audio.rc",
+    sub_dir: "init",
+    system_ext_specific: true,
+}

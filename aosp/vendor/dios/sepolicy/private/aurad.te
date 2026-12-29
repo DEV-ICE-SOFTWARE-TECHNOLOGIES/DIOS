@@ -51,8 +51,8 @@ allow aurad sysfs_thermal:file r_file_perms;
 allow aurad input_device:dir r_dir_perms;
 allow aurad input_device:chr_file r_file_perms;
 
-# Scoped IPC clients (DIOSBridge / DIOSShell in priv_app / platform_app; never untrusted_app)
+# Scoped IPC clients (DIOSBridge / DIOSShell in priv_app / platform_app_all; never untrusted_app)
 allow priv_app aurad:unix_stream_socket connectto;
 allow priv_app aurad_socket:sock_file write;
-allow platform_app aurad:unix_stream_socket connectto;
-allow platform_app aurad_socket:sock_file write;
+allow platform_app_all aurad:unix_stream_socket connectto;
+allow platform_app_all aurad_socket:sock_file write;

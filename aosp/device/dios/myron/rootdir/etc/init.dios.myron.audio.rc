@@ -1,0 +1,12 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Bind-mount stock Qualcomm /vendor/etc/audio/audio_module_config_primary.xml
+# over Xiaomi's ODM override (which adds proprietary connection="multiroute"
+# and audio/vnd.mi.mihc rejected by Clean AOSP 17 AidlConversionCppNdk).
+# Runs on post-fs before class_start hal launches vendor.audio-hal-aidl.
+#
+
+on post-fs
+    mount none /vendor/etc/audio/audio_module_config_primary.xml /odm/etc/audio/audio_module_config_primary.xml bind rec

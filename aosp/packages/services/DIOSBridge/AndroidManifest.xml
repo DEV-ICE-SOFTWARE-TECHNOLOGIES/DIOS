@@ -10,6 +10,11 @@
         android:minSdkVersion="31"
         android:targetSdkVersion="35" />
 
+    <permission
+        android:name="org.dios.permission.AURAD_IPC"
+        android:protectionLevel="signature|privileged" />
+
+    <uses-permission android:name="org.dios.permission.AURAD_IPC" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />

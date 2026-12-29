@@ -35,11 +35,19 @@ cc_prebuilt_binary {
     overrides: ["diosd"],
     srcs: ["prebuilt/aura-arm64"],
     init_rc: ["init.aurad.rc"],
+    required: ["dios-aurad-permissions.xml"],
     strip: {
         none: true,
     },
     check_elf_files: false,
     compile_multilib: "64",
+}
+
+prebuilt_etc {
+    name: "dios-aurad-permissions.xml",
+    src: "dios-aurad-permissions.xml",
+    sub_dir: "permissions",
+    system_ext_specific: true,
 }
 
 prebuilt_etc {

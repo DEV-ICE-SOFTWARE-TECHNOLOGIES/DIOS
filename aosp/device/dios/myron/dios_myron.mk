@@ -55,6 +55,7 @@ PRODUCT_PACKAGES += \
     DIOSFrameworksResMyron \
     DIOSNfcOverlayMyron \
     DIOSWifiOverlayMyron \
+    dios_init.myron.audio.rc \
     dios_init.myron.nfc.rc
 
 # Device hardware properties (POCO F8 Ultra: 1200x2608 @ 480dpi, 120 Hz LTPO, Ultrasonic UDFPS)
