@@ -39,6 +39,11 @@ DEV_DEFAULT_GAPPS=""
 DEV_AURA_ENGINE="true"
 DEV_AURA_RECOVERY_MODE="stock-hijack"
 DEV_AVB_LOCK_MODE="none"
+DEV_SOC_PLATFORM=""
+DEV_RECOVERY_PARTITION="recovery"
+DEV_ANDROID_API="37"
+DEV_DEFAULT_GAPPS_PROFILE="vanilla"
+DEV_HAS_NATIVE_BUILD="false"
 
 usage() {
   cat <<'EOF'
@@ -66,9 +71,15 @@ Commands:
   build [--dev] [target...] Run Soong build (default from devices.toml; USE_CCACHE=0, -j20, GOMEMLIMIT=18GiB, -Xmx4g);
                             --dev sets WITH_DEXPREOPT=false for fast dev builds
                             (component fast-build: DIOSBridge DIOSShell diosd DIOSFallbackThemeOverlay with -j32, -Xmx4g)
-  package [--input <path>] [--output-dir <dir>]
-                            otapackage devices: copy OTA ZIP -> out/releases/DIOS-<device>-*.zip + SHA-256
-                            systemimage devices: simg2img -> xz -T0 -9e + SHA-256
+  package [--input <path>] [--output-dir <dir>] [--recovery-img <path>] [--version <ver>] [--release-tag <tag>]
+          [--signing-key <path>] [--gapps-pubkey <hex>] [--with-offline-gapps <zip>] [--offline-profile <id>]
+          [--aura-bin <path>] [--legacy-package]
+                            otapackage devices: Zstd-chunk (<=1.5 GiB), convert aura-recovery, Ed25519-sign manifest
+                            (--legacy-package preserves raw OTA copy; systemimage devices: simg2img -> xz -T0 -9e)
+  publish [--release-dir <dir>] [--releases-repo <owner/repo>] [--releases-checkout <dir>] [--tag <tag>]
+          [--signing-key <path>] [--gapps-pubkey <hex>]
+                            Verify packaged release assets, upload to DIOS-Releases via gh, update & sign index
+                            (ALWAYS pass --dry-run until Multi-GB upload is approved)
   dsu [--input <img>]       Fast-compress GSI system.img (.img.gz), push via adb & launch Android DSU installer
   deploy [--image <path>] [--slot <a|b|current>] [--reboot-bootloader] [--wipe]
                             Flash built/packaged image via fastboot (manual invocation only)
@@ -187,6 +198,11 @@ out("DEV_DEFAULT_GAPPS", d.get("default_gapps", "none"))
 out("DEV_AURA_ENGINE", "true" if d.get("aura_engine", True) else "false")
 out("DEV_AURA_RECOVERY_MODE", d.get("aura_recovery_mode", "stock-hijack"))
 out("DEV_AVB_LOCK_MODE", d.get("avb_lock_mode", "none"))
+out("DEV_SOC_PLATFORM", d.get("soc_platform", d.get("soc", "")))
+out("DEV_RECOVERY_PARTITION", d.get("recovery_partition", "recovery"))
+out("DEV_ANDROID_API", d.get("android_api", 37))
+out("DEV_DEFAULT_GAPPS_PROFILE", d.get("default_gapps_profile", "vanilla"))
+out("DEV_HAS_NATIVE_BUILD", "true" if d.get("has_native_build", False) else "false")
 PY
   )" || die "Failed to load device '$DIOS_DEVICE' from $DEVICES_TOML"
 
@@ -209,6 +225,11 @@ PY
       DEV_AURA_ENGINE) DEV_AURA_ENGINE="$v" ;;
       DEV_AURA_RECOVERY_MODE) DEV_AURA_RECOVERY_MODE="$v" ;;
       DEV_AVB_LOCK_MODE) DEV_AVB_LOCK_MODE="$v" ;;
+      DEV_SOC_PLATFORM) DEV_SOC_PLATFORM="$v" ;;
+      DEV_RECOVERY_PARTITION) DEV_RECOVERY_PARTITION="$v" ;;
+      DEV_ANDROID_API) DEV_ANDROID_API="$v" ;;
+      DEV_DEFAULT_GAPPS_PROFILE) DEV_DEFAULT_GAPPS_PROFILE="$v" ;;
+      DEV_HAS_NATIVE_BUILD) DEV_HAS_NATIVE_BUILD="$v" ;;
     esac
   done <<< "$parsed"
 
@@ -820,6 +841,23 @@ is_sparse_image() {
   [[ "$magic" == "3aff26ed" ]]
 }
 
+resolve_aura_host_bin() {
+  local explicit="${1:-}"
+  if [[ -n "$explicit" ]]; then
+    printf '%s\n' "$explicit"
+    return 0
+  fi
+  local aura_root="$AURA_SIBLING_DIR"
+  [[ "$aura_root" == /* ]] || aura_root="$DIOS_ROOT/$aura_root"
+  if [[ -x "$aura_root/target/release/aura" ]]; then
+    printf '%s\n' "$aura_root/target/release/aura"
+  elif [[ -x "$aura_root/target/debug/aura" ]]; then
+    printf '%s\n' "$aura_root/target/debug/aura"
+  else
+    printf '%s\n' "$aura_root/target/release/aura"
+  fi
+}
+
 cmd_package() {
   maybe_delegate_container
 
@@ -831,6 +869,8 @@ cmd_package() {
   if [[ "$out_dir" != /* ]]; then
     out_dir="$DIOS_ROOT/$out_dir"
   fi
+  local recovery_img="" version="" release_tag="" signing_key="" gapps_pubkey=""
+  local with_offline_gapps="" offline_profile="" aura_bin="" legacy_package=false
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -844,6 +884,50 @@ cmd_package() {
         out_dir="$2"
         shift 2
         ;;
+      --recovery-img)
+        [[ $# -ge 2 ]] || die "--recovery-img requires a path"
+        recovery_img="$2"
+        shift 2
+        ;;
+      --version)
+        [[ $# -ge 2 ]] || die "--version requires a value"
+        version="$2"
+        shift 2
+        ;;
+      --release-tag)
+        [[ $# -ge 2 ]] || die "--release-tag requires a value"
+        release_tag="$2"
+        shift 2
+        ;;
+      --signing-key)
+        [[ $# -ge 2 ]] || die "--signing-key requires a path"
+        signing_key="$2"
+        shift 2
+        ;;
+      --gapps-pubkey)
+        [[ $# -ge 2 ]] || die "--gapps-pubkey requires 64-hex public key"
+        gapps_pubkey="$2"
+        shift 2
+        ;;
+      --with-offline-gapps)
+        [[ $# -ge 2 ]] || die "--with-offline-gapps requires a ZIP path"
+        with_offline_gapps="$2"
+        shift 2
+        ;;
+      --offline-profile)
+        [[ $# -ge 2 ]] || die "--offline-profile requires a profile id"
+        offline_profile="$2"
+        shift 2
+        ;;
+      --aura-bin)
+        [[ $# -ge 2 ]] || die "--aura-bin requires a binary path"
+        aura_bin="$2"
+        shift 2
+        ;;
+      --legacy-package)
+        legacy_package=true
+        shift
+        ;;
       *)
         die "Unknown package option: $1"
         ;;
@@ -853,6 +937,89 @@ cmd_package() {
   local stamp artifact_base raw_img out_xz out_zip
   stamp="$(date +%Y%m%d-%H%M%S)"
   artifact_base="DIOS-${DIOS_DEVICE}-${stamp}"
+
+  if [[ "$DEV_BUILD_TARGET" == "otapackage" && "$legacy_package" == false ]]; then
+    local date_tag packager ota_zip product_out converted_rec src_rec aura_host
+    date_tag="$(date -u +%Y%m%d)"
+    version="${version:-17.0-${date_tag}-BETA}"
+    release_tag="${release_tag:-${DIOS_DEVICE}-${date_tag}}"
+    packager="$DIOS_ROOT/scripts/package-release.py"
+    [[ -f "$packager" ]] || die "Missing packager script: $packager"
+    product_out="$DIOS_ROOT/aosp-src/out/target/product/$DIOS_DEVICE"
+
+    if [[ -f "$input_img" && "$input_img" == *.zip ]]; then
+      ota_zip="$input_img"
+    else
+      ota_zip="$(find "$product_out" -maxdepth 1 -name "${product}-ota*.zip" -printf '%T@ %p\n' 2>/dev/null | sort -nr | head -n 1 | cut -d' ' -f2- || true)"
+      ota_zip="${ota_zip:-$product_out/${product}-ota.zip}"
+    fi
+
+    converted_rec="$out_dir/aura-recovery-${DIOS_DEVICE}.img"
+    src_rec="$recovery_img"
+    if [[ -z "$src_rec" ]]; then
+      if [[ -f "$product_out/${DEV_RECOVERY_PARTITION}.img" ]]; then
+        src_rec="$product_out/${DEV_RECOVERY_PARTITION}.img"
+      elif [[ -f "$product_out/recovery.img" ]]; then
+        src_rec="$product_out/recovery.img"
+      elif [[ -f "$product_out/vendor_boot.img" ]]; then
+        src_rec="$product_out/vendor_boot.img"
+      fi
+    fi
+
+    aura_host="$(resolve_aura_host_bin "$aura_bin")"
+    local pkg_args=(
+      "$packager" package
+      --devices-toml "$DEVICES_TOML"
+      --device "$DIOS_DEVICE"
+      --input "$ota_zip"
+      --recovery-img "${src_rec:-$converted_rec}"
+      --output-dir "$out_dir"
+      --version "$version"
+      --release-tag "$release_tag"
+    )
+    [[ -n "$signing_key" ]] && pkg_args+=(--signing-key "$signing_key")
+    [[ -n "$gapps_pubkey" ]] && pkg_args+=(--gapps-pubkey "$gapps_pubkey")
+    [[ -n "$with_offline_gapps" ]] && pkg_args+=(--with-offline-gapps "$with_offline_gapps")
+    [[ -n "$offline_profile" ]] && pkg_args+=(--offline-profile "$offline_profile")
+    [[ -n "$aura_bin" ]] && pkg_args+=(--aura-bin "$aura_bin")
+
+    if [[ "$DRY_RUN" == true ]]; then
+      log "[dry-run] Device profile: $DIOS_DEVICE (soc=$DEV_SOC_PLATFORM api=$DEV_ANDROID_API rec_part=$DEV_RECOVERY_PARTITION gapps=$DEV_DEFAULT_GAPPS_PROFILE native=$DEV_HAS_NATIVE_BUILD)"
+      log "[dry-run] Convert recovery image: $aura_host recovery convert ${src_rec:-<missing-stock-recovery.img>} --mode stock --out $converted_rec"
+      log "[dry-run] python3 ${pkg_args[*]}"
+      python3 "${pkg_args[@]}" --dry-run
+      return 0
+    fi
+
+    [[ -f "$ota_zip" ]] || die "OTA ZIP not found: $ota_zip (run 'DIOS-build.sh --device $DIOS_DEVICE build' first)."
+    mkdir -p "$out_dir"
+    if [[ -z "$recovery_img" ]]; then
+      [[ -n "$src_rec" && -f "$src_rec" ]] || die "Stock recovery/vendor_boot image not found in $product_out (pass --recovery-img)."
+      [[ -x "$aura_host" ]] || die "AURA host binary not found: $aura_host (pass --aura-bin)."
+      log "Converting $src_rec -> $converted_rec via $aura_host..."
+      "$aura_host" recovery convert "$src_rec" --mode stock --out "$converted_rec"
+      pkg_args=(
+        "$packager" package
+        --devices-toml "$DEVICES_TOML"
+        --device "$DIOS_DEVICE"
+        --input "$ota_zip"
+        --recovery-img "$converted_rec"
+        --output-dir "$out_dir"
+        --version "$version"
+        --release-tag "$release_tag"
+      )
+      [[ -n "$signing_key" ]] && pkg_args+=(--signing-key "$signing_key")
+      [[ -n "$gapps_pubkey" ]] && pkg_args+=(--gapps-pubkey "$gapps_pubkey")
+      [[ -n "$with_offline_gapps" ]] && pkg_args+=(--with-offline-gapps "$with_offline_gapps")
+      [[ -n "$offline_profile" ]] && pkg_args+=(--offline-profile "$offline_profile")
+      [[ -n "$aura_bin" ]] && pkg_args+=(--aura-bin "$aura_bin")
+    fi
+
+    python3 "${pkg_args[@]}"
+    export_avb_pkmd "$out_dir" "$artifact_base"
+    log "Packaged DIOS-Releases bundle in: $out_dir"
+    return 0
+  fi
 
   if [[ "$DEV_BUILD_TARGET" == "otapackage" ]]; then
     local ota_zip=""
@@ -909,6 +1076,140 @@ cmd_package() {
 
   (cd "$out_dir" && sha256sum "${artifact_base}.img.xz" > "${artifact_base}.img.xz.sha256")
   log "Packaged release: $out_xz"
+}
+
+cmd_publish() {
+  local release_dir="$DIOS_RELEASE_DIR"
+  if [[ "$release_dir" != /* ]]; then
+    release_dir="$DIOS_ROOT/$release_dir"
+  fi
+  local releases_repo="DEV-ICE-SOFTWARE-TECHNOLOGIES/DIOS-Releases"
+  local releases_checkout="$HOME/DIOS-Releases"
+  local release_tag="" signing_key="" gapps_pubkey=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --release-dir)
+        [[ $# -ge 2 ]] || die "--release-dir requires a path"
+        release_dir="$2"
+        shift 2
+        ;;
+      --releases-repo)
+        [[ $# -ge 2 ]] || die "--releases-repo requires owner/repo"
+        releases_repo="$2"
+        shift 2
+        ;;
+      --releases-checkout)
+        [[ $# -ge 2 ]] || die "--releases-checkout requires a directory"
+        releases_checkout="$2"
+        shift 2
+        ;;
+      --tag)
+        [[ $# -ge 2 ]] || die "--tag requires a release tag"
+        release_tag="$2"
+        shift 2
+        ;;
+      --signing-key)
+        [[ $# -ge 2 ]] || die "--signing-key requires a path"
+        signing_key="$2"
+        shift 2
+        ;;
+      --gapps-pubkey)
+        [[ $# -ge 2 ]] || die "--gapps-pubkey requires 64-hex public key"
+        gapps_pubkey="$2"
+        shift 2
+        ;;
+      *)
+        die "Unknown publish option: $1"
+        ;;
+    esac
+  done
+
+  local packager="$DIOS_ROOT/scripts/package-release.py"
+  [[ -f "$packager" ]] || die "Missing packager script: $packager"
+  local summary="$release_dir/release-summary.json"
+  local index_path="$releases_checkout/catalog/devices-index.json"
+  local index_sig="$releases_checkout/catalog/devices-index.json.sig"
+  local schema_path="$releases_checkout/catalog/schema.json"
+  local pubkey_file="$releases_checkout/catalog/release-pubkey.hex"
+
+  if [[ "$DRY_RUN" == true ]]; then
+    local tag_preview="${release_tag:-${DIOS_DEVICE}-$(date -u +%Y%m%d)}"
+    local assets_preview="aura-recovery-${DIOS_DEVICE}.img dios-${DIOS_DEVICE}-manifest.toml dios-${DIOS_DEVICE}-manifest.toml.sig dios-${DIOS_DEVICE}-payload.part*.zst"
+    if [[ -f "$summary" ]]; then
+      tag_preview="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device_entry"]["latest"]["release_tag"])' "$summary")"
+      assets_preview="$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))["publish_assets"]))' "$summary")"
+    fi
+    log "[dry-run] Verify release-summary.json, Ed25519 manifest signature, chunk sizes < 2 GiB, and exclude *-Offline.aura.zip"
+    log "[dry-run] gh release create $tag_preview --repo $releases_repo --title 'DIOS $DIOS_DEVICE ($tag_preview)' --notes 'Signed DIOS release for $DIOS_DEVICE (GApps fetched dynamically from AURA-GApps).' $assets_preview"
+    log "[dry-run] python3 $packager update-index --index $index_path --sig $index_sig --schema $schema_path --summary $summary${signing_key:+ --signing-key $signing_key}${gapps_pubkey:+ --gapps-pubkey $gapps_pubkey}"
+    log "[dry-run] git -C $releases_checkout add catalog/devices-index.json catalog/devices-index.json.sig"
+    log "[dry-run] git -C $releases_checkout commit -m 'chore(catalog): publish $tag_preview' && git -C $releases_checkout push"
+    return 0
+  fi
+
+  [[ -f "$summary" ]] || die "Missing release-summary.json in $release_dir (run 'DIOS-build.sh --device $DIOS_DEVICE package' first)."
+  [[ -d "$releases_checkout/.git" ]] || die "Missing DIOS-Releases checkout at $releases_checkout"
+  command -v gh >/dev/null 2>&1 || die "gh CLI is required for publish."
+
+  local asset_list=() tag_resolved="" manifest_asset="" manifest_sig_asset=""
+  tag_resolved="$(python3 - "$summary" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1], encoding="utf-8"))
+assets = s.get("publish_assets", [])
+for a in assets:
+    if "offline" in a.lower():
+        sys.stderr.write(f"Refusing to publish offline GApps bundle: {a}\n")
+        sys.exit(2)
+print(s["device_entry"]["latest"]["release_tag"])
+PY
+)"
+  release_tag="${release_tag:-$tag_resolved}"
+  manifest_asset="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device_entry"]["latest"]["manifest_asset"])' "$summary")"
+  manifest_sig_asset="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device_entry"]["latest"]["manifest_sig_asset"])' "$summary")"
+
+  while IFS= read -r rel_name; do
+    [[ -z "$rel_name" ]] && continue
+    local abs_asset="$release_dir/$rel_name"
+    [[ -f "$abs_asset" ]] || die "Missing release asset: $abs_asset"
+    local sz
+    sz="$(stat -c%s "$abs_asset")"
+    if (( sz <= 0 || sz >= 2147483648 )); then
+      die "Asset $rel_name size $sz bytes exceeds GitHub's 2 GiB limit."
+    fi
+    asset_list+=("$abs_asset")
+  done < <(python3 -c 'import json,sys; [print(a) for a in json.load(open(sys.argv[1]))["publish_assets"]]' "$summary")
+
+  python3 "$packager" verify \
+    --index "$index_path" \
+    --sig "$index_sig" \
+    --schema "$schema_path" \
+    --pubkey-file "$pubkey_file" \
+    --manifest "$release_dir/$manifest_asset" \
+    --manifest-sig "$release_dir/$manifest_sig_asset"
+
+  log "Uploading ${#asset_list[@]} asset(s) to $releases_repo ($release_tag)..."
+  gh release create "$release_tag" \
+    --repo "$releases_repo" \
+    --title "DIOS ${DIOS_DEVICE} (${release_tag})" \
+    --notes "Signed DIOS release for ${DIOS_DEVICE}. Dynamic AURA-GApps are fetched directly from DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA-GApps." \
+    "${asset_list[@]}"
+
+  local idx_args=(
+    "$packager" update-index
+    --index "$index_path"
+    --sig "$index_sig"
+    --schema "$schema_path"
+    --summary "$summary"
+  )
+  [[ -n "$signing_key" ]] && idx_args+=(--signing-key "$signing_key")
+  [[ -n "$gapps_pubkey" ]] && idx_args+=(--gapps-pubkey "$gapps_pubkey")
+  python3 "${idx_args[@]}"
+
+  git -C "$releases_checkout" add catalog/devices-index.json catalog/devices-index.json.sig
+  git -C "$releases_checkout" commit -m "chore(catalog): publish ${release_tag}"
+  git -C "$releases_checkout" push
+  log "Published $release_tag and updated signed devices-index.json."
 }
 
 export_avb_pkmd() {
@@ -1242,6 +1543,9 @@ case "$COMMAND" in
     ;;
   package)
     cmd_package "$@"
+    ;;
+  publish)
+    cmd_publish "$@"
     ;;
   dsu)
     cmd_dsu "$@"

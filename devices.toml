@@ -27,6 +27,13 @@ default_gapps = "none"
 aura_engine = true
 aura_recovery_mode = "native"
 avb_lock_mode = "orange-unlocked"
+match_vendor_devices = ["myron"]
+fastboot_products = ["myron"]
+soc_platform = "sm8850"
+recovery_partition = "recovery"
+android_api = 37
+default_gapps_profile = "profile_dios_snapdragon"
+has_native_build = true
 
 [devices.gsi]
 name = "DIOS Generic System Image (ARM64)"
@@ -44,3 +51,10 @@ default_gapps = "none"
 aura_engine = true
 aura_recovery_mode = "stock-hijack"
 avb_lock_mode = "none"
+match_vendor_devices = []
+fastboot_products = []
+soc_platform = "generic"
+recovery_partition = "recovery"
+android_api = 37
+default_gapps_profile = "vanilla"
+has_native_build = false
