@@ -1,0 +1,3 @@
+/system_ext/bin/aurad    u:object_r:aurad_exec:s0
+/dev/socket/aurad        u:object_r:aurad_socket:s0
+/metadata/aura(/.*)?     u:object_r:aura_metadata_file:s0

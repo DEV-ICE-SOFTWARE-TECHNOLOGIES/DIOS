@@ -1,0 +1,18 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Unified AURA System Engine daemon (aurad) — replaces legacy diosd.
+# Exposes /dev/socket/aurad with SO_PEERCRED + SO_PEERSEC role enforcement.
+#
+
+on post-fs-data
+    mkdir /metadata/aura 0755 root system
+    restorecon_recursive /metadata/aura
+
+service aurad /system_ext/bin/aurad daemon
+    class main
+    user root
+    group root system input
+    socket aurad stream 0660 root system
+    seclabel u:r:aurad:s0

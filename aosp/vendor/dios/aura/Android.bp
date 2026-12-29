@@ -1,0 +1,49 @@
+//
+// SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// AURA Engine-unter-OS Soong integration (zero-blob: prebuilt/ is staged by
+// scripts/DIOS-build.sh stage directly into aosp-src/vendor/dios/aura/prebuilt/).
+//
+
+cc_prebuilt_binary {
+    name: "aura_recovery_bin",
+    stem: "recovery",
+    recovery: true,
+    overrides: ["recovery"],
+    srcs: ["prebuilt/aura-recovery"],
+    strip: {
+        none: true,
+    },
+    check_elf_files: false,
+    compile_multilib: "64",
+}
+
+cc_prebuilt_binary {
+    name: "aurad",
+    system_ext_specific: true,
+    overrides: ["diosd"],
+    srcs: ["prebuilt/aura-arm64"],
+    init_rc: ["init.aurad.rc"],
+    strip: {
+        none: true,
+    },
+    check_elf_files: false,
+    compile_multilib: "64",
+}
+
+prebuilt_etc {
+    name: "aura_seamless_pubkey",
+    recovery: true,
+    sub_dir: "aura",
+    filename: "seamless.pub",
+    src: "prebuilt/seamless.pub",
+}
+
+prebuilt_etc {
+    name: "aura_device_quirks",
+    recovery: true,
+    sub_dir: "aura",
+    filename: "device-quirks.toml",
+    src: "prebuilt/device-quirks.toml",
+}

@@ -1,0 +1,50 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Unified AURA System Engine daemon (aurad) — strict Enforcing SELinux policy.
+# Never mark aurad permissive and never grant access to untrusted_app.
+#
+
+type aurad, domain, coredomain;
+type aurad_exec, system_file_type, exec_type, file_type;
+type aurad_socket, file_type, coredomain_socket, mlstrustedobject;
+type aura_metadata_file, file_type;
+
+init_daemon_domain(aurad)
+
+# Unix domain socket IPC (/dev/socket/aurad)
+allow aurad aurad_socket:sock_file { create setattr unlink write getattr };
+allow aurad self:unix_stream_socket create_stream_socket_perms;
+
+# /metadata/aura/theme.toml and Seamless metadata sync
+allow aurad metadata_file:dir search;
+allow aurad aura_metadata_file:dir create_dir_perms;
+allow aurad aura_metadata_file:file create_file_perms;
+
+# Proc & sysfs capability probing and safe runtime telemetry
+allow aurad proc_meminfo:file r_file_perms;
+allow aurad proc_stat:file r_file_perms;
+allow aurad proc_swaps:file r_file_perms;
+allow aurad proc_cpuinfo:file r_file_perms;
+allow aurad proc_dirty:file r_file_perms;
+allow aurad proc_page_cluster:file r_file_perms;
+allow aurad proc_net:file r_file_perms;
+allow aurad sysfs:dir r_dir_perms;
+allow aurad sysfs_zram:dir r_dir_perms;
+allow aurad sysfs_zram:file rw_file_perms;
+allow aurad sysfs_lru_gen_enabled:file rw_file_perms;
+allow aurad sysfs_batteryinfo:dir r_dir_perms;
+allow aurad sysfs_batteryinfo:file r_file_perms;
+allow aurad sysfs_thermal:dir r_dir_perms;
+allow aurad sysfs_thermal:file r_file_perms;
+
+# Power/hardware input event watcher
+allow aurad input_device:dir r_dir_perms;
+allow aurad input_device:chr_file r_file_perms;
+
+# Scoped IPC clients (DIOSBridge / DIOSShell in priv_app / platform_app; never untrusted_app)
+allow priv_app aurad:unix_stream_socket connectto;
+allow priv_app aurad_socket:sock_file write;
+allow platform_app aurad:unix_stream_socket connectto;
+allow platform_app aurad_socket:sock_file write;

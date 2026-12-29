@@ -10,6 +10,7 @@ $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit_only.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
 
 # Shared SM8850 platform, DIOS Core, Pixel/Snapdragon AI seam, and AURA-GApps hook
+WITH_AURA_RECOVERY ?= true
 $(call inherit-product, device/dios/sm8850-common/sm8850.mk)
 $(call inherit-product, vendor/dios/config/common.mk)
 $(call inherit-product, vendor/dios/config/pixel_ai_snapdragon.mk)

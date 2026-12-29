@@ -5,10 +5,11 @@ target/
 .ccache/
 local.cfg
 
-# Nested Rust target directories & staged JNI outputs
+# Nested Rust target directories, staged JNI outputs & AURA prebuilts
 DIOS-UI/target/
 aosp/packages/services/DIOSDaemon/target/
 aosp/packages/apps/DIOSShell/jni/
+aosp/vendor/dios/aura/prebuilt/
 
 # Proprietary blobs, images, archives & signing material (never commit to Git)
 *.apk
