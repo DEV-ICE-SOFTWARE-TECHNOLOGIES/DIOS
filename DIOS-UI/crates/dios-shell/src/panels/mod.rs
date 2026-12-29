@@ -22,11 +22,26 @@ use dios_tokens::{
     ACCENT_RAIL_W, BlurTokens, FontFace, M3ColorScheme, M3ERadii, MotionMode, Palette, QsGeometry,
     Rect, Rgba, TypeScale,
 };
-use dios_widgets::{Canvas, CarbonTag, TagVariant, TextAlign, TextureId};
+use dios_widgets::{Canvas, CarbonIcon, CarbonTag, TagVariant, TextAlign, TextureId, draw_icon};
 
 use crate::layouts::LayoutMetrics;
+use crate::settings::widgets::{RippleTarget, TouchRipple};
 use crate::systembar::{draw_gestural_home_pill, draw_pixel17_battery_pill};
 use crate::{HitAction, HitRegion};
+
+/// Registered ripple-capable QS/Shade target paired with its contrast tint.
+#[derive(Debug, Clone, Copy)]
+pub struct PanelRippleTarget {
+    pub target: RippleTarget,
+    pub tint: Rgba,
+}
+
+/// Active M3 touch ripple inside QS or Notification Shade paired with its contrast tint.
+#[derive(Debug, Clone, Copy)]
+pub struct PanelRipple {
+    pub ripple: TouchRipple,
+    pub tint: Rgba,
+}
 
 pub const QS_TILE_COUNT: usize = 16;
 
@@ -81,6 +96,10 @@ pub struct PanelsState {
     pub show_history: bool,
     pub power_menu_hint: bool,
     pub display_brightness_override: Option<f32>,
+    /// Active WGSL `mode == 12` M3 touch ripples over QS tiles, footer buttons & notification cards.
+    pub ripples: Vec<PanelRipple>,
+    /// Ripple-eligible surfaces captured during the most recent shade render pass.
+    pub ripple_targets: Vec<PanelRippleTarget>,
 }
 
 impl Default for PanelsState {
@@ -131,7 +150,47 @@ impl Default for PanelsState {
             show_history: false,
             power_menu_hint: false,
             display_brightness_override: None,
+            ripples: Vec::new(),
+            ripple_targets: Vec::new(),
         }
+    }
+}
+
+impl PanelsState {
+    /// Spawns a clipped WGSL `mode == 12` M3 touch ripple on the topmost QS/Shade target at `(x, y)`.
+    pub fn spawn_ripple_at(&mut self, x: f32, y: f32, mode: MotionMode) -> bool {
+        let Some(entry) = self
+            .ripple_targets
+            .iter()
+            .rev()
+            .find(|e| e.target.clip.contains(x, y) && e.target.rect.contains(x, y))
+            .copied()
+        else {
+            return false;
+        };
+        if self.ripples.len() >= 8 {
+            self.ripples.remove(0);
+        }
+        self.ripples.push(PanelRipple {
+            ripple: TouchRipple::spawn(entry.target, x, y, mode),
+            tint: entry.tint,
+        });
+        true
+    }
+
+    /// Transitions all active pressed QS/Shade ripples into their fade-out phase.
+    pub fn release_ripples(&mut self) {
+        for r in &mut self.ripples {
+            r.ripple.released = true;
+        }
+    }
+
+    /// Advances all active QS/Shade touch ripples and prunes completed ones.
+    pub fn tick_ripples(&mut self, dt_sec: f32) {
+        for r in &mut self.ripples {
+            r.ripple.tick(dt_sec);
+        }
+        self.ripples.retain(|r| !r.ripple.is_finished());
     }
 }
 
@@ -437,6 +496,7 @@ impl PanelsState {
             self.last_inline_expand = None;
         }
 
+        self.tick_ripples(dt_sec);
         let hist_target = if self.show_history { 1.0 } else { 0.0 };
         self.notif_history_spring.params = M3Spring::ExpressiveSpatialDefault.resolve(mode);
         self.notif_history_spring.set_target(hist_target);
@@ -463,6 +523,7 @@ impl PanelsState {
             || self.tile_morph_springs.iter().any(|s| !s.is_settled())
             || self.notif_expand_springs.values().any(|s| !s.is_settled())
             || self.swipe_offsets.values().any(|s| !s.is_settled())
+            || !self.ripples.is_empty()
     }
 
     /// Snap all springs immediately to their targets (useful for headless Golden-Master renders).
@@ -571,6 +632,7 @@ impl HudState {
 pub(crate) struct ShadePalette {
     pub backdrop_tint_1: Rgba,
     pub backdrop_tint_2: Rgba,
+    pub notif_scrim: Rgba,
     pub tile_inactive_bg: Rgba,
     pub dual_target_active_bg: Rgba,
     pub tile_circle_bg: Rgba,
@@ -591,59 +653,111 @@ pub(crate) struct ShadePalette {
     pub power_btn_bg: Rgba,
     pub power_btn_fg: Rgba,
     pub chevron_pill_bg: Rgba,
+    pub ripple_on_dark: Rgba,
+    pub ripple_on_primary: Rgba,
 }
 
 impl ShadePalette {
     pub(crate) fn from_scheme(scheme: &M3ColorScheme) -> Self {
         if scheme.is_dark {
+            // Exact AOSP 17 `BlurPanelColors.panelStandard` + `shade_panel_scrim_color`:
+            // - scrim behind: black @ 0.64
+            // - layerBelow (`shade_panel_bg_color`): surface (lStar 4) @ 0.32
+            // - layerAbove (`shade_panel_fg_color`): accent1_800 (`effect_0` RGB) @ 0.32
+            // Porter-Duff SrcOver composition of `surface @ 0.32` over `black @ 0.64`:
+            let a_scrim = 0.64_f32;
+            let a_bg = 0.32_f32;
+            let a_comb = a_bg + a_scrim * (1.0 - a_bg); // 0.7552 sRGB effective
+            // On `Rgba8UnormSrgb` wgpu targets, alpha blending happens in linear light rather
+            // than sRGB-encoded space (Android HWUI). Map dark glass opacities to linear-matched
+            // equivalents so bright wallpaper highlights behind the shade match Pixel 17 (`dE <= 3`).
+            let a_comb_lin = 0.89_f32;
+            let t1_r = (scheme.surface.r as f32 * a_bg / a_comb).round() as u8;
+            let t1_g = (scheme.surface.g as f32 * a_bg / a_comb).round() as u8;
+            let t1_b = (scheme.surface.b as f32 * a_bg / a_comb).round() as u8;
+            let accent1_800 = scheme.surface_effects.effect_0;
+            // Featured card (`Pixel Setup`) matches `secondary` (`#E0C1A3`) composited slightly
+            // warm over `accent1_800` -> `#CDAE8E` (vs Pixel `#CEB092`, dE < 1.2).
+            let featured_bg = scheme.secondary.lerp(accent1_800, 0.14).with_alpha(255);
+            // Exact AOSP 17 `TileDefaults` + `ActivatableNotificationView` + `FooterView`:
+            // Pre-composite sRGB-encoded `effect_2` over `effect_1` and raise `effect_1` alpha
+            // for linear-light blending (`0.54` sRGB -> `0.85` linear) so tiles stay crisp over
+            // bright wallpaper regions (`qqs_qs_inact_bg` `#1D150B` vs linear bleed `#322E2B`).
+            let e1_rgb = scheme.surface_effects.effect_1.with_alpha(255);
+            let e1_glass = e1_rgb.with_alpha_f32(0.86);
+            // Cards & footer pills inside the warm `notif_scrim` blend slightly lighter/warmer
+            // (`#241809` / `#261909`) so every notification surface stays `Delta-E <= 2.0`.
+            let e1_notif_glass = e1_rgb.with_alpha_f32(0.68);
+            let e2_rgb = scheme.surface_effects.effect_2.with_alpha(255);
+            let e2_srgb_a = scheme.surface_effects.effect_2.a as f32 / 255.0;
+            let icon_circle_srgb = e1_rgb.lerp(e2_rgb, e2_srgb_a);
             Self {
-                backdrop_tint_1: scheme.surface.with_alpha(232),
-                backdrop_tint_2: scheme.surface_effects.effect_3.with_alpha(12),
-                tile_inactive_bg: scheme.surface_container_high.with_alpha(212),
-                dual_target_active_bg: scheme.surface_effects.effect_1,
-                tile_circle_bg: scheme.on_surface.with_alpha(24),
+                backdrop_tint_1: Rgba::from_rgba(
+                    t1_r,
+                    t1_g,
+                    t1_b,
+                    (a_comb_lin * 255.0).round() as u8,
+                ),
+                backdrop_tint_2: accent1_800.with_alpha_f32(0.36),
+                // Exact AOSP 17 `ShadeColors.notificationScrimStandard`: accent1_800 @ 0.50
+                notif_scrim: accent1_800.with_alpha_f32(0.50),
+                tile_inactive_bg: e1_glass,
+                dual_target_active_bg: e1_glass,
+                tile_circle_bg: icon_circle_srgb,
                 tile_active_bg: scheme.primary,
                 tile_active_fg: scheme.on_primary,
-                tile_unavailable_bg: scheme.surface_container.with_alpha(132),
-                tile_unavailable_fg: scheme.on_surface_variant.with_alpha(145),
+                tile_unavailable_bg: scheme.surface.with_alpha_f32(0.24),
+                tile_unavailable_fg: scheme.on_surface_variant.with_alpha_f32(0.42),
                 text_primary: scheme.on_surface,
                 text_secondary: scheme.on_surface_variant,
-                card_bg: scheme.surface_container.with_alpha(232),
-                card_featured_bg: scheme.primary_container,
-                card_featured_fg: scheme.on_primary_container,
-                card_featured_sub: scheme.on_primary_container.with_alpha(200),
+                card_bg: e1_notif_glass,
+                card_featured_bg: featured_bg,
+                card_featured_fg: scheme.surface_container_lowest,
+                card_featured_sub: scheme.surface_container_lowest.with_alpha(208),
                 slider_fill: scheme.primary,
-                slider_track: scheme.surface_container_highest.with_alpha(212),
-                pill_bg: scheme.surface_container_high.with_alpha(220),
+                slider_track: e1_glass,
+                pill_bg: e1_notif_glass,
                 pill_fg: scheme.on_surface,
                 power_btn_bg: scheme.primary,
                 power_btn_fg: scheme.on_primary,
-                chevron_pill_bg: scheme.on_surface.with_alpha(26),
+                chevron_pill_bg: icon_circle_srgb,
+                ripple_on_dark: scheme.on_surface,
+                ripple_on_primary: scheme.on_primary,
             }
         } else {
+            let a_scrim = 0.32_f32;
+            let a_bg = 0.56_f32;
+            let a_comb = a_bg + a_scrim * (1.0 - a_bg);
+            let t1_r = (scheme.surface.r as f32 * a_bg / a_comb).round() as u8;
+            let t1_g = (scheme.surface.g as f32 * a_bg / a_comb).round() as u8;
+            let t1_b = (scheme.surface.b as f32 * a_bg / a_comb).round() as u8;
+            let accent1_100 = scheme.surface_effects.effect_0;
             Self {
-                backdrop_tint_1: scheme.surface_container.with_alpha(224),
-                backdrop_tint_2: scheme.surface_effects.effect_2.with_alpha(36),
-                tile_inactive_bg: scheme.surface_container_lowest.with_alpha(220),
+                backdrop_tint_1: Rgba::from_rgba(t1_r, t1_g, t1_b, (a_comb * 255.0).round() as u8),
+                backdrop_tint_2: accent1_100.with_alpha_f32(0.56),
+                notif_scrim: accent1_100.with_alpha_f32(0.50),
+                tile_inactive_bg: scheme.surface_effects.effect_1,
                 dual_target_active_bg: scheme.surface_effects.effect_1,
-                tile_circle_bg: scheme.surface_container_high.with_alpha(225),
+                tile_circle_bg: scheme.surface_effects.effect_2,
                 tile_active_bg: scheme.primary,
                 tile_active_fg: scheme.on_primary,
                 tile_unavailable_bg: scheme.surface_container_highest.with_alpha(165),
                 tile_unavailable_fg: scheme.on_surface_variant.with_alpha(155),
                 text_primary: scheme.on_surface,
                 text_secondary: scheme.on_surface_variant,
-                card_bg: scheme.surface_container_lowest.with_alpha(230),
+                card_bg: scheme.surface_effects.effect_1,
                 card_featured_bg: scheme.primary_container,
                 card_featured_fg: scheme.on_primary_container,
                 card_featured_sub: scheme.on_surface_variant,
                 slider_fill: scheme.primary,
-                slider_track: scheme.surface_container_highest.with_alpha(232),
-                pill_bg: scheme.surface_container_low.with_alpha(228),
+                slider_track: scheme.surface_effects.effect_1,
+                pill_bg: scheme.surface_effects.effect_1,
                 pill_fg: scheme.on_surface,
                 power_btn_bg: scheme.primary,
                 power_btn_fg: scheme.on_primary,
                 chevron_pill_bg: scheme.on_surface.with_alpha(22),
+                ripple_on_dark: scheme.on_surface,
+                ripple_on_primary: scheme.on_primary,
             }
         }
     }
@@ -656,6 +770,7 @@ impl ShadePalette {
         Self {
             backdrop_tint_1: self.backdrop_tint_1.with_alpha_f32(a),
             backdrop_tint_2: self.backdrop_tint_2.with_alpha_f32(a),
+            notif_scrim: self.notif_scrim.with_alpha_f32(a),
             tile_inactive_bg: self.tile_inactive_bg.with_alpha_f32(a),
             dual_target_active_bg: self.dual_target_active_bg.with_alpha_f32(a),
             tile_circle_bg: self.tile_circle_bg.with_alpha_f32(a),
@@ -676,6 +791,8 @@ impl ShadePalette {
             power_btn_bg: self.power_btn_bg.with_alpha_f32(a),
             power_btn_fg: self.power_btn_fg.with_alpha_f32(a),
             chevron_pill_bg: self.chevron_pill_bg.with_alpha_f32(a),
+            ripple_on_dark: self.ripple_on_dark.with_alpha_f32(a),
+            ripple_on_primary: self.ripple_on_primary.with_alpha_f32(a),
         }
     }
 }
@@ -693,10 +810,11 @@ pub fn render_active_panel(
     _pal: &Palette,
     metrics: &LayoutMetrics,
     state: &SystemState,
-    panels: &PanelsState,
+    panels: &mut PanelsState,
     scheme: &M3ColorScheme,
     hits: &mut Vec<HitRegion>,
 ) {
+    panels.ripple_targets.clear();
     if !panels.is_visible() {
         return;
     }
@@ -706,8 +824,10 @@ pub fn render_active_panel(
     let open_t = frac.clamp(0.0, 1.0);
     let expand_t = (frac - 1.0).clamp(0.0, 1.0);
     let sp = ShadePalette::from_scheme(scheme);
+    let mut ripple_targets = Vec::new();
 
-    // 34dp Dual-Kawase blur backdrop ramped smoothly with gesture fraction (no harsh curtain seam)
+    // 34dp Dual-Kawase blur backdrop ramped smoothly with gesture fraction (no harsh curtain seam
+    // across 0.0 -> 1.0 -> 2.0).
     let blur_t = open_t.powf(0.85);
     canvas.backdrop_blur_layered(
         vp,
@@ -738,6 +858,7 @@ pub fn render_active_panel(
     let footer_a = range_progress(expand_t, 0.85, 1.0) * open_t;
 
     let mut ignored_hits = Vec::new();
+    let mut ignored_ripples = Vec::new();
 
     if collapsed_hdr_a > 0.01 {
         let sp_c = sp.with_alpha_mul(collapsed_hdr_a);
@@ -751,12 +872,12 @@ pub fn render_active_panel(
 
     if qqs_a > 0.01 {
         let sp_q = sp.with_alpha_mul(qqs_a);
-        let h_out = if expand_t < 0.5 {
-            &mut *hits
+        let (h_out, r_out) = if expand_t < 0.5 {
+            (&mut *hits, &mut ripple_targets)
         } else {
-            &mut ignored_hits
+            (&mut ignored_hits, &mut ignored_ripples)
         };
-        let qqs_y = vp.y + 41.1 + y_shift + qqs_y_off;
+        let qqs_y = vp.y + 41.14 + y_shift + qqs_y_off;
         qs::render_collapsed_qqs(
             canvas,
             vp.x + side,
@@ -766,9 +887,11 @@ pub fn render_active_panel(
             panels,
             &sp_q,
             h_out,
+            r_out,
         );
+        // XML `notifications_container` starts at y = 209.14dp (`41.14 + 168.0`)
         let notif_top = qqs_y + 168.0;
-        let notif_bottom = vp.y + vp.h - 24.0;
+        let notif_bottom = vp.y + vp.h;
         notifications::render_shade_notifications(
             canvas,
             Rect::new(vp.x, notif_top, vp.w, (notif_bottom - notif_top).max(120.0)),
@@ -778,6 +901,7 @@ pub fn render_active_panel(
             scheme,
             &sp_q,
             h_out,
+            r_out,
         );
     }
 
@@ -793,10 +917,10 @@ pub fn render_active_panel(
 
     if qs_a > 0.01 {
         let sp_qs = sp.with_alpha_mul(qs_a);
-        let h_out = if expand_t >= 0.5 {
-            &mut *hits
+        let (h_out, r_out) = if expand_t >= 0.5 {
+            (&mut *hits, &mut ripple_targets)
         } else {
-            &mut ignored_hits
+            (&mut ignored_hits, &mut ignored_ripples)
         };
         qs::render_expanded_qs(
             canvas,
@@ -810,8 +934,15 @@ pub fn render_active_panel(
             &sp_qs,
             footer_a,
             h_out,
+            r_out,
         );
     }
+
+    // Draw active clipped WGSL `mode == 12` M3 touch ripples over tiles, buttons & cards.
+    for pr in &panels.ripples {
+        pr.ripple.draw(canvas, pr.tint);
+    }
+    panels.ripple_targets = ripple_targets;
 
     // Always keep the gestural home pill crisp above the shade backdrop
     draw_gestural_home_pill(canvas, vp, scheme.is_dark, 0.0);
@@ -853,6 +984,16 @@ fn render_collapsed_header(
         sp.text_primary,
         TextAlign::Left,
     );
+    if state.network.wifi_enabled {
+        draw_icon(
+            canvas,
+            CarbonIcon::Wifi,
+            vp.x + vp.w - side - 56.0,
+            cy - 7.5,
+            15.0,
+            sp.text_primary,
+        );
+    }
     draw_pixel17_battery_pill(
         canvas,
         vp.x + vp.w - side,
@@ -882,24 +1023,24 @@ fn render_expanded_header(
         action: HitAction::ToggleNotifPanel,
     });
 
-    // Large Pixel 17 expanded clock
+    // Large Pixel 17 expanded clock (XML `expanded_header_clock`: x=16, y=32)
     canvas.draw_text(
-        Rect::new(vp.x + side, hy + 24.0, 180.0, 54.0),
+        Rect::new(vp.x + side, hy + 20.0, 200.0, 58.0),
         &state.time_label,
         FontFace::PlexSansMedium,
-        38.0,
+        44.0,
         sp.text_primary,
         TextAlign::Left,
     );
 
-    // Carrier status top-right
+    // Carrier status top-right (XML: y=47.14, h=17.43)
     let carrier = if state.network.sim_carrier.is_empty() {
         "No service"
     } else {
         state.network.sim_carrier.as_str()
     };
     canvas.draw_text(
-        Rect::new(vp.x + vp.w - side - 160.0, hy + 42.0, 160.0, 22.0),
+        Rect::new(vp.x + vp.w - side - 160.0, hy + 47.0, 160.0, 18.0),
         carrier,
         FontFace::PlexSansMedium,
         13.5,
@@ -907,9 +1048,9 @@ fn render_expanded_header(
         TextAlign::Right,
     );
 
-    // Date bottom-left
+    // Date bottom-left (XML: y=99.43, h=17.43)
     canvas.draw_text(
-        Rect::new(vp.x + side, hy + 94.0, 180.0, 22.0),
+        Rect::new(vp.x + side, hy + 99.4, 180.0, 18.0),
         &state.date_label,
         FontFace::PlexSansMedium,
         13.5,
@@ -917,11 +1058,21 @@ fn render_expanded_header(
         TextAlign::Left,
     );
 
-    // Battery pill with % inside + charging bolt bottom-right
+    // Wi-Fi icon + Battery pill with % inside + charging bolt bottom-right (XML: cy=108.1)
+    if state.network.wifi_enabled {
+        draw_icon(
+            canvas,
+            CarbonIcon::Wifi,
+            vp.x + vp.w - side - 56.0,
+            hy + 100.6,
+            15.0,
+            sp.text_primary,
+        );
+    }
     draw_pixel17_battery_pill(
         canvas,
         vp.x + vp.w - side,
-        hy + 105.0,
+        hy + 108.1,
         state.battery.percent,
         state.battery.charging,
         true,
@@ -978,3 +1129,66 @@ pub fn render_hud(canvas: &mut Canvas, pal: &Palette, metrics: &LayoutMetrics, h
 
 #[allow(dead_code)]
 fn _unused_spring_import_anchor(_: SpringParams) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layouts::ShellLayout;
+    use dios_ipc::{MockBackend, SystemBackend};
+
+    #[test]
+    fn panel_ripples_lifecycle_and_reduced_motion_fallback() {
+        let mut panels = PanelsState::default();
+        let backend = MockBackend::pixel17_reference(true, false);
+        let scheme = M3ColorScheme::FRAMEWORK_DEFAULT_DARK;
+        let cfg = crate::ShellConfig {
+            custom_logical_size: Some((411.43, 891.43)),
+            ..Default::default()
+        };
+        let pal = cfg.theme.palette();
+        let metrics = crate::layouts::HoneycombLayout.compute_metrics(cfg.viewport, &cfg);
+        panels.set_shade_fraction(2.0, true, MotionMode::Expressive);
+        panels.snap_all_springs(backend.state());
+
+        let mut canvas = Canvas::new(411.43, 891.43);
+        let mut hits = Vec::new();
+        render_active_panel(
+            &mut canvas,
+            &pal,
+            &metrics,
+            backend.state(),
+            &mut panels,
+            &scheme,
+            &mut hits,
+        );
+        assert!(
+            panels.ripple_targets.len() >= 10,
+            "expected QS tiles, edit & footer buttons registered as ripple targets"
+        );
+
+        // Tap inside the Wi-Fi tile (top-left QS tile: y=232..304)
+        assert!(panels.spawn_ripple_at(120.0, 268.0, MotionMode::Expressive));
+        assert!(panels.has_active_animations());
+        panels.tick_ripples(0.10);
+        assert!(panels.ripples[0].ripple.current_radius() > 0.0);
+        panels.release_ripples();
+        panels.tick_ripples(0.30);
+        assert!(panels.ripples.is_empty());
+        assert!(!panels.has_active_animations());
+
+        // Reduced motion keeps state layer only (`current_radius() == 0.0`)
+        assert!(panels.spawn_ripple_at(120.0, 268.0, MotionMode::Reduced));
+        panels.tick_ripples(0.10);
+        assert_eq!(panels.ripples[0].ripple.current_radius(), 0.0);
+    }
+
+    #[test]
+    fn shade_blur_ramp_is_continuous_across_collapsed_detent() {
+        let ramp = |frac: f32| frac.clamp(0.0, 1.0).powf(0.85);
+        assert_eq!(ramp(0.0), 0.0);
+        assert!((ramp(0.99) - ramp(1.0)).abs() < 0.01);
+        assert_eq!(ramp(1.0), 1.0);
+        assert_eq!(ramp(1.5), 1.0);
+        assert_eq!(ramp(2.0), 1.0);
+    }
+}

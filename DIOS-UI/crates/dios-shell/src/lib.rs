@@ -1314,6 +1314,7 @@ impl DiosShell {
                 } else {
                     raw_frac.clamp(0.0, 2.0)
                 };
+                self.panels.release_ripples();
                 self.panels
                     .set_shade_fraction(frac, true, self.config.motion_mode);
                 self.shade_drag_last = Some((x, y));
@@ -1324,10 +1325,12 @@ impl DiosShell {
             let dx = x - sx;
             let dy = y - sy;
             if dx.abs() > 12.0 && dx.abs() > dy.abs() * 1.2 {
+                self.panels.release_ripples();
                 self.panels.set_swipe_drag(nid, dx);
                 return;
             }
             if dy.abs() > 12.0 && dy.abs() > dx.abs() {
+                self.panels.release_ripples();
                 self.panels.notif_scroll_y = (start_scroll - dy).max(0.0);
                 return;
             }
@@ -1588,8 +1591,10 @@ impl DiosShell {
             None
         };
         self.settings_scrolled = false;
-        if self.screen == ShellScreen::Settings {
+        if self.screen == ShellScreen::Settings && !self.panels.is_visible() {
             self.settings.spawn_ripple_at(x, y, self.config.motion_mode);
+        } else if self.panels.is_visible() {
+            self.panels.spawn_ripple_at(x, y, self.config.motion_mode);
         }
         let vw = self.config.effective_size().0;
         self.lockscreen.last_thumb_side = if x < vw * 0.5 {
@@ -1702,6 +1707,7 @@ impl DiosShell {
                     if self.screen == ShellScreen::Settings {
                         self.settings.release_ripples();
                     }
+                    self.panels.release_ripples();
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0);
                     self.brightness_drag.begin(v);
                     self.panels.display_brightness_override = Some(v);
@@ -1782,6 +1788,7 @@ impl DiosShell {
         if self.screen == ShellScreen::Settings {
             self.settings.release_ripples();
         }
+        self.panels.release_ripples();
         self.volume_overlay.dragging_stream = None;
         if let Some((act, rect)) = self.active_slider_drag.take() {
             match act {
@@ -3675,7 +3682,7 @@ impl DiosShell {
                     &pal,
                     &metrics,
                     state,
-                    &self.panels,
+                    &mut self.panels,
                     &m3_scheme,
                     &mut self.hits,
                 );
@@ -3690,7 +3697,7 @@ impl DiosShell {
             &pal,
             &metrics,
             state,
-            &self.panels,
+            &mut self.panels,
             &m3_scheme,
             &mut self.hits,
         );
@@ -4002,7 +4009,7 @@ impl DiosShell {
                     &pal,
                     &metrics,
                     state,
-                    &self.panels,
+                    &mut self.panels,
                     &m3_scheme,
                     &mut self.hits,
                 );
@@ -4063,7 +4070,7 @@ impl DiosShell {
             &pal,
             &metrics,
             state,
-            &self.panels,
+            &mut self.panels,
             &m3_scheme,
             &mut self.hits,
         );
@@ -5504,7 +5511,12 @@ mod tests {
         shell.render(&mut canvas, &backend);
         let has_surface_effect1 = canvas.commands().iter().any(|c| match c {
             DrawCmd::FillRoundedRect { color, rect, .. } => {
-                *color == scheme.surface_effects.effect_1 && rect.w > 150.0 && rect.h >= 70.0
+                color.r == scheme.surface_effects.effect_1.r
+                    && color.g == scheme.surface_effects.effect_1.g
+                    && color.b == scheme.surface_effects.effect_1.b
+                    && color.a >= scheme.surface_effects.effect_1.a
+                    && rect.w > 150.0
+                    && rect.h >= 70.0
             }
             _ => false,
         });

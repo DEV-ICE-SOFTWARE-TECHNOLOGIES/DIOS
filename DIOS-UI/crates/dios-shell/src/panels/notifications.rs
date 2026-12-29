@@ -13,7 +13,8 @@ use dios_tokens::{
 };
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
-use super::{PanelsState, ShadePalette};
+use super::{PanelRippleTarget, PanelsState, ShadePalette};
+use crate::settings::widgets::RippleTarget;
 use crate::{HitAction, HitRegion};
 
 #[allow(clippy::too_many_arguments)]
@@ -26,22 +27,20 @@ pub(crate) fn render_shade_notifications(
     scheme: &M3ColorScheme,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<PanelRippleTarget>,
 ) {
-    // Subtle M3E shade container with 32dp rounded top corners
+    // Exact AOSP 17 `ShadeColors.notificationScrimStandard` (`accent1_800` @ 50%) with 32dp top radius
     canvas.fill_rounded_rect(
         bounds,
         [M3ERadii::NOTIF_SCRIM, M3ERadii::NOTIF_SCRIM, 0.0, 0.0],
-        if scheme.is_dark {
-            Rgba::from_rgba(12, 9, 6, 72)
-        } else {
-            Rgba::from_rgba(255, 250, 244, 54)
-        },
+        sp.notif_scrim,
     );
 
     let card_x = bounds.x + side;
     let card_w = (bounds.w - side * 2.0).max(200.0);
     let footer_h = NotificationGeometry::FOOTER_CLEAR_ALL_HEIGHT_DP;
-    let footer_y = bounds.y + bounds.h - footer_h - 12.0;
+    // Exact XML `dismiss_text` / `history_button` / `settings_button`: y=790.29, h=48.0 (bottom=838.29, margin=53.14)
+    let footer_y = bounds.y + bounds.h - footer_h - 53.14;
     let undo_h = if panels.undo_cassette.is_empty() {
         0.0
     } else {
@@ -71,6 +70,7 @@ pub(crate) fn render_shade_notifications(
         render_history_notice(canvas, card_x, hist_y, card_w, &sp_h, hits);
     } else {
         canvas.push_clip(scroll_area);
+        // XML `expandableNotificationRow` #0 starts at y = 225.14dp (`209.14 + 16.0`)
         let mut y = scroll_area.y + 8.0 - panels.notif_scroll_y + panels.notif_overscroll.value;
 
         let alerting: Vec<&NotificationItem> = state
@@ -97,11 +97,12 @@ pub(crate) fn render_shade_notifications(
 
         if let Some(featured) = featured_opt {
             let expand_t = panels.notif_expand_progress(featured.id);
-            let h = calc_card_height(featured, panels, expand_t, card_w);
+            let h = calc_card_height(featured, panels, expand_t, card_w, true);
             let rect = Rect::new(card_x, y, card_w, h);
             render_notif_card(
                 canvas,
                 rect,
+                scroll_area,
                 featured,
                 [M3ERadii::NOTIF_OUTER; 4],
                 true,
@@ -110,15 +111,17 @@ pub(crate) fn render_shade_notifications(
                 scheme,
                 sp,
                 hits,
+                ripples,
             );
-            y += h + NotificationGeometry::SECTION_DIVIDER_SHADE_DP;
+            // XML gap from featured card bottom (324.29dp) to row #1 top (342.29dp) = 18.0dp
+            y += h + 18.0;
         }
 
         // Stacked alerting group with 28dp outer / 4dp inner / 2dp gap
         let alert_count = rest_alerting.len();
         for (idx, notif) in rest_alerting.iter().enumerate() {
             let expand_t = panels.notif_expand_progress(notif.id);
-            let h = calc_card_height(notif, panels, expand_t, card_w);
+            let h = calc_card_height(notif, panels, expand_t, card_w, false);
             let radii = CornerRadii::segmented(
                 idx,
                 alert_count,
@@ -128,17 +131,28 @@ pub(crate) fn render_shade_notifications(
             .to_array();
             let rect = Rect::new(card_x, y, card_w, h);
             render_notif_card(
-                canvas, rect, notif, radii, false, expand_t, panels, scheme, sp, hits,
+                canvas,
+                rect,
+                scroll_area,
+                notif,
+                radii,
+                false,
+                expand_t,
+                panels,
+                scheme,
+                sp,
+                hits,
+                ripples,
             );
             y += h + NotificationGeometry::DIVIDER_HEIGHT_DP;
         }
 
-        // Silent section
+        // Silent section (XML `header_label`: y=580.29, h=48.0)
         if !silent.is_empty() {
             if !alerting.is_empty() {
-                y += NotificationGeometry::SECTION_DIVIDER_SHADE_DP - 2.0;
+                y += 16.0;
             }
-            let header_h = 44.0;
+            let header_h = 48.0;
             canvas.draw_text(
                 Rect::new(card_x + 4.0, y, 120.0, header_h),
                 "Silent",
@@ -165,7 +179,7 @@ pub(crate) fn render_shade_notifications(
             let silent_count = silent.len();
             for (idx, notif) in silent.iter().enumerate() {
                 let expand_t = panels.notif_expand_progress(notif.id);
-                let h = calc_card_height(notif, panels, expand_t, card_w);
+                let h = calc_card_height(notif, panels, expand_t, card_w, false);
                 let radii = CornerRadii::segmented(
                     idx,
                     silent_count,
@@ -175,7 +189,18 @@ pub(crate) fn render_shade_notifications(
                 .to_array();
                 let rect = Rect::new(card_x, y, card_w, h);
                 render_notif_card(
-                    canvas, rect, notif, radii, false, expand_t, panels, scheme, sp, hits,
+                    canvas,
+                    rect,
+                    scroll_area,
+                    notif,
+                    radii,
+                    false,
+                    expand_t,
+                    panels,
+                    scheme,
+                    sp,
+                    hits,
+                    ripples,
                 );
                 y += h + NotificationGeometry::DIVIDER_HEIGHT_DP;
             }
@@ -235,6 +260,14 @@ pub(crate) fn render_shade_notifications(
         rect: history_rect,
         action: HitAction::OpenNotifHistory,
     });
+    ripples.push(PanelRippleTarget {
+        target: RippleTarget {
+            rect: history_rect,
+            radii: [footer_h * 0.5; 4],
+            clip: history_rect,
+        },
+        tint: sp.ripple_on_dark,
+    });
 
     let clear_rect = Rect::new(card_x + icon_btn_w + 8.0, footer_y, clear_w, footer_h);
     canvas.fill_pill(clear_rect, sp.pill_bg);
@@ -249,6 +282,14 @@ pub(crate) fn render_shade_notifications(
     hits.push(HitRegion {
         rect: clear_rect,
         action: HitAction::ClearNotifications,
+    });
+    ripples.push(PanelRippleTarget {
+        target: RippleTarget {
+            rect: clear_rect,
+            radii: [footer_h * 0.5; 4],
+            clip: clear_rect,
+        },
+        tint: sp.ripple_on_dark,
     });
 
     let settings_rect = Rect::new(
@@ -270,6 +311,14 @@ pub(crate) fn render_shade_notifications(
         rect: settings_rect,
         action: HitAction::OpenSettings,
     });
+    ripples.push(PanelRippleTarget {
+        target: RippleTarget {
+            rect: settings_rect,
+            radii: [footer_h * 0.5; 4],
+            clip: settings_rect,
+        },
+        tint: sp.ripple_on_dark,
+    });
 }
 
 fn calc_card_height(
@@ -277,9 +326,15 @@ fn calc_card_height(
     panels: &PanelsState,
     expand_t: f32,
     card_w: f32,
+    featured: bool,
 ) -> f32 {
     let collapsed_h = NotificationGeometry::ROW_COLLAPSED_HEIGHT_DP;
-    let mut expanded_h = NotificationGeometry::ROW_EXPANDED_HEIGHT_DP;
+    let mut expanded_h = if featured {
+        // Exact XML `expandableNotificationRow` #0 height (`99.14dp`)
+        99.14
+    } else {
+        NotificationGeometry::ROW_EXPANDED_HEIGHT_DP
+    };
     let body_w = (card_w - 92.0).max(80.0);
     let lines = wrap_lines(&notif.body, FontFace::PlexSansRegular, 13.0, body_w, 3);
     if lines.len() > 1 {
@@ -299,6 +354,7 @@ fn calc_card_height(
 fn render_notif_card(
     canvas: &mut Canvas,
     base_rect: Rect,
+    scroll_clip: Rect,
     notif: &NotificationItem,
     radii: [f32; 4],
     featured: bool,
@@ -307,6 +363,7 @@ fn render_notif_card(
     scheme: &M3ColorScheme,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<PanelRippleTarget>,
 ) {
     let dx = panels
         .swipe_offsets
@@ -338,6 +395,18 @@ fn render_notif_card(
     .with_alpha_f32(fade);
 
     canvas.fill_rounded_rect(rect, radii, bg);
+    ripples.push(PanelRippleTarget {
+        target: RippleTarget {
+            rect,
+            radii,
+            clip: scroll_clip,
+        },
+        tint: if featured {
+            sp.ripple_on_primary
+        } else {
+            sp.ripple_on_dark
+        },
+    });
     if animating_expand {
         canvas.push_clip(rect);
     }

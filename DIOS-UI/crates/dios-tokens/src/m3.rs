@@ -612,12 +612,16 @@ impl M3ColorScheme {
                 neutral1_100: n_pal.tone_rgb(90.0),
                 neutral1_10: n_pal.tone_rgb(99.0),
                 surface_effects: SurfaceEffects {
-                    effect_0: primary_container.with_alpha(0x80),
+                    // Android 17 `overlay.txt` Warm-Amber parity:
+                    // effect_0 = accent1_800 @ 0x80, effect_1 = neutral1 tone 7 @ 0x8A,
+                    // effect_2 = primary_fixed @ 0x26, effect_3 = primary_fixed @ 0x1A,
+                    // effect_4 = primary tone 85 @ 0xD9.
+                    effect_0: p_pal.tone_rgb(20.0).with_alpha(0x80),
                     effect_0_fallback: s_bright,
-                    effect_1: sc_low.with_alpha(0x8A),
-                    effect_2: primary.with_alpha(0x26),
-                    effect_3: primary.with_alpha(0x1A),
-                    effect_4: primary.with_alpha(0xD9),
+                    effect_1: n_pal.tone_rgb(7.0).with_alpha(0x8A),
+                    effect_2: p_pal.tone_rgb(90.0).with_alpha(0x26),
+                    effect_3: p_pal.tone_rgb(90.0).with_alpha(0x1A),
+                    effect_4: p_pal.tone_rgb(85.0).with_alpha(0xD9),
                 },
             }
         } else {

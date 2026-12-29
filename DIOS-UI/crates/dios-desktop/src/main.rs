@@ -41,12 +41,33 @@ fn main() {
         let mut height = 3120u32;
         let mut theme = ThemeId::Gray100;
         let mut only_settings = false;
+        let mut only_qs = false;
         let mut monet_seed: Option<Rgba> = None;
+        let mut wallpaper_rgba_spec: Option<(String, u32, u32)> = None;
         let mut i = 1usize;
         while i < args.len() {
             match args[i].as_str() {
                 "--render-dir" => i += 1,
                 "--only-settings" => only_settings = true,
+                "--only-qs" => only_qs = true,
+                "--wallpaper-rgba" => {
+                    let wp_path = args
+                        .get(i + 1)
+                        .expect("--wallpaper-rgba requires <path> <w> <h>")
+                        .clone();
+                    let wp_w: u32 = args
+                        .get(i + 2)
+                        .expect("--wallpaper-rgba requires width")
+                        .parse()
+                        .expect("valid wallpaper width");
+                    let wp_h: u32 = args
+                        .get(i + 3)
+                        .expect("--wallpaper-rgba requires height")
+                        .parse()
+                        .expect("valid wallpaper height");
+                    wallpaper_rgba_spec = Some((wp_path, wp_w, wp_h));
+                    i += 3;
+                }
                 "--monet-seed" => {
                     i += 1;
                     let hex_str = args
@@ -97,7 +118,9 @@ fn main() {
             height,
             theme,
             only_settings,
+            only_qs,
             monet_seed,
+            wallpaper_rgba_spec,
         );
         return;
     }
@@ -134,13 +157,16 @@ fn create_headless_device() -> (wgpu::Device, wgpu::Queue) {
     .expect("create wgpu device")
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run_headless_render_dir(
     out_dir: &Path,
     width: u32,
     height: u32,
     theme: ThemeId,
     only_settings: bool,
+    only_qs: bool,
     monet_seed: Option<Rgba>,
+    wallpaper_rgba_spec: Option<(String, u32, u32)>,
 ) {
     std::fs::create_dir_all(out_dir).expect("create render output directory");
     let (device, queue) = create_headless_device();
@@ -323,6 +349,82 @@ fn run_headless_render_dir(
             shell.settings.select_category(cat);
             shell.settings.compact_detail_open = open_sub;
             render_to_png(filename, &mut renderer, &mut shell, &mut backend);
+        }
+        return;
+    }
+
+    if only_qs {
+        if let Some((wp_path, wp_w, wp_h)) = wallpaper_rgba_spec {
+            let bytes = std::fs::read(&wp_path).expect("read --wallpaper-rgba file");
+            assert_eq!(
+                bytes.len(),
+                (wp_w * wp_h * 4) as usize,
+                "wallpaper RGBA size mismatch"
+            );
+            renderer.set_wallpaper_rgba(&device, &queue, wp_w, wp_h, &bytes);
+        } else {
+            let wp_rgba = generate_warm_amber_wallpaper(540, 1170);
+            renderer.set_wallpaper_rgba(&device, &queue, 540, 1170, &wp_rgba);
+        }
+        {
+            let mut backend = MockBackend::pixel17_reference(true, false);
+            let mut st = backend.state().clone();
+            st.time_label = "11:31".to_string();
+            st.date_label = "Fri, Dec 25".to_string();
+            st.network.wifi_enabled = true;
+            st.network.wifi_ssid = Some("MARS".to_string());
+            st.network.bluetooth_enabled = false;
+            st.auto_rotate = true;
+            st.battery.percent = 100;
+            st.battery.charging = true;
+            st.brightness = 0.35;
+            backend = MockBackend::with_state(st);
+            let mut shell = DiosShell::default();
+            shell.config.theme = ThemeId::Gray100;
+            if let Some(p) = monet_preset_override {
+                shell.config.monet_preset = p;
+            }
+            shell.set_logical_size(logical_w, logical_h);
+            shell
+                .panels
+                .set_shade_fraction(1.0, true, MotionMode::Reduced);
+            shell.panels.snap_all_springs(backend.state());
+            render_to_png(
+                "p1_qs_collapsed_dark.png",
+                &mut renderer,
+                &mut shell,
+                &mut backend,
+            );
+        }
+        {
+            let mut backend = MockBackend::pixel17_reference(true, false);
+            let mut st = backend.state().clone();
+            st.time_label = "11:31".to_string();
+            st.date_label = "Fri, Dec 25".to_string();
+            st.network.wifi_enabled = true;
+            st.network.wifi_ssid = Some("MARS".to_string());
+            st.network.bluetooth_enabled = false;
+            st.auto_rotate = true;
+            st.battery.percent = 100;
+            st.battery.charging = true;
+            st.brightness = 0.32;
+            backend = MockBackend::with_state(st);
+            let mut shell = DiosShell::default();
+            shell.config.theme = ThemeId::Gray100;
+            if let Some(p) = monet_preset_override {
+                shell.config.monet_preset = p;
+            }
+            shell.set_logical_size(logical_w, logical_h);
+            shell
+                .panels
+                .set_shade_fraction(2.0, true, MotionMode::Reduced);
+            shell.panels.snap_all_springs(backend.state());
+            render_to_png(
+                "p1_qs_expanded_dark.png",
+                &mut renderer,
+                &mut shell,
+                &mut backend,
+            );
         }
         return;
     }

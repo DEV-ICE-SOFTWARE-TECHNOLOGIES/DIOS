@@ -10,7 +10,8 @@ use dios_ipc::SystemState;
 use dios_tokens::{FontFace, M3ColorScheme, M3TypeScale, QsGeometry, Rect, truncate_to_width};
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
-use super::{InlineExpand, PanelsState, QS_TILE_COUNT, ShadePalette};
+use super::{InlineExpand, PanelRippleTarget, PanelsState, QS_TILE_COUNT, ShadePalette};
+use crate::settings::widgets::RippleTarget;
 use crate::{HitAction, HitRegion};
 
 #[derive(Clone, Copy)]
@@ -61,6 +62,7 @@ pub(crate) fn render_collapsed_qqs(
     panels: &PanelsState,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<PanelRippleTarget>,
 ) {
     let gap = QsGeometry::TILE_GAP_H_DP;
     let tile_w = (w - gap) * 0.5;
@@ -68,17 +70,6 @@ pub(crate) fn render_collapsed_qqs(
 
     let wifi_sub = if state.network.wifi_enabled {
         state.network.wifi_ssid.as_deref()
-    } else {
-        None
-    };
-    let mob_unavail = !state.network.mobile_data_enabled
-        && (state.network.sim_carrier.is_empty()
-            || state.network.sim_carrier.eq_ignore_ascii_case("no service")
-            || state.network.sim_carrier.eq_ignore_ascii_case("no sim"));
-    let mob_sub = if mob_unavail {
-        Some("Unavailable")
-    } else if state.network.mobile_data_enabled && !state.network.cellular_type.is_empty() {
-        Some(state.network.cellular_type.as_str())
     } else {
         None
     };
@@ -115,17 +106,6 @@ pub(crate) fn render_collapsed_qqs(
             expand_action: Some(HitAction::ToggleInlineExpand(InlineExpand::Bluetooth)),
         },
         TileSpec {
-            morph_idx: 2,
-            icon: CarbonIcon::MobileData,
-            label: "Mobile data",
-            subtitle: mob_sub,
-            active: state.network.mobile_data_enabled,
-            unavailable: mob_unavail,
-            dual_target: false,
-            action: HitAction::ToggleMobileData,
-            expand_action: None,
-        },
-        TileSpec {
             morph_idx: 3,
             icon: CarbonIcon::QuickShare,
             label: "Quick Share",
@@ -140,6 +120,21 @@ pub(crate) fn render_collapsed_qqs(
             action: HitAction::ToggleQuickShare,
             expand_action: None,
         },
+        TileSpec {
+            morph_idx: 4,
+            icon: CarbonIcon::DoNotDisturb,
+            label: "Modes",
+            subtitle: if state.dnd_enabled {
+                Some("Do Not Disturb")
+            } else {
+                None
+            },
+            active: state.dnd_enabled,
+            unavailable: false,
+            dual_target: true,
+            action: HitAction::ToggleDnd,
+            expand_action: None,
+        },
     ];
 
     for (idx, spec) in tiles.iter().enumerate() {
@@ -151,7 +146,7 @@ pub(crate) fn render_collapsed_qqs(
             tile_w,
             tile_h,
         );
-        render_large_tile(canvas, rect, spec, panels, sp, hits);
+        render_large_tile(canvas, rect, spec, panels, sp, hits, ripples);
     }
 }
 
@@ -169,13 +164,14 @@ pub(crate) fn render_expanded_qs(
     sp: &ShadePalette,
     footer_alpha: f32,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<PanelRippleTarget>,
 ) {
     let x = vp.x + side;
 
-    // 1. M3E Brightness Slider (52dp touch container, 40dp track, 52×4dp thumb)
+    // 1. M3E Brightness Slider (XML `brightness_slider`: y=150.0dp, h=52.0dp)
     let slider_rect = Rect::new(
         x,
-        vp.y + 150.1 + y_shift,
+        vp.y + 150.0 + y_shift,
         w,
         QsGeometry::BRIGHTNESS_SLIDER_CONTAINER_HEIGHT_DP,
     );
@@ -190,8 +186,8 @@ pub(crate) fn render_expanded_qs(
         hits,
     );
 
-    // 2. QS Tile Grid (y = 232.4dp, h = 312.0dp) with spring-driven horizontal pager slide
-    let grid_y = vp.y + 232.4 + y_shift;
+    // 2. QS Tile Grid (XML `qs_pager`: y=232.0dp, h=312.0dp) with spring-driven horizontal pager slide
+    let grid_y = vp.y + 232.0 + y_shift;
     let gap = QsGeometry::TILE_GAP_H_DP;
     let large_w = (w - gap) * 0.5;
     let small_w = (w - gap * 3.0) * 0.25;
@@ -200,13 +196,14 @@ pub(crate) fn render_expanded_qs(
     let page_pos = panels.effective_qs_page_pos();
     let page_stride = w + 16.0;
     let mut ignored_hits = Vec::new();
+    let mut ignored_ripples = Vec::new();
 
     canvas.push_clip(Rect::new(x, grid_y, w, grid_h));
     if page_pos < 0.99 {
-        let p0_hits = if page_pos < 0.5 {
-            &mut *hits
+        let (p0_hits, p0_ripples) = if page_pos < 0.5 {
+            (&mut *hits, &mut *ripples)
         } else {
-            &mut ignored_hits
+            (&mut ignored_hits, &mut ignored_ripples)
         };
         render_qs_page_0(
             canvas,
@@ -220,13 +217,14 @@ pub(crate) fn render_expanded_qs(
             panels,
             sp,
             p0_hits,
+            p0_ripples,
         );
     }
     if page_pos > 0.01 {
-        let p1_hits = if page_pos >= 0.5 {
-            &mut *hits
+        let (p1_hits, p1_ripples) = if page_pos >= 0.5 {
+            (&mut *hits, &mut *ripples)
         } else {
-            &mut ignored_hits
+            (&mut ignored_hits, &mut ignored_ripples)
         };
         render_qs_page_1(
             canvas,
@@ -240,13 +238,14 @@ pub(crate) fn render_expanded_qs(
             panels,
             sp,
             p1_hits,
+            p1_ripples,
         );
     }
     canvas.pop_clip();
 
-    // 3. Pager strip: build label | page dots | edit button
+    // 3. Pager strip: page dots | edit button
     let strip_y = grid_y + grid_h;
-    render_pager_strip(canvas, x, strip_y, w, state, page_pos, sp, hits);
+    render_pager_strip(canvas, x, strip_y, w, state, page_pos, sp, hits, ripples);
 
     let mut next_y = strip_y + 56.0;
 
@@ -302,20 +301,27 @@ pub(crate) fn render_expanded_qs(
         render_media_card(canvas, media_rect, state, scheme, sp, hits);
     }
 
-    // 6. Footer Actions (AOSP 17 `shade_dimens.xml`: 40dp buttons, 20dp icons)
+    // 6. Footer Actions (XML `qs_footer_actions`: y=807.43dp, h=60dp; 48×48dp circular buttons)
     if footer_alpha > 0.01 {
         let sp_f = sp.with_alpha_mul(footer_alpha);
-        let footer_y = vp.y + (vp.h - 75.8).max(next_y + 10.0) + y_shift;
-        let btn_sz = 40.0;
+        let footer_y = vp.y + 815.43 + y_shift;
+        let btn_sz = 48.0;
         let power_x = vp.x + vp.w - side - btn_sz;
-        let settings_x = power_x - 10.0 - btn_sz;
+        let settings_x = power_x - btn_sz;
 
         let settings_rect = Rect::new(settings_x, footer_y, btn_sz, btn_sz);
+        let s_inner = settings_rect.inset(4.0);
+        canvas.fill_circle(
+            settings_rect.x + btn_sz * 0.5,
+            settings_rect.y + btn_sz * 0.5,
+            20.0,
+            sp_f.tile_inactive_bg,
+        );
         draw_icon(
             canvas,
             CarbonIcon::Gear,
-            settings_rect.x + 10.0,
-            settings_rect.y + 10.0,
+            settings_rect.x + 14.0,
+            settings_rect.y + 14.0,
             20.0,
             sp_f.text_primary,
         );
@@ -323,25 +329,42 @@ pub(crate) fn render_expanded_qs(
             rect: settings_rect,
             action: HitAction::OpenSettings,
         });
+        ripples.push(PanelRippleTarget {
+            target: RippleTarget {
+                rect: s_inner,
+                radii: [20.0; 4],
+                clip: s_inner,
+            },
+            tint: sp_f.ripple_on_dark,
+        });
 
         let power_rect = Rect::new(power_x, footer_y, btn_sz, btn_sz);
+        let p_inner = power_rect.inset(4.0);
         canvas.fill_circle(
             power_rect.x + btn_sz * 0.5,
             power_rect.y + btn_sz * 0.5,
-            btn_sz * 0.5,
+            20.0,
             sp_f.power_btn_bg,
         );
         draw_icon(
             canvas,
             CarbonIcon::Power,
-            power_rect.x + 10.0,
-            power_rect.y + 10.0,
+            power_rect.x + 14.0,
+            power_rect.y + 14.0,
             20.0,
             sp_f.power_btn_fg,
         );
         hits.push(HitRegion {
             rect: power_rect,
             action: HitAction::OpenPowerMenu,
+        });
+        ripples.push(PanelRippleTarget {
+            target: RippleTarget {
+                rect: p_inner,
+                radii: [20.0; 4],
+                clip: p_inner,
+            },
+            tint: sp_f.ripple_on_primary,
         });
     }
 }
@@ -359,13 +382,19 @@ fn render_qs_page_0(
     panels: &PanelsState,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<PanelRippleTarget>,
 ) {
     let mob_unavail = !state.network.mobile_data_enabled
         && (state.network.sim_carrier.is_empty()
             || state.network.sim_carrier.eq_ignore_ascii_case("no service")
             || state.network.sim_carrier.eq_ignore_ascii_case("no sim"));
 
-    let large_tiles = [
+    // Pixel 17 `06_qs_expanded.png` grid layout:
+    // Row 0: Wi-Fi (dual), Bluetooth (dual)
+    // Row 1: Quick Share (single), Modes (dual)
+    // Row 2: Mobile data (single 2x1), Airplane (1x1), Auto-rotate (1x1)
+    // Row 3: Flashlight (1x1), Battery saver (1x1), Alarm (1x1), Dark theme (1x1)
+    let row01_tiles = [
         TileSpec {
             morph_idx: 0,
             icon: CarbonIcon::Wifi,
@@ -401,23 +430,6 @@ fn render_qs_page_0(
             expand_action: Some(HitAction::ToggleInlineExpand(InlineExpand::Bluetooth)),
         },
         TileSpec {
-            morph_idx: 2,
-            icon: CarbonIcon::MobileData,
-            label: "Mobile data",
-            subtitle: if mob_unavail {
-                Some("Unavailable")
-            } else if state.network.mobile_data_enabled && !state.network.cellular_type.is_empty() {
-                Some(state.network.cellular_type.as_str())
-            } else {
-                None
-            },
-            active: state.network.mobile_data_enabled,
-            unavailable: mob_unavail,
-            dual_target: false,
-            action: HitAction::ToggleMobileData,
-            expand_action: None,
-        },
-        TileSpec {
             morph_idx: 3,
             icon: CarbonIcon::QuickShare,
             label: "Quick Share",
@@ -447,20 +459,9 @@ fn render_qs_page_0(
             action: HitAction::ToggleDnd,
             expand_action: None,
         },
-        TileSpec {
-            morph_idx: 5,
-            icon: CarbonIcon::Contrast,
-            label: "Dark theme",
-            subtitle: Some(if state.dark_theme { "On" } else { "Off" }),
-            active: state.dark_theme,
-            unavailable: false,
-            dual_target: false,
-            action: HitAction::ToggleDarkTheme,
-            expand_action: None,
-        },
     ];
 
-    for (idx, spec) in large_tiles.iter().enumerate() {
+    for (idx, spec) in row01_tiles.iter().enumerate() {
         let col = idx % 2;
         let row = idx / 2;
         let rect = Rect::new(
@@ -469,12 +470,38 @@ fn render_qs_page_0(
             large_w,
             tile_h,
         );
-        render_large_tile(canvas, rect, spec, panels, sp, hits);
+        render_large_tile(canvas, rect, spec, panels, sp, hits, ripples);
     }
 
-    // Bottom 1×1 row: Airplane, Auto-rotate, Flashlight, Battery Saver
-    let row3_y = y + 3.0 * (tile_h + gap);
-    let small_tiles = [
+    // Row 2: Mobile data (2x1 left) + Airplane (1x1) + Auto-rotate (1x1)
+    let row2_y = y + 2.0 * (tile_h + gap);
+    let mob_spec = TileSpec {
+        morph_idx: 2,
+        icon: CarbonIcon::MobileData,
+        label: "Mobile data",
+        subtitle: if mob_unavail {
+            Some("Unavailable")
+        } else if state.network.mobile_data_enabled && !state.network.cellular_type.is_empty() {
+            Some(state.network.cellular_type.as_str())
+        } else {
+            None
+        },
+        active: state.network.mobile_data_enabled,
+        unavailable: mob_unavail,
+        dual_target: false,
+        action: HitAction::ToggleMobileData,
+        expand_action: None,
+    };
+    render_large_tile(
+        canvas,
+        Rect::new(x, row2_y, large_w, tile_h),
+        &mob_spec,
+        panels,
+        sp,
+        hits,
+        ripples,
+    );
+    let row2_small = [
         (
             6,
             CarbonIcon::Airplane,
@@ -489,6 +516,22 @@ fn render_qs_page_0(
             false,
             HitAction::ToggleAutoRotate,
         ),
+    ];
+    for (idx, &(morph_idx, icon, active, unavail, action)) in row2_small.iter().enumerate() {
+        let rect = Rect::new(
+            x + large_w + gap + idx as f32 * (small_w + gap),
+            row2_y,
+            small_w,
+            tile_h,
+        );
+        render_small_tile(
+            canvas, rect, morph_idx, icon, active, unavail, action, panels, sp, hits, ripples,
+        );
+    }
+
+    // Row 3: 4x 1x1 (Flashlight, Battery saver, Dark theme, Location)
+    let row3_y = y + 3.0 * (tile_h + gap);
+    let small_tiles = [
         (
             8,
             CarbonIcon::TorchLamp,
@@ -503,12 +546,26 @@ fn render_qs_page_0(
             state.battery.charging,
             HitAction::ToggleBatterySaver,
         ),
+        (
+            5,
+            CarbonIcon::Contrast,
+            state.dark_theme,
+            false,
+            HitAction::ToggleDarkTheme,
+        ),
+        (
+            11,
+            CarbonIcon::Location,
+            state.location_enabled,
+            false,
+            HitAction::ToggleLocation,
+        ),
     ];
 
     for (idx, &(morph_idx, icon, active, unavail, action)) in small_tiles.iter().enumerate() {
         let rect = Rect::new(x + idx as f32 * (small_w + gap), row3_y, small_w, tile_h);
         render_small_tile(
-            canvas, rect, morph_idx, icon, active, unavail, action, panels, sp, hits,
+            canvas, rect, morph_idx, icon, active, unavail, action, panels, sp, hits, ripples,
         );
     }
 }
@@ -526,6 +583,7 @@ fn render_qs_page_1(
     panels: &PanelsState,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<PanelRippleTarget>,
 ) {
     let large_tiles = [
         TileSpec {
@@ -621,7 +679,7 @@ fn render_qs_page_1(
             large_w,
             tile_h,
         );
-        render_large_tile(canvas, rect, spec, panels, sp, hits);
+        render_large_tile(canvas, rect, spec, panels, sp, hits, ripples);
     }
 
     let row3_y = y + 3.0 * (tile_h + gap);
@@ -653,7 +711,7 @@ fn render_qs_page_1(
     for (idx, &(morph_idx, icon, active, unavail, action)) in small_tiles.iter().enumerate() {
         let rect = Rect::new(x + idx as f32 * (small_w + gap), row3_y, small_w, tile_h);
         render_small_tile(
-            canvas, rect, morph_idx, icon, active, unavail, action, panels, sp, hits,
+            canvas, rect, morph_idx, icon, active, unavail, action, panels, sp, hits, ripples,
         );
     }
 }
@@ -665,6 +723,7 @@ fn render_large_tile(
     panels: &PanelsState,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<PanelRippleTarget>,
 ) {
     let radius = panels.tile_corner_radius(spec.morph_idx);
     let icon_sz = QsGeometry::TILE_LARGE_ICON_DP;
@@ -707,24 +766,46 @@ fn render_large_tile(
         let box_x = rect.x + 8.0;
         let box_y = rect.y + (rect.h - box_d) * 0.5;
         let box_r = panels.tile_icon_corner_radius(spec.morph_idx);
+        let box_rect = Rect::new(box_x, box_y, box_d, box_d);
         let box_bg = if spec.unavailable {
             sp.tile_unavailable_bg
         } else {
             sp.tile_circle_bg.lerp(sp.tile_active_bg, morph)
         };
-        canvas.fill_rounded_rect(Rect::new(box_x, box_y, box_d, box_d), [box_r; 4], box_bg);
+        canvas.fill_rounded_rect(box_rect, [box_r; 4], box_bg);
         hits.push(HitRegion {
-            rect: Rect::new(box_x, box_y, box_d, box_d),
+            rect: box_rect,
             action: spec.action,
         });
+        let right_rect = Rect::new(box_x + box_d + 2.0, rect.y, rect.w - box_d - 10.0, rect.h);
         let right_action = spec.expand_action.unwrap_or(spec.action);
         hits.push(HitRegion {
-            rect: Rect::new(box_x + box_d + 2.0, rect.y, rect.w - box_d - 10.0, rect.h),
+            rect: right_rect,
             action: right_action,
+        });
+        ripples.push(PanelRippleTarget {
+            target: RippleTarget {
+                rect,
+                radii: [radius; 4],
+                clip: rect,
+            },
+            tint: sp.ripple_on_dark,
+        });
+        ripples.push(PanelRippleTarget {
+            target: RippleTarget {
+                rect: box_rect,
+                radii: [box_r; 4],
+                clip: box_rect,
+            },
+            tint: if morph > 0.5 {
+                sp.ripple_on_primary
+            } else {
+                sp.ripple_on_dark
+            },
         });
         (
             box_x + box_d * 0.5,
-            box_x + box_d + 6.0,
+            box_x + box_d + 6.0, // XML: 86dp - 16dp = 70dp
             (rect.w - 78.0).max(20.0),
         )
     } else {
@@ -732,10 +813,23 @@ fn render_large_tile(
             rect,
             action: spec.action,
         });
+        ripples.push(PanelRippleTarget {
+            target: RippleTarget {
+                rect,
+                radii: [radius; 4],
+                clip: rect,
+            },
+            tint: if morph > 0.5 {
+                sp.ripple_on_primary
+            } else {
+                sp.ripple_on_dark
+            },
+        });
+        // XML `qs_tile_icon`: x = 38 - 16 = 22dp (+14 center = 36dp), text = 70dp
         (
-            rect.x + 12.0 + icon_sz * 0.5,
-            rect.x + 50.0,
-            (rect.w - 62.0).max(20.0),
+            rect.x + 22.0 + icon_sz * 0.5,
+            rect.x + 70.0,
+            (rect.w - 78.0).max(20.0),
         )
     };
 
@@ -750,8 +844,9 @@ fn render_large_tile(
     );
 
     if let Some(sub) = spec.subtitle {
+        // XML: title y=19.71 h=17.43, sub y=37.14 h=15.14
         canvas.draw_text(
-            Rect::new(text_x, rect.y + 17.0, text_w, 20.0),
+            Rect::new(text_x, rect.y + 19.7, text_w, 17.4),
             truncate_to_width(
                 spec.label,
                 FontFace::PlexSansMedium,
@@ -764,7 +859,7 @@ fn render_large_tile(
             TextAlign::Left,
         );
         canvas.draw_text(
-            Rect::new(text_x, rect.y + 38.0, text_w, 17.0),
+            Rect::new(text_x, rect.y + 37.1, text_w, 15.2),
             truncate_to_width(sub, FontFace::PlexSansMedium, 12.0, text_w),
             FontFace::PlexSansMedium,
             12.0,
@@ -800,17 +895,25 @@ fn render_small_tile(
     panels: &PanelsState,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<PanelRippleTarget>,
 ) {
     let radius = panels.tile_corner_radius(morph_idx);
+    let morph = panels
+        .tile_morph_springs
+        .get(morph_idx)
+        .map(|s| s.value.clamp(0.0, 1.0))
+        .unwrap_or(if active { 1.0 } else { 0.0 });
     let (bg, fg) = if unavailable {
         (sp.tile_unavailable_bg, sp.tile_unavailable_fg)
-    } else if active {
-        (sp.tile_active_bg, sp.tile_active_fg)
     } else {
-        (sp.tile_inactive_bg, sp.text_primary)
+        (
+            sp.tile_inactive_bg.lerp(sp.tile_active_bg, morph),
+            sp.text_primary.lerp(sp.tile_active_fg, morph),
+        )
     };
     canvas.fill_rounded_rect(rect, [radius; 4], bg);
-    let isz = QsGeometry::TILE_SMALL_ICON_DP;
+    // XML `qs_tile_small` -> `qs_tile_icon`: 32×32dp centered
+    let isz = 32.0;
     draw_icon(
         canvas,
         icon,
@@ -820,6 +923,18 @@ fn render_small_tile(
         fg,
     );
     hits.push(HitRegion { rect, action });
+    ripples.push(PanelRippleTarget {
+        target: RippleTarget {
+            rect,
+            radii: [radius; 4],
+            clip: rect,
+        },
+        tint: if morph > 0.5 {
+            sp.ripple_on_primary
+        } else {
+            sp.ripple_on_dark
+        },
+    });
 }
 
 fn render_m3e_brightness_slider(
@@ -925,6 +1040,7 @@ fn render_pager_strip(
     page_pos: f32,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<PanelRippleTarget>,
 ) {
     let strip_h = 48.0;
 
@@ -950,7 +1066,7 @@ fn render_pager_strip(
         action: HitAction::ToggleQsPage,
     });
 
-    // Right edit-grid button
+    // Right edit-grid button (XML `qs_edit_mode_button`: 48×48dp)
     let edit_rect = Rect::new(x + w - 48.0, y, 48.0, strip_h);
     draw_icon(
         canvas,
@@ -963,6 +1079,14 @@ fn render_pager_strip(
     hits.push(HitRegion {
         rect: edit_rect,
         action: HitAction::OpenSettings,
+    });
+    ripples.push(PanelRippleTarget {
+        target: RippleTarget {
+            rect: edit_rect,
+            radii: [24.0; 4],
+            clip: edit_rect,
+        },
+        tint: sp.ripple_on_dark,
     });
 }
 
