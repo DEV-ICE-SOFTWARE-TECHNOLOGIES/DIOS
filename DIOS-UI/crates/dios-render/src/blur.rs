@@ -244,7 +244,6 @@ impl DualKawaseBlur {
             &scene.view,
             &self.blit_u_buf,
         ));
-        self.scene = Some(scene);
         self.down_mips.clear();
         self.up_mips.clear();
         self.down_src_bgs.clear();
@@ -276,7 +275,7 @@ impl DualKawaseBlur {
         // Downsample source bind groups: pass i reads scene (i==0) or down_mips[i-1] with down_u_bufs[i]
         for i in 0..MIP_LEVELS {
             let src_view = if i == 0 {
-                &self.scene.as_ref().expect("scene created").view
+                &scene.view
             } else {
                 &self.down_mips[i - 1].view
             };
@@ -287,6 +286,7 @@ impl DualKawaseBlur {
                 &self.down_u_bufs[i],
             ));
         }
+        self.scene = Some(scene);
 
         // Upsample source bind groups: created lazily per level count via two static variants?
         // For levels L, pass i reads down_mips[L-1] when i == L-2, else up_mips[i+1].

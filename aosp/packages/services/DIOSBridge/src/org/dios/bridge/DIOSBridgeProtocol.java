@@ -1240,7 +1240,8 @@ public final class DIOSBridgeProtocol {
         if (envelopeJson == null || envelopeJson.isEmpty()) {
             return null;
         }
-        if (!envelopeJson.contains("\"status\":\"ok\"")) {
+        if (!envelopeJson.contains("\"status\":\"ok\"")
+                && !envelopeJson.contains("\"status\": \"ok\"")) {
             return null;
         }
         int idx = envelopeJson.indexOf("\"data\":");

@@ -21,6 +21,15 @@ allow aurad self:unix_stream_socket create_stream_socket_perms;
 allow aurad metadata_file:dir search;
 allow aurad aura_metadata_file:dir create_dir_perms;
 allow aurad aura_metadata_file:file create_file_perms;
+recovery_only(`
+  allow recovery metadata_file:dir search;
+  allow recovery aura_metadata_file:dir r_dir_perms;
+  allow recovery aura_metadata_file:file r_file_perms;
+')
+
+# Read /data/system/packages.list for SO_PEERCRED + SO_PEERSEC package verification
+allow aurad system_data_file:dir search;
+allow aurad packages_list_file:file r_file_perms;
 
 # Proc & sysfs capability probing and safe runtime telemetry
 allow aurad proc_meminfo:file r_file_perms;
@@ -30,6 +39,7 @@ allow aurad proc_cpuinfo:file r_file_perms;
 allow aurad proc_dirty:file r_file_perms;
 allow aurad proc_page_cluster:file r_file_perms;
 allow aurad proc_net:file r_file_perms;
+allow aurad proc_uptime:file r_file_perms;
 allow aurad sysfs:dir r_dir_perms;
 allow aurad sysfs_zram:dir r_dir_perms;
 allow aurad sysfs_zram:file rw_file_perms;

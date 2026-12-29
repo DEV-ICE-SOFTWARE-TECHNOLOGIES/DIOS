@@ -8,7 +8,7 @@
 
 ## Parity-First 2-Stage Strategy
 
-1. **Stage 1 — 1:1 Stock Pixel Android 17 in Pure Rust (*Active Focus*, Phases 1–2 / P0–P6):** Uncompromising 1:1 parity (`cheetah`, `1440×3120 @ 560dpi`) in `DIOS-UI` + `DIOSBridge` + `diosd` with WGSL SDFs, 120 Hz Dual-Kawase blur, Pure-Rust text shaping & emojis, and `DIOSFallbackThemeOverlay`.
+1. **Stage 1 — 1:1 Stock Pixel Android 17 in Pure Rust (*Active Focus*, Phases 1–2 / P0–P6):** Uncompromising 1:1 parity (`cheetah`, `1440×3120 @ 560dpi`) in `DIOS-UI` + `DIOSBridge` + `aurad` (legacy `diosd` deprecated fallback) with WGSL SDFs, 120 Hz Dual-Kawase blur, Pure-Rust text shaping & emojis, and `DIOSFallbackThemeOverlay`.
 2. **Stage 2 — Material X & Modular Android Heritage Engine (Phases 3–4):** Vibrant Android-11 & IBM Design palettes, 120 Hz AURA spring physics, IBM Sonic Brand audio/haptics, Android-11-Plus Settings, plus modular trait-based Android classics (Honeycomb bar, 2-Button Hybrid, Jelly Bean `GlowPad`, 3D Rolodex, WGSL Nexus live wallpapers).
 3. **Phase 5 — AURA Subsystem Merge & `AVB Yellow` Lock:** Unified Pure-Rust OS with verified boot (`dm-verity`, `SELinux Enforcing`, `avb_custom_key`).
 
