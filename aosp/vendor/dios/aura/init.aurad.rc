@@ -14,5 +14,5 @@ service aurad /system_ext/bin/aurad daemon
     class main
     user root
     group root system input 7500
-    socket aurad stream+listen+passcred 0660 root 7500
+    socket aurad stream+passcred 0660 root 7500
     seclabel u:r:aurad:s0
