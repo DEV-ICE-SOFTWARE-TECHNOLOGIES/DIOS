@@ -19,9 +19,15 @@ LUNCH_EXPLICIT=false
 GAPPS_EXPLICIT=false
 DIOS_DEVICE="${DIOS_DEFAULT_DEVICE:-myron}"
 DIOS_GAPPS="${DIOS_DEFAULT_GAPPS:-none}"
+BUILD_AURA=false
 ORIG_ARGS=("$@")
 
 # Populated from devices.toml by load_device_config()
+AURA_SOURCE="sibling"
+AURA_SIBLING_DIR="../AURA"
+AURA_RECOVERY_BIN="aura-recovery"
+AURA_DAEMON_BIN="aura-arm64"
+
 DEV_NAME=""
 DEV_SOC_COMMON=""
 DEV_DIR=""
@@ -30,6 +36,9 @@ DEV_BUILD_TARGET=""
 DEV_VENDOR_CHECK_FILE=""
 DEV_EXTRACT_SCRIPT=""
 DEV_DEFAULT_GAPPS=""
+DEV_AURA_ENGINE="true"
+DEV_AURA_RECOVERY_MODE="stock-hijack"
+DEV_AVB_LOCK_MODE="none"
 
 usage() {
   cat <<'EOF'
@@ -41,12 +50,15 @@ Global Options:
   --device <id>             Select target device from devices.toml (default from DIOS.cfg)
   --gapps <profile>         Set WITH_AURA_GAPPS (none|dios_snapdragon|core|microg)
   --lunch <target>          Override AOSP lunch target from devices.toml
+  --build-aura              Build AURA aarch64-musl prebuilts in ../AURA before staging
   -j, --jobs <count>        Override parallel build jobs (default: 20 for full image, 32 for components)
   -h, --help                Show this help message
 
 Commands:
   devices                   List all registered devices from devices.toml with manifest/vendor status
-  stage                     Mirror aosp/ overlay and sync optional device manifests
+  stage                     Mirror aosp/ overlay, AURA prebuilts, and optional device manifests
+  hijack-recovery <stock_img> [--out <out_img>]
+                            Convert a stock recovery/vendor_boot image via host `aura recovery convert` (gsi)
   init                      Initialize Clean AOSP checkout in aosp-src/ and stage DIOS modules
   sync                      Sync AOSP source tree and refresh DIOS module staging
   clean [--installclean|--rust]
@@ -154,8 +166,14 @@ if dev_id not in devices:
     sys.exit(2)
 
 d = devices[dev_id]
+aura = data.get("aura", {})
 def out(key, val):
     print(f"{key}={val}")
+
+out("AURA_SOURCE", aura.get("source", "sibling"))
+out("AURA_SIBLING_DIR", aura.get("sibling_dir", "../AURA"))
+out("AURA_RECOVERY_BIN", aura.get("recovery_bin", "aura-recovery"))
+out("AURA_DAEMON_BIN", aura.get("daemon_bin", "aura-arm64"))
 
 out("DEV_NAME", d.get("name", dev_id))
 out("DEV_LUNCH", d["lunch_target"])
@@ -166,12 +184,19 @@ out("DEV_BUILD_TARGET", d["build_target"])
 out("DEV_VENDOR_CHECK_FILE", d.get("vendor_check_file", ""))
 out("DEV_EXTRACT_SCRIPT", d.get("extract_script", ""))
 out("DEV_DEFAULT_GAPPS", d.get("default_gapps", "none"))
+out("DEV_AURA_ENGINE", "true" if d.get("aura_engine", True) else "false")
+out("DEV_AURA_RECOVERY_MODE", d.get("aura_recovery_mode", "stock-hijack"))
+out("DEV_AVB_LOCK_MODE", d.get("avb_lock_mode", "none"))
 PY
   )" || die "Failed to load device '$DIOS_DEVICE' from $DEVICES_TOML"
 
   local manifests_str="" dev_lunch=""
   while IFS='=' read -r k v; do
     case "$k" in
+      AURA_SOURCE) AURA_SOURCE="$v" ;;
+      AURA_SIBLING_DIR) AURA_SIBLING_DIR="$v" ;;
+      AURA_RECOVERY_BIN) AURA_RECOVERY_BIN="$v" ;;
+      AURA_DAEMON_BIN) AURA_DAEMON_BIN="$v" ;;
       DEV_NAME) DEV_NAME="$v" ;;
       DEV_LUNCH) dev_lunch="$v" ;;
       DEV_SOC_COMMON) DEV_SOC_COMMON="$v" ;;
@@ -181,6 +206,9 @@ PY
       DEV_VENDOR_CHECK_FILE) DEV_VENDOR_CHECK_FILE="$v" ;;
       DEV_EXTRACT_SCRIPT) DEV_EXTRACT_SCRIPT="$v" ;;
       DEV_DEFAULT_GAPPS) DEV_DEFAULT_GAPPS="$v" ;;
+      DEV_AURA_ENGINE) DEV_AURA_ENGINE="$v" ;;
+      DEV_AURA_RECOVERY_MODE) DEV_AURA_RECOVERY_MODE="$v" ;;
+      DEV_AVB_LOCK_MODE) DEV_AVB_LOCK_MODE="$v" ;;
     esac
   done <<< "$parsed"
 
@@ -335,6 +363,90 @@ mirror_dir() {
   )
 }
 
+stage_aura_prebuilts() {
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  local prebuilt_dir="$aosp_dir/vendor/dios/aura/prebuilt"
+  local aura_root="$AURA_SIBLING_DIR"
+  if [[ "$aura_root" != /* ]]; then
+    aura_root="$DIOS_ROOT/$aura_root"
+  fi
+
+  local key_dir="$HOME/.config/dios-keys/$DIOS_DEVICE"
+  local pub_src="$key_dir/seamless.pub"
+  local daemon_src="$aura_root/target/$AURA_DAEMON_BIN"
+  if [[ ! -f "$daemon_src" ]]; then
+    daemon_src="$aura_root/target/aarch64-unknown-linux-musl/release/aura"
+  fi
+  local rec_src="$aura_root/target/${AURA_RECOVERY_BIN}-arm64"
+  if [[ ! -f "$rec_src" ]]; then
+    rec_src="$aura_root/target/aarch64-unknown-linux-musl/release/$AURA_RECOVERY_BIN"
+  fi
+  local quirks_src="$aura_root/REGISTRY/device-quirks.toml"
+
+  if [[ "$AURA_SOURCE" != "sibling" ]]; then
+    warn "AURA source '$AURA_SOURCE' is configured; only local sibling staging is automatic right now."
+    return 0
+  fi
+
+  if [[ "$DRY_RUN" == true ]]; then
+    if [[ "$BUILD_AURA" == true ]]; then
+      log "[dry-run] Build AURA musl binaries in $aura_root (full + --features recovery)"
+    fi
+    log "[dry-run] Stage AURA prebuilts -> $prebuilt_dir ({$AURA_DAEMON_BIN,$AURA_RECOVERY_BIN,seamless.pub,device-quirks.toml})"
+    return 0
+  fi
+
+  if [[ "$BUILD_AURA" == true ]]; then
+    log "Building AURA aarch64-unknown-linux-musl binaries in $aura_root..."
+    (
+      cd "$aura_root"
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-rust-lld}" \
+        cargo build --release -p aura-cli --target aarch64-unknown-linux-musl
+      cp -f target/aarch64-unknown-linux-musl/release/aura "target/$AURA_DAEMON_BIN"
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER="${CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER:-rust-lld}" \
+        cargo build --release -p aura-cli --no-default-features --features recovery --target aarch64-unknown-linux-musl
+      cp -f target/aarch64-unknown-linux-musl/release/aura "target/${AURA_RECOVERY_BIN}-arm64"
+    )
+    daemon_src="$aura_root/target/$AURA_DAEMON_BIN"
+    rec_src="$aura_root/target/${AURA_RECOVERY_BIN}-arm64"
+  fi
+
+  [[ -f "$daemon_src" ]] || die "Missing AURA daemon binary ($daemon_src). Pass --build-aura or build in $aura_root."
+  [[ -f "$rec_src" ]] || die "Missing AURA recovery binary ($rec_src). Pass --build-aura or build in $aura_root."
+  [[ -f "$quirks_src" ]] || die "Missing AURA device-quirks.toml ($quirks_src)."
+
+  # Keep Seamless dev keys strictly outside the Git repositories.
+  if [[ ! -f "$pub_src" ]]; then
+    mkdir -p "$key_dir"
+    chmod 0700 "$key_dir"
+    if command -v openssl >/dev/null 2>&1; then
+      openssl genpkey -algorithm ED25519 -out "$key_dir/seamless.pem" >/dev/null 2>&1
+      chmod 0600 "$key_dir/seamless.pem"
+      openssl pkey -in "$key_dir/seamless.pem" -pubout -outform DER 2>/dev/null \
+        | tail -c 32 | od -An -tx1 | tr -d ' \n' > "$pub_src"
+      printf '\n' >> "$pub_src"
+    else
+      python3 - "$pub_src" <<'PY'
+import pathlib, secrets, sys
+pathlib.Path(sys.argv[1]).write_text(secrets.token_hex(32) + "\n", encoding="utf-8")
+PY
+    fi
+    chmod 0644 "$pub_src"
+    log "Generated local Seamless dev keypair outside repo: $key_dir/"
+  fi
+
+  mkdir -p "$prebuilt_dir"
+  cp -f "$daemon_src" "$prebuilt_dir/$AURA_DAEMON_BIN"
+  chmod 0755 "$prebuilt_dir/$AURA_DAEMON_BIN"
+  cp -f "$rec_src" "$prebuilt_dir/$AURA_RECOVERY_BIN"
+  chmod 0755 "$prebuilt_dir/$AURA_RECOVERY_BIN"
+  cp -f "$pub_src" "$prebuilt_dir/seamless.pub"
+  chmod 0644 "$prebuilt_dir/seamless.pub"
+  cp -f "$quirks_src" "$prebuilt_dir/device-quirks.toml"
+  chmod 0644 "$prebuilt_dir/device-quirks.toml"
+  log "Staged AURA prebuilts into $prebuilt_dir"
+}
+
 link_dios_modules() {
   local aosp_dir="$DIOS_ROOT/aosp-src"
   local rel_paths=("vendor/dios")
@@ -371,6 +483,7 @@ link_dios_modules() {
     mirror_dir "$DIOS_ROOT/aosp/$rel" "$aosp_dir/$rel"
   done
 
+  stage_aura_prebuilts
   stage_local_manifests
 
   local shell_so="$DIOS_ROOT/DIOS-UI/target/aarch64-linux-android/release/libdios_android.so"
@@ -401,6 +514,16 @@ preflight_checks() {
         warn "Extracted vendor tree missing ($vendor_path). $hint"
       else
         die "Missing extracted vendor tree ($vendor_path). $hint"
+      fi
+    fi
+  fi
+
+  if [[ "$DEV_AVB_LOCK_MODE" == "yellow-custom-key" ]]; then
+    if [[ -z "${DIOS_AVB_KEY_DIR:-}" || ! -f "${DIOS_AVB_KEY_DIR}/avb_rsa4096.pem" ]]; then
+      if [[ "$DRY_RUN" == true ]]; then
+        warn "AVB Yellow mode requires DIOS_AVB_KEY_DIR containing avb_rsa4096.pem."
+      else
+        die "AVB Yellow mode requires DIOS_AVB_KEY_DIR containing avb_rsa4096.pem (fail-closed; refusing AOSP testkeys)."
       fi
     fi
   fi
@@ -467,6 +590,7 @@ cmd_sync() {
     [[ -x "$repo_bin" ]] || die "repo tool not found."
   fi
 
+  stage_aura_prebuilts
   stage_local_manifests
   log "Syncing AOSP tree (-j$DIOS_SYNC_JOBS)..."
   if [[ "$DRY_RUN" == true ]]; then
@@ -595,6 +719,11 @@ cmd_build() {
     ccache_exec="$(command -v ccache || echo /usr/bin/ccache)"
   fi
 
+  local with_aura_recovery="false"
+  if [[ "$DEV_AURA_RECOVERY_MODE" == "native" ]]; then
+    with_aura_recovery="true"
+  fi
+
   if [[ "$DRY_RUN" == true ]]; then
     link_dios_modules
     if [[ "$use_ccache_val" == "1" ]]; then
@@ -602,13 +731,16 @@ cmd_build() {
     else
       log "[dry-run] export USE_CCACHE=0 (ccache disabled; using incremental out/)"
     fi
-    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && WITH_AURA_GAPPS=$DIOS_GAPPS lunch $DIOS_LUNCH_TARGET && WITH_AURA_GAPPS=$DIOS_GAPPS USE_CCACHE=$use_ccache_val GOMEMLIMIT=$gomemlimit GOGC=$gogc _JAVA_OPTIONS=\"$java_opts\"$dexpreopt_note m ${make_args[*]} ${targets[*]})"
+    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && WITH_AURA_ENGINE=$DEV_AURA_ENGINE WITH_AURA_RECOVERY=$with_aura_recovery DIOS_AVB_LOCK_MODE=$DEV_AVB_LOCK_MODE WITH_AURA_GAPPS=$DIOS_GAPPS lunch $DIOS_LUNCH_TARGET && WITH_AURA_ENGINE=$DEV_AURA_ENGINE WITH_AURA_RECOVERY=$with_aura_recovery DIOS_AVB_LOCK_MODE=$DEV_AVB_LOCK_MODE WITH_AURA_GAPPS=$DIOS_GAPPS USE_CCACHE=$use_ccache_val GOMEMLIMIT=$gomemlimit GOGC=$gogc _JAVA_OPTIONS=\"$java_opts\"$dexpreopt_note m ${make_args[*]} ${targets[*]})"
     return 0
   fi
 
   [[ -f "$aosp_dir/build/envsetup.sh" ]] || die "AOSP source tree missing in $aosp_dir. Run init/sync first."
   link_dios_modules
 
+  export WITH_AURA_ENGINE="$DEV_AURA_ENGINE"
+  export WITH_AURA_RECOVERY="$with_aura_recovery"
+  export DIOS_AVB_LOCK_MODE="$DEV_AVB_LOCK_MODE"
   export WITH_AURA_GAPPS="$DIOS_GAPPS"
   export USE_CCACHE="$use_ccache_val"
   if [[ "$use_ccache_val" == "1" ]]; then
@@ -741,6 +873,7 @@ cmd_package() {
     mkdir -p "$out_dir"
     cp -f "$ota_zip" "$out_zip"
     (cd "$out_dir" && sha256sum "${artifact_base}-ota.zip" > "${artifact_base}-ota.zip.sha256")
+    export_avb_pkmd "$out_dir" "$artifact_base"
     log "Packaged release: $out_zip"
     return 0
   fi
@@ -776,6 +909,71 @@ cmd_package() {
 
   (cd "$out_dir" && sha256sum "${artifact_base}.img.xz" > "${artifact_base}.img.xz.sha256")
   log "Packaged release: $out_xz"
+}
+
+export_avb_pkmd() {
+  local out_dir="$1"
+  local artifact_base="$2"
+  [[ "$DEV_AVB_LOCK_MODE" == "yellow-custom-key" ]] || return 0
+
+  local pkmd_dst="$out_dir/${artifact_base}-pkmd.bin"
+  if [[ -n "${DIOS_AVB_KEY_DIR:-}" && -f "${DIOS_AVB_KEY_DIR}/avb_pkmd.bin" ]]; then
+    cp -f "${DIOS_AVB_KEY_DIR}/avb_pkmd.bin" "$pkmd_dst"
+    log "Exported AVB pkmd.bin: $pkmd_dst"
+    return 0
+  fi
+
+  local aura_root="$AURA_SIBLING_DIR"
+  [[ "$aura_root" == /* ]] || aura_root="$DIOS_ROOT/$aura_root"
+  local aura_host="$aura_root/target/release/aura"
+  if [[ -x "$aura_host" && -n "${DIOS_AVB_KEY_DIR:-}" && -f "${DIOS_AVB_KEY_DIR}/vault-keys.enc" && -n "${DIOS_AVB_PASSPHRASE:-}" ]]; then
+    "$aura_host" avb export-pkmd \
+      --vault "${DIOS_AVB_KEY_DIR}/vault-keys.enc" \
+      --output "$pkmd_dst" \
+      --passphrase "$DIOS_AVB_PASSPHRASE"
+    log "Exported AVB pkmd.bin via aura: $pkmd_dst"
+  else
+    warn "AVB Yellow pkmd.bin export skipped (provide avb_pkmd.bin or vault-keys.enc + DIOS_AVB_PASSPHRASE)."
+  fi
+}
+
+cmd_hijack_recovery() {
+  [[ $# -ge 1 ]] || die "Usage: DIOS-build.sh hijack-recovery <stock_img> [--out <out_img>]"
+  local stock_img="$1"
+  shift
+  local out_img=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --out|-o)
+        [[ $# -ge 2 ]] || die "--out requires a path"
+        out_img="$2"
+        shift 2
+        ;;
+      *)
+        die "Unknown hijack-recovery option: $1"
+        ;;
+    esac
+  done
+  if [[ -z "$out_img" ]]; then
+    out_img="${stock_img%.img}-aura-hijack.img"
+  fi
+
+  local aura_root="$AURA_SIBLING_DIR"
+  [[ "$aura_root" == /* ]] || aura_root="$DIOS_ROOT/$aura_root"
+  local aura_host="$aura_root/target/release/aura"
+
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] $aura_host recovery convert $stock_img --mode stock --out $out_img"
+    return 0
+  fi
+
+  [[ -f "$stock_img" ]] || die "Stock image not found: $stock_img"
+  if [[ -x "$aura_host" ]]; then
+    "$aura_host" recovery convert "$stock_img" --mode stock --out "$out_img"
+  else
+    (cd "$aura_root" && cargo run --release -p aura-cli -- recovery convert "$stock_img" --mode stock --out "$out_img")
+  fi
+  log "Hijacked recovery image written to $out_img"
 }
 
 cmd_dsu() {
@@ -985,6 +1183,10 @@ while [[ $# -gt 0 ]]; do
       LUNCH_EXPLICIT=true
       shift 2
       ;;
+    --build-aura)
+      BUILD_AURA=true
+      shift
+      ;;
     -j|--jobs)
       [[ $# -ge 2 ]] || die "--jobs requires an argument"
       DIOS_BUILD_JOBS="$2"
@@ -1022,6 +1224,9 @@ load_device_config
 case "$COMMAND" in
   stage)
     cmd_stage "$@"
+    ;;
+  hijack-recovery)
+    cmd_hijack_recovery "$@"
     ;;
   init)
     cmd_init "$@"

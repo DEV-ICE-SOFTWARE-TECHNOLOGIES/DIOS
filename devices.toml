@@ -3,6 +3,14 @@
 
 schema_version = 1
 
+[aura]
+source = "sibling"
+sibling_dir = "../AURA"
+recovery_bin = "aura-recovery"
+daemon_bin = "aura-arm64"
+release_tag = ""
+sha256_manifest = ""
+
 [devices.myron]
 name = "POCO F8 Ultra"
 manufacturer = "Xiaomi"
@@ -16,6 +24,9 @@ vendor_check_dir = "vendor/xiaomi/myron"
 vendor_check_file = "vendor/xiaomi/myron/myron-vendor.mk"
 extract_script = "aosp/device/dios/myron/extract-files/extract-myron-vendor.sh"
 default_gapps = "none"
+aura_engine = true
+aura_recovery_mode = "native"
+avb_lock_mode = "orange-unlocked"
 
 [devices.gsi]
 name = "DIOS Generic System Image (ARM64)"
@@ -30,3 +41,6 @@ vendor_check_dir = ""
 vendor_check_file = ""
 extract_script = ""
 default_gapps = "none"
+aura_engine = true
+aura_recovery_mode = "stock-hijack"
+avb_lock_mode = "none"

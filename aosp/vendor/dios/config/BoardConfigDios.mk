@@ -8,3 +8,6 @@
 SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += \
     packages/services/DIOSDaemon/sepolicy \
     vendor/dios/sepolicy/private
+
+# Unified AVB-Yellow custom-key build contract (fail-closed)
+include vendor/dios/config/BoardConfigAvb.mk

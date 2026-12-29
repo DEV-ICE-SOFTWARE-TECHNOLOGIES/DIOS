@@ -28,7 +28,7 @@ check_blobs_and_sizes() {
   local blob_hits="" size_hits="" file sz
   while IFS= read -r -d '' file; do
     case "$file" in
-      *.apk|*.so|*.ko|*.jar|*.img|*.dtb|*.zip|*.xz|*.tgz|*.tar.gz|*.jks|*.keystore|*.pem|*.pk8|*.p12)
+      aosp/vendor/dios/aura/prebuilt/*|*.pub|pkmd.bin|*/pkmd.bin|*.apk|*.so|*.ko|*.jar|*.img|*.dtb|*.zip|*.xz|*.tgz|*.tar.gz|*.jks|*.keystore|*.pem|*.pk8|*.p12)
         blob_hits="${blob_hits}  $file"$'\n'
         ;;
     esac
@@ -112,12 +112,41 @@ if not isinstance(devices, dict) or not devices:
     sys.stderr.write("devices.toml must define a non-empty [devices] table\n")
     sys.exit(1)
 
+aura = data.get("aura")
+if not isinstance(aura, dict):
+    sys.stderr.write("devices.toml must define an [aura] table\n")
+    sys.exit(1)
+if aura.get("source") not in ("sibling", "release"):
+    sys.stderr.write(f"Invalid [aura].source: {aura.get('source')!r} (expected sibling|release)\n")
+    sys.exit(1)
+for key in ("recovery_bin", "daemon_bin"):
+    val = aura.get(key, "")
+    if not val:
+        sys.stderr.write(f"[aura] missing required key '{key}'\n")
+        sys.exit(1)
+    if "lite" in str(val).lower():
+        sys.stderr.write(f"[aura].{key} must not contain 'lite': {val}\n")
+        sys.exit(1)
+
 required = ("lunch_target", "device_dir", "build_target")
 for dev_id, d in devices.items():
     for key in required:
         if not d.get(key):
             sys.stderr.write(f"Device '{dev_id}' missing required key '{key}'\n")
             sys.exit(1)
+    if not isinstance(d.get("aura_engine"), bool):
+        sys.stderr.write(f"Device '{dev_id}' must set boolean aura_engine\n")
+        sys.exit(1)
+    if d.get("aura_recovery_mode") not in ("native", "stock-hijack"):
+        sys.stderr.write(
+            f"Device '{dev_id}' invalid aura_recovery_mode: {d.get('aura_recovery_mode')!r}\n"
+        )
+        sys.exit(1)
+    if d.get("avb_lock_mode") not in ("none", "orange-unlocked", "yellow-custom-key"):
+        sys.stderr.write(
+            f"Device '{dev_id}' invalid avb_lock_mode: {d.get('avb_lock_mode')!r}\n"
+        )
+        sys.exit(1)
     if not os.path.isdir(os.path.join(root, d["device_dir"])):
         sys.stderr.write(f"Device '{dev_id}' device_dir missing: {d['device_dir']}\n")
         sys.exit(1)
