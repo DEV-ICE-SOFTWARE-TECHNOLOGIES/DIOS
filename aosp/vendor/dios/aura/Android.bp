@@ -8,10 +8,20 @@
 
 cc_prebuilt_binary {
     name: "aura_recovery_bin",
-    stem: "recovery",
+    stem: "aura_recovery",
     recovery: true,
     overrides: ["recovery"],
     srcs: ["prebuilt/aura-recovery"],
+    init_rc: ["init.aura_recovery.rc"],
+    required: [
+        "e2fsdroid.recovery",
+        "init_recovery.rc",
+        "minadbd",
+        "mke2fs.conf.recovery",
+        "mke2fs.recovery",
+        "recovery_deps",
+        "ueventd.rc.recovery",
+    ],
     strip: {
         none: true,
     },

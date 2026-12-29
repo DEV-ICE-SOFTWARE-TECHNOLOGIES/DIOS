@@ -781,43 +781,14 @@ public final class DIOSStateCollector {
     }
 
     private String queryDiosd(String jsonRequest) {
-        // Communicate strictly with diosd over /dev/socket/diosd to avoid SELinux proc/sysfs denials.
-        try (LocalSocket sock = new LocalSocket()) {
-            sock.connect(new LocalSocketAddress(
-                    "/dev/socket/diosd", LocalSocketAddress.Namespace.FILESYSTEM));
-            sock.setSoTimeout(250);
-            byte[] req = jsonRequest.getBytes(StandardCharsets.UTF_8);
-            byte[] hdr = new byte[]{
-                    (byte) ((req.length >>> 24) & 0xFF),
-                    (byte) ((req.length >>> 16) & 0xFF),
-                    (byte) ((req.length >>> 8) & 0xFF),
-                    (byte) (req.length & 0xFF)
-            };
-            OutputStream os = sock.getOutputStream();
-            os.write(hdr);
-            os.write(req);
-            os.flush();
-            InputStream is = sock.getInputStream();
-            byte[] respHdr = new byte[4];
-            if (is.read(respHdr) == 4) {
-                int len = ((respHdr[0] & 0xFF) << 24)
-                        | ((respHdr[1] & 0xFF) << 16)
-                        | ((respHdr[2] & 0xFF) << 8)
-                        | (respHdr[3] & 0xFF);
-                if (len > 0 && len < 65536) {
-                    byte[] body = new byte[len];
-                    int off = 0;
-                    while (off < len) {
-                        int n = is.read(body, off, len - off);
-                        if (n < 0) break;
-                        off += n;
-                    }
-                    return new String(body, 0, off, StandardCharsets.UTF_8);
-                }
-            }
-        } catch (Exception ignored) {
+        // Route strictly through aurad IPC v2 (with legacy /dev/socket/diosd fallback).
+        if (jsonRequest.contains("GetHwCapabilities")) {
+            return AuradClient.probeCapabilities();
         }
-        return null;
+        if (jsonRequest.contains("GetTelemetry")) {
+            return AuradClient.getTelemetry();
+        }
+        return AuradClient.sendLegacyDiosd(jsonRequest);
     }
 
     private static float parseJsonFloat(String json, String field, float fallback) {
@@ -995,7 +966,7 @@ public final class DIOSStateCollector {
 
         if (!diosdCapsProbed) {
             String json = queryDiosd("{\"cmd\":\"GetHwCapabilities\"}");
-            if (json != null && json.contains("\"HwCapabilities\"")) {
+            if (json != null && (json.contains("\"HwCapabilities\"") || json.contains("\"max_refresh_hz\""))) {
                 diosdDcDimming = parseJsonBool(json, "dc_dimming", false);
                 diosdChargeLimit = parseJsonBool(json, "charge_limit", false);
                 diosdSlowCharge = parseJsonBool(json, "slow_charge", false);

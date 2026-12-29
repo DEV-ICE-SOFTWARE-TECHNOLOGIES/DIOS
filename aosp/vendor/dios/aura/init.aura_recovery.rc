@@ -1,0 +1,12 @@
+#
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Overrides stock /init.rc `service recovery` to launch Pure-Rust AURA Recovery.
+#
+
+service recovery /system/bin/aura_recovery run --backend recovery
+    override
+    socket recovery stream 422 system system
+    seclabel u:r:recovery:s0
+    user root

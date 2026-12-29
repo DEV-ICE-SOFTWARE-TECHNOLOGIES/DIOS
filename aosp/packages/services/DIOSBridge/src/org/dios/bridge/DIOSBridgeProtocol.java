@@ -1222,4 +1222,81 @@ public final class DIOSBridgeProtocol {
             pos++;
         }
     }
+
+    public static final int AURAD_PROTOCOL_VERSION = 2;
+
+    /** Builds a protocol_version=2 envelope JSON string for {@code aurad}. */
+    public static String buildAuradEnvelopeV2(long requestId, String payloadJson) {
+        return "{\"protocol_version\":" + AURAD_PROTOCOL_VERSION
+                + ",\"request_id\":" + requestId
+                + ",\"payload\":" + payloadJson + "}";
+    }
+
+    /**
+     * Validates an {@code aurad} response envelope and returns the raw JSON of
+     * {@code payload.data} when {@code status == "ok"}, or {@code null} on error.
+     */
+    public static String extractAuradOkData(String envelopeJson) {
+        if (envelopeJson == null || envelopeJson.isEmpty()) {
+            return null;
+        }
+        if (!envelopeJson.contains("\"status\":\"ok\"")) {
+            return null;
+        }
+        int idx = envelopeJson.indexOf("\"data\":");
+        if (idx < 0) {
+            return "{}";
+        }
+        int start = idx + 7;
+        while (start < envelopeJson.length() && Character.isWhitespace(envelopeJson.charAt(start))) {
+            start++;
+        }
+        if (start >= envelopeJson.length()) {
+            return null;
+        }
+        char open = envelopeJson.charAt(start);
+        if (open != '{' && open != '[') {
+            int end = start;
+            while (end < envelopeJson.length()
+                    && envelopeJson.charAt(end) != ','
+                    && envelopeJson.charAt(end) != '}') {
+                end++;
+            }
+            return envelopeJson.substring(start, end).trim();
+        }
+        char close = open == '{' ? '}' : ']';
+        int depth = 0;
+        boolean inStr = false;
+        boolean esc = false;
+        for (int i = start; i < envelopeJson.length(); i++) {
+            char c = envelopeJson.charAt(i);
+            if (inStr) {
+                if (esc) {
+                    esc = false;
+                } else if (c == '\\') {
+                    esc = true;
+                } else if (c == '"') {
+                    inStr = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inStr = true;
+            } else if (c == open) {
+                depth++;
+            } else if (c == close) {
+                depth--;
+                if (depth == 0) {
+                    return envelopeJson.substring(start, i + 1);
+                }
+            }
+        }
+        return null;
+    }
+
+    public static String escapeJsonString(String s) {
+        StringBuilder sb = new StringBuilder();
+        appendJsonString(sb, s);
+        return sb.toString();
+    }
 }

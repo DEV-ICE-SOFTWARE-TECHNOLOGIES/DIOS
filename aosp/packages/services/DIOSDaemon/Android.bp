@@ -1,3 +1,5 @@
+// DEPRECATED: Retained only as fallback when WITH_AURA_ENGINE=false.
+// Default builds use unified `aurad` from vendor/dios/aura/Android.bp (overrides: ["diosd"]).
 rust_binary {
     name: "diosd",
     crate_name: "diosd",

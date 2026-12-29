@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/DEV-ICE-SOFTWARE-TECHNOLOGIES/DIOS"
-description = "DIOS two-stage Rust system daemon for hardware probing, ZRAM, sysctl, display refresh rate, evdev shortcuts, and telemetry IPC."
+description = "DEPRECATED (fallback only when WITH_AURA_ENGINE=false; replaced by aurad): DIOS two-stage Rust system daemon."
 
 # Zero external dependencies so AOSP Soong `rust_binary` compiles standalone.
 [dependencies]

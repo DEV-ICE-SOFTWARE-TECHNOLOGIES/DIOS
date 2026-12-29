@@ -1,3 +1,4 @@
+//! DEPRECATED (fallback only when `WITH_AURA_ENGINE=false`; replaced by unified `aurad`).
 //! DIOS System Daemon (`diosd`) — two-stage hardware probing, tuning, and IPC.
 
 mod display;

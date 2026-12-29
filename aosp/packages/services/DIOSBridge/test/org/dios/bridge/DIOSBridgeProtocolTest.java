@@ -15,6 +15,7 @@ public final class DIOSBridgeProtocolTest {
         testRejectsOversizedFrame();
         testParseBridgeCommands();
         testEncodeBridgeEvents();
+        testAuradProtocolV2EnvelopeAndParsing();
 
         if (args.length == 2 && "--emit-state-frame".equals(args[0])) {
             byte[] frame = DIOSBridgeProtocol.encodeFrame(
@@ -333,6 +334,21 @@ public final class DIOSBridgeProtocolTest {
         s.lastScreenshot.width = 1080;
         s.lastScreenshot.height = 2340;
         return s;
+    }
+
+    private static void testAuradProtocolV2EnvelopeAndParsing() {
+        String env = DIOSBridgeProtocol.buildAuradEnvelopeV2(
+                42L, "{\"op\":\"dios_hw_probe_capabilities\"}");
+        assertTrue(env.contains("\"protocol_version\":2"), "aurad v2 version");
+        assertTrue(env.contains("\"request_id\":42"), "aurad request_id");
+        assertTrue(env.contains("\"op\":\"dios_hw_probe_capabilities\""), "aurad op");
+
+        String okResp = "{\"protocol_version\":2,\"request_id\":42,\"payload\":{\"status\":\"ok\",\"data\":{\"max_refresh_hz\":120,\"bypass_charging\":true}}}";
+        String data = DIOSBridgeProtocol.extractAuradOkData(okResp);
+        assertTrue(data != null && data.contains("\"max_refresh_hz\":120"), "aurad ok data");
+
+        String errResp = "{\"protocol_version\":2,\"request_id\":42,\"payload\":{\"status\":\"err\",\"code\":\"EACCES\",\"message\":\"denied\",\"recoverable\":false}}";
+        assertTrue(DIOSBridgeProtocol.extractAuradOkData(errResp) == null, "aurad err must return null");
     }
 
     private static void assertTrue(boolean cond, String msg) {

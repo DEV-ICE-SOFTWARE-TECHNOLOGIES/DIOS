@@ -34,8 +34,6 @@ allow aurad sysfs:dir r_dir_perms;
 allow aurad sysfs_zram:dir r_dir_perms;
 allow aurad sysfs_zram:file rw_file_perms;
 allow aurad sysfs_lru_gen_enabled:file rw_file_perms;
-allow aurad sysfs_batteryinfo:dir r_dir_perms;
-allow aurad sysfs_batteryinfo:file r_file_perms;
 allow aurad sysfs_thermal:dir r_dir_perms;
 allow aurad sysfs_thermal:file r_file_perms;
 

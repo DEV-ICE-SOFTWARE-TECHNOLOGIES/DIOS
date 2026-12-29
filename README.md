@@ -4,7 +4,7 @@
 
 # DIOS (AURA OS) — DevIce Operating System
 
-**DIOS (AURA OS)** is a daily-driver Android OS for smartphones and tablets built on **Clean AOSP 17** (`android-17.0.0_r2`) paired with a **100% Pure-Rust system UI** (`wgpu`/Vulkan) — converged directly with [`DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA`](https://github.com/DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA) so Pure-Rust daemons (`aurad`/`diosd-core`), recovery (`aura-recovery`), files/OverlayFS/Cloud Backup (`aura-files`), and AVB Auto-OTA (`aura-avb`) are shared instead of duplicated.
+**DIOS (AURA OS)** is a daily-driver Android OS for smartphones and tablets built on **Clean AOSP 17** (`android-17.0.0_r2`) paired with a **100% Pure-Rust system UI** (`wgpu`/Vulkan) — converged directly with [`DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA`](https://github.com/DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA) under the **Engine-unter-OS** architecture: unified Pure-Rust daemon (`aurad`, IPC v2 with `SO_PEERCRED` + `SO_PEERSEC` role enforcement, replacing deprecated `diosd`), native recovery (`aura-recovery` via `overrides: ["recovery"]` for full ROM targets, `stock-hijack` via `DIOS-build.sh hijack-recovery` for GSIs), `/metadata/aura/theme.toml` sync, and unified `avb_custom_key` / AVB-Yellow contract (`BoardConfigAvb.mk`).
 
 ## Parity-First 2-Stage Strategy
 
@@ -28,12 +28,12 @@ DIOS/
 ├── DIOS-UI/                     # Device-independent Pure-Rust UI workspace (wgpu/WGSL)
 ├── manifests/                   # Optional empty hook dir (0 external third-party repos)
 ├── aosp/                        # 1:1 AOSP tree overlay (staged generically into aosp-src/)
-│   ├── packages/                # DIOSBridge, DIOSShell, DIOSDaemon (diosd)
-│   ├── vendor/dios/             # DIOS Core, fonts, fallback RRO, Snapdragon AI & AURA-GApps hooks
+│   ├── packages/                # DIOSBridge (aurad IPC v2), DIOSShell, deprecated DIOSDaemon fallback
+│   ├── vendor/dios/             # DIOS Core, aura/ Soong integration, BoardConfigAvb.mk, SEPolicy, fonts, RRO
 │   └── device/dios/
-│       ├── gsi/                 # Universal ARM64 GSI fallback target
+│       ├── gsi/                 # Universal ARM64 GSI fallback target (`stock-hijack`)
 │       ├── sm8850-common/       # Clean AOSP 17 SM8850 base + clean-room Enforcing SEPolicy
-│       └── myron/               # POCO F8 Ultra (overlays + prebuilt stock GKI extract-files/ recipe)
+│       └── myron/               # POCO F8 Ultra (`native` aura-recovery + prebuilt stock GKI extract-files/)
 ├── refs/                        # [gitignored] Local reference dumps & firmware
 └── aosp-src/                    # [gitignored] Clean AOSP 17 checkout & incremental out/
 ```
@@ -44,8 +44,8 @@ DIOS builds **100% self-contained** from **Clean AOSP 17** (`android-17.0.0_r2`)
 
 | ID | Device | SoC | Lunch Target | Build Target | External Repos | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `myron` | POCO F8 Ultra | SM8850-AC | `dios_myron-trunk_staging-userdebug` | `otapackage` | `0` (Self-Contained) | Full build + AOSP Recovery verified |
-| `gsi` | DIOS Generic System Image (ARM64) | generic-arm64 | `dios_arm64-trunk_staging-userdebug` | `systemimage` | `0` (Self-Contained) | Pixel 7 Pro DSU verified |
+| `myron` | POCO F8 Ultra | SM8850-AC | `dios_myron-trunk_staging-userdebug` | `otapackage` | `0` (Self-Contained) | `aurad` + native `aura-recovery` |
+| `gsi` | DIOS Generic System Image (ARM64) | generic-arm64 | `dios_arm64-trunk_staging-userdebug` | `systemimage` | `0` (Self-Contained) | `aurad` + `stock-hijack` · DSU verified |
 
 ## Add a New Device in 3 Steps
 

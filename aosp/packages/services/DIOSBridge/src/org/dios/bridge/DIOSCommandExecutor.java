@@ -114,7 +114,11 @@ public final class DIOSCommandExecutor {
                 synchronized (collector.displayProState) {
                     collector.displayProState.colorProfile = cmd.strArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetDisplayProfile\",\"profile\":\"" + cmd.strArg + "\"}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setDisplayPolicy(null, null, null, null, cmd.strArg, null, null)) {
+                        forwardToDiosd("{\"cmd\":\"SetDisplayProfile\",\"profile\":\"" + cmd.strArg + "\"}");
+                    }
+                });
             }
             case "SetHdrHeadroom" -> {
                 synchronized (collector.displayProState) {
@@ -126,7 +130,11 @@ public final class DIOSCommandExecutor {
                 synchronized (collector.displayProState) {
                     collector.displayProState.kelvin = k;
                 }
-                forwardToDiosd("{\"cmd\":\"SetColorCalibration\",\"kelvin\":" + k + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setDisplayPolicy(null, null, null, null, null, k, null)) {
+                        forwardToDiosd("{\"cmd\":\"SetColorCalibration\",\"kelvin\":" + k + "}");
+                    }
+                });
             }
             case "SetDisplayGamma" -> {
                 synchronized (collector.displayProState) {
@@ -152,13 +160,21 @@ public final class DIOSCommandExecutor {
                 synchronized (collector.displayProState) {
                     collector.displayProState.extraDim = cmd.boolArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetColorCalibration\",\"extra_dim\":" + cmd.boolArg + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setDisplayPolicy(null, null, null, null, null, null, cmd.boolArg)) {
+                        forwardToDiosd("{\"cmd\":\"SetColorCalibration\",\"extra_dim\":" + cmd.boolArg + "}");
+                    }
+                });
             }
             case "SetDcDimming" -> {
                 synchronized (collector.displayProState) {
                     collector.displayProState.dcDimming = cmd.boolArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetDcDimming\",\"enabled\":" + cmd.boolArg + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setDisplayPolicy(null, null, cmd.boolArg, null, null, null, null)) {
+                        forwardToDiosd("{\"cmd\":\"SetDcDimming\",\"enabled\":" + cmd.boolArg + "}");
+                    }
+                });
             }
             case "SetDynamicHzPacer" -> {
                 synchronized (collector.displayProState) {
@@ -191,8 +207,13 @@ public final class DIOSCommandExecutor {
                 }
             }
             case "SetRefreshRate" -> {
-                DIOSPlatformHooks.get().setRefreshRate(context, (int) cmd.longArg);
-                forwardToDiosd("{\"cmd\":\"SetRefreshHz\",\"hz\":" + cmd.longArg + "}");
+                int hz = (int) cmd.longArg;
+                DIOSPlatformHooks.get().setRefreshRate(context, hz);
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setDisplayPolicy(null, hz, null, null, null, null, null)) {
+                        forwardToDiosd("{\"cmd\":\"SetRefreshHz\",\"hz\":" + hz + "}");
+                    }
+                });
             }
             case "SetSpatialAudio" -> {
                 synchronized (collector.audioProState) {
@@ -233,25 +254,41 @@ public final class DIOSCommandExecutor {
                 synchronized (collector.powerHwState) {
                     collector.powerHwState.chargeLimitPct = pct;
                 }
-                forwardToDiosd("{\"cmd\":\"SetChargeLimit\",\"percent\":" + pct + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setPowerPolicy(null, pct, null, null)) {
+                        forwardToDiosd("{\"cmd\":\"SetChargeLimit\",\"percent\":" + pct + "}");
+                    }
+                });
             }
             case "SetSlowCharge" -> {
                 synchronized (collector.powerHwState) {
                     collector.powerHwState.slowCharge = cmd.boolArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetSlowCharge\",\"enabled\":" + cmd.boolArg + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setPowerPolicy(null, null, cmd.boolArg, null)) {
+                        forwardToDiosd("{\"cmd\":\"SetSlowCharge\",\"enabled\":" + cmd.boolArg + "}");
+                    }
+                });
             }
             case "SetBypassCharging" -> {
                 synchronized (collector.powerHwState) {
                     collector.powerHwState.bypassCharging = cmd.boolArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetBypassCharging\",\"enabled\":" + cmd.boolArg + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setPowerPolicy(cmd.boolArg, null, null, null)) {
+                        forwardToDiosd("{\"cmd\":\"SetBypassCharging\",\"enabled\":" + cmd.boolArg + "}");
+                    }
+                });
             }
             case "SetPerfProfile" -> {
                 synchronized (collector.powerHwState) {
                     collector.powerHwState.perfProfile = cmd.strArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetPerfProfile\",\"profile\":\"" + cmd.strArg + "\"}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setPowerPolicy(null, null, null, cmd.strArg)) {
+                        forwardToDiosd("{\"cmd\":\"SetPerfProfile\",\"profile\":\"" + cmd.strArg + "\"}");
+                    }
+                });
             }
             case "SetNotifLedPulse" -> {
                 int strength;
@@ -259,8 +296,12 @@ public final class DIOSCommandExecutor {
                     collector.sensorsHwState.notifLedPulse = cmd.boolArg;
                     strength = collector.sensorsHwState.notifLedStrengthPct;
                 }
-                forwardToDiosd("{\"cmd\":\"SetNotifLedPulse\",\"enabled\":" + cmd.boolArg
-                        + ",\"strength\":" + strength + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setLedPulse(cmd.boolArg, strength)) {
+                        forwardToDiosd("{\"cmd\":\"SetNotifLedPulse\",\"enabled\":" + cmd.boolArg
+                                + ",\"strength\":" + strength + "}");
+                    }
+                });
             }
             case "SetNotifLedStrength" -> {
                 int pct = Math.max(1, Math.min(5, (int) cmd.longArg));
@@ -269,8 +310,12 @@ public final class DIOSCommandExecutor {
                     collector.sensorsHwState.notifLedStrengthPct = pct;
                     enabled = collector.sensorsHwState.notifLedPulse;
                 }
-                forwardToDiosd("{\"cmd\":\"SetNotifLedPulse\",\"enabled\":" + enabled
-                        + ",\"strength\":" + pct + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setLedPulse(enabled, pct)) {
+                        forwardToDiosd("{\"cmd\":\"SetNotifLedPulse\",\"enabled\":" + enabled
+                                + ",\"strength\":" + pct + "}");
+                    }
+                });
             }
             case "SetBackTap2x" -> {
                 synchronized (collector.sensorsHwState) {
@@ -301,31 +346,51 @@ public final class DIOSCommandExecutor {
                 synchronized (collector.touchHwState) {
                     collector.touchHwState.dt2w = cmd.boolArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetDt2w\",\"enabled\":" + cmd.boolArg + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setTouchFeature("dt2w", cmd.boolArg)) {
+                        forwardToDiosd("{\"cmd\":\"SetDt2w\",\"enabled\":" + cmd.boolArg + "}");
+                    }
+                });
             }
             case "SetSt2w" -> {
                 synchronized (collector.touchHwState) {
                     collector.touchHwState.st2w = cmd.boolArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetSt2w\",\"enabled\":" + cmd.boolArg + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setTouchFeature("st2w", cmd.boolArg)) {
+                        forwardToDiosd("{\"cmd\":\"SetSt2w\",\"enabled\":" + cmd.boolArg + "}");
+                    }
+                });
             }
             case "SetSofod" -> {
                 synchronized (collector.touchHwState) {
                     collector.touchHwState.sofod = cmd.boolArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetSofod\",\"enabled\":" + cmd.boolArg + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setTouchFeature("sofod", cmd.boolArg)) {
+                        forwardToDiosd("{\"cmd\":\"SetSofod\",\"enabled\":" + cmd.boolArg + "}");
+                    }
+                });
             }
             case "SetHtsr" -> {
                 synchronized (collector.touchHwState) {
                     collector.touchHwState.htsr = cmd.boolArg;
                 }
-                forwardToDiosd("{\"cmd\":\"SetHtsr\",\"enabled\":" + cmd.boolArg + "}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setTouchFeature("htsr", cmd.boolArg)) {
+                        forwardToDiosd("{\"cmd\":\"SetHtsr\",\"enabled\":" + cmd.boolArg + "}");
+                    }
+                });
             }
             case "SetDeviceMode" -> {
                 collector.deviceMode = cmd.strArg;
                 boolean dnd = "Dnd".equals(cmd.strArg) || "Bedtime".equals(cmd.strArg);
                 setDnd(dnd);
-                forwardToDiosd("{\"cmd\":\"SetDeviceMode\",\"mode\":\"" + cmd.strArg + "\"}");
+                sonicExecutor.execute(() -> {
+                    if (!AuradClient.setDeviceMode(cmd.strArg)) {
+                        forwardToDiosd("{\"cmd\":\"SetDeviceMode\",\"mode\":\"" + cmd.strArg + "\"}");
+                    }
+                });
             }
             case "SetBatterySaver" -> openSettingsPanel(Settings.ACTION_BATTERY_SAVER_SETTINGS);
             case "SetLocationEnabled" -> openSettingsPanel(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
@@ -508,6 +573,13 @@ public final class DIOSCommandExecutor {
             }
         } catch (Exception ignored) {
         }
+        String themeId = enabled ? "g100" : "white";
+        String locale = java.util.Locale.getDefault().getLanguage();
+        if (locale == null || (!locale.startsWith("de") && !locale.startsWith("en"))) {
+            locale = "en";
+        }
+        String finalLocale = locale;
+        sonicExecutor.execute(() -> AuradClient.syncThemeAccent("#0F62FE", themeId, finalLocale));
     }
 
     private void dispatchMediaKey(int keyCode) {
