@@ -2,8 +2,20 @@
 # SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# Overrides stock /init.rc `service recovery` to launch Pure-Rust AURA Recovery.
+# Overrides stock /init.rc `service recovery` to launch Pure-Rust AURA Recovery
+# and brings up clean USB ConfigFS ADB for recovery diagnostics.
 #
+
+on early-init
+    setprop sys.usb.configfs 1
+
+on property:ro.boot.usbcontroller=*
+    setprop sys.usb.controller ${ro.boot.usbcontroller}
+
+on boot
+    setprop sys.usb.controller a600000.dwc3
+    setprop sys.usb.config adb
+    start adbd
 
 service recovery /system/bin/aura_recovery run --backend recovery
     override
