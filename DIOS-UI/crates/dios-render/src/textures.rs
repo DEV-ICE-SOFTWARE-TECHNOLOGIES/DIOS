@@ -212,6 +212,45 @@ impl TextureStore {
         }
     }
 
+    /// Write a straight-alpha RGBA8 sub-rectangle into an existing GPU texture.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_subrect(
+        &self,
+        queue: &wgpu::Queue,
+        id: TextureId,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+    ) {
+        let Some(existing) = self.textures.get(&id) else {
+            return;
+        };
+        if width == 0 || height == 0 || rgba.len() != (width as usize) * (height as usize) * 4 {
+            return;
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &existing.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+
     pub fn remove(&mut self, id: TextureId) {
         if self.wallpaper_id == Some(id) {
             self.wallpaper_id = None;

@@ -6,8 +6,8 @@ use dios_tokens::Rect;
 use dios_widgets::Canvas;
 
 use super::widgets::{
-    GROUP_GAP_DP, draw_collapsing_subpage_header, draw_section_header, draw_setting_row,
-    draw_setting_row_animated, draw_slider_row, group_corner_radii,
+    GROUP_GAP_DP, RippleTarget, draw_collapsing_subpage_header, draw_section_header,
+    draw_setting_row, draw_setting_row_animated, draw_slider_row, group_corner_radii,
 };
 use super::{SettingsCategory, SettingsPalette, SettingsState};
 use crate::ShellConfig;
@@ -26,6 +26,13 @@ enum RowSpec<'a> {
         summary: Option<String>,
         checked: bool,
         action: HitAction,
+    },
+    TwoTargetSwitch {
+        title: &'a str,
+        summary: Option<String>,
+        checked: bool,
+        primary_action: HitAction,
+        switch_action: HitAction,
     },
     Slider {
         title: &'a str,
@@ -46,6 +53,7 @@ fn render_group(
     rows: &[RowSpec<'_>],
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     let total = rows.len();
     for (idx, row) in rows.iter().enumerate() {
@@ -53,7 +61,9 @@ fn render_group(
         // AOSP 17 M3E: `minHeight = 72dp` for BOTH 1-line & 2-line rows, `96dp` for SliderPreference (fits 44dp thumb).
         let h = match row {
             RowSpec::Slider { .. } => 96.0,
-            RowSpec::Plain { .. } | RowSpec::Switch { .. } => 72.0,
+            RowSpec::Plain { .. } | RowSpec::Switch { .. } | RowSpec::TwoTargetSwitch { .. } => {
+                72.0
+            }
         };
         let rect = Rect::new(x, y, w, h);
         match row {
@@ -73,6 +83,7 @@ fn render_group(
                     None,
                     *action,
                     hits,
+                    ripples,
                 );
             }
             RowSpec::Switch {
@@ -93,6 +104,29 @@ fn render_group(
                     None,
                     *action,
                     hits,
+                    ripples,
+                );
+            }
+            RowSpec::TwoTargetSwitch {
+                title,
+                summary,
+                checked,
+                primary_action,
+                switch_action,
+            } => {
+                draw_setting_row_animated(
+                    canvas,
+                    rect,
+                    clip,
+                    radii,
+                    title,
+                    summary.as_deref(),
+                    sp,
+                    Some(settings.switch_progress(title, *checked)),
+                    Some(*primary_action),
+                    *switch_action,
+                    hits,
+                    ripples,
                 );
             }
             RowSpec::Slider {
@@ -117,7 +151,8 @@ fn render_group(
         }
         y += h + GROUP_GAP_DP;
     }
-    y + 12.0
+    // Exact Pixel 17 spacing: `2.0 + 2.0 + 20.0 + 10.0` handled cleanly by `draw_section_header` (`y + 50.3`)
+    y + 4.0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -131,6 +166,7 @@ pub fn render_subpage(
     sp: &SettingsPalette,
     show_back: bool,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) {
     let pad = 16.0;
     let x = area.x + pad;
@@ -144,6 +180,7 @@ pub fn render_subpage(
         settings.subpage_scroll_offset,
         sp,
         hits,
+        ripples,
     );
 
     let scroll_area = Rect::new(
@@ -169,13 +206,36 @@ pub fn render_subpage(
                 settings,
                 sp,
                 hits,
+                ripples,
             );
         }
         SettingsCategory::NetworkInternet => {
-            y = render_network(canvas, x, y, w, scroll_area, state, settings, sp, hits);
+            y = render_network(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                state,
+                settings,
+                sp,
+                hits,
+                ripples,
+            );
         }
         SettingsCategory::ConnectedDevices => {
-            y = render_connected_devices(canvas, x, y, w, scroll_area, state, settings, sp, hits);
+            y = render_connected_devices(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                state,
+                settings,
+                sp,
+                hits,
+                ripples,
+            );
         }
         SettingsCategory::Apps => {
             y = render_apps(
@@ -189,10 +249,22 @@ pub fn render_subpage(
                 viewport,
                 sp,
                 hits,
+                ripples,
             );
         }
         SettingsCategory::Notifications => {
-            y = render_notifications(canvas, x, y, w, scroll_area, state, settings, sp, hits);
+            y = render_notifications(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                state,
+                settings,
+                sp,
+                hits,
+                ripples,
+            );
         }
         SettingsCategory::SoundVibration => {
             y = render_sound(
@@ -206,19 +278,64 @@ pub fn render_subpage(
                 settings,
                 sp,
                 hits,
+                ripples,
             );
         }
         SettingsCategory::Modes => {
-            y = render_modes(canvas, x, y, w, scroll_area, state, settings, sp, hits);
+            y = render_modes(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                state,
+                settings,
+                sp,
+                hits,
+                ripples,
+            );
         }
         SettingsCategory::WallpaperStyle => {
-            y = render_wallpaper_style(canvas, x, y, w, scroll_area, config, settings, sp, hits);
+            y = render_wallpaper_style(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                config,
+                settings,
+                sp,
+                hits,
+                ripples,
+            );
         }
         SettingsCategory::Battery => {
-            y = render_battery(canvas, x, y, w, scroll_area, state, settings, sp, hits);
+            y = render_battery(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                state,
+                settings,
+                sp,
+                hits,
+                ripples,
+            );
         }
         SettingsCategory::SecurityPrivacy => {
-            y = render_security(canvas, x, y, w, scroll_area, state, settings, sp, hits);
+            y = render_security(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                state,
+                settings,
+                sp,
+                hits,
+                ripples,
+            );
         }
         SettingsCategory::System => {
             y = render_system(
@@ -232,6 +349,7 @@ pub fn render_subpage(
                 settings,
                 sp,
                 hits,
+                ripples,
             );
         }
     }
@@ -254,33 +372,44 @@ fn render_display_touch(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     // Brightness
     let eff_brightness = settings.brightness_override.unwrap_or(state.brightness);
     y = draw_section_header(canvas, x, y, w, "Brightness", sp);
     let mut br_rows = vec![
-        RowSpec::Slider {
-            title: "Brightness level",
-            value_label: format!("{}%", (eff_brightness * 100.0).round() as u32),
-            fraction: eff_brightness,
-            action: HitAction::SetBrightness,
+        if settings.brightness_slider_expanded {
+            RowSpec::Slider {
+                title: "Brightness level",
+                value_label: format!("{}%", (eff_brightness * 100.0).round() as u32),
+                fraction: eff_brightness,
+                action: HitAction::SetBrightness,
+            }
+        } else {
+            RowSpec::Plain {
+                title: "Brightness level",
+                summary: Some(format!("{}%", (eff_brightness * 100.0).round() as u32)),
+                action: HitAction::SettingsToggleBrightnessSlider,
+            }
         },
-        RowSpec::Switch {
+        RowSpec::TwoTargetSwitch {
             title: "Adaptive brightness",
             summary: None,
             checked: state.display_pro.adaptive_brightness,
-            action: HitAction::ToggleAdaptiveBrightness,
+            primary_action: HitAction::ToggleAdaptiveBrightness,
+            switch_action: HitAction::ToggleAdaptiveBrightness,
         },
     ];
     if state.hw_caps.hdr10 || state.hw_caps.hbm_peak_brightness {
-        br_rows.push(RowSpec::Switch {
+        br_rows.push(RowSpec::TwoTargetSwitch {
             title: "Enhanced HDR brightness",
             summary: None,
             checked: state.display_pro.enhanced_hdr_brightness,
-            action: HitAction::ToggleEnhancedHdrBrightness,
+            primary_action: HitAction::ToggleEnhancedHdrBrightness,
+            switch_action: HitAction::ToggleEnhancedHdrBrightness,
         });
     }
-    y = render_group(canvas, x, y, w, clip, settings, &br_rows, sp, hits);
+    y = render_group(canvas, x, y, w, clip, settings, &br_rows, sp, hits, ripples);
 
     // Lock display
     y = draw_section_header(canvas, x, y, w, "Lock display", sp);
@@ -290,11 +419,12 @@ fn render_display_touch(
             summary: Some("Show all notification content".to_string()),
             action: HitAction::OpenSystemSettings("android.settings.DISPLAY_SETTINGS"),
         },
-        RowSpec::Switch {
+        RowSpec::TwoTargetSwitch {
             title: "Always-on display",
             summary: Some("Show time, date, and more".to_string()),
             checked: state.display_pro.aod_enabled,
-            action: HitAction::ToggleAodEnabled,
+            primary_action: HitAction::ToggleAodEnabled,
+            switch_action: HitAction::ToggleAodEnabled,
         },
         RowSpec::Plain {
             title: "Screen timeout",
@@ -305,7 +435,49 @@ fn render_display_touch(
             action: HitAction::CycleScreenTimeout,
         },
     ];
-    y = render_group(canvas, x, y, w, clip, settings, &lock_rows, sp, hits);
+    y = render_group(
+        canvas, x, y, w, clip, settings, &lock_rows, sp, hits, ripples,
+    );
+
+    // Appearance (ordered directly after Lock display to match `11_settings_sub.png` 1:1)
+    y = draw_section_header(canvas, x, y, w, "Appearance", sp);
+    let nav_summary = match config.nav_mode {
+        NavMode::FullGesture => "Gesture navigation",
+        NavMode::TwoButtonHybrid => "2-button navigation",
+    };
+    let app_rows = [
+        RowSpec::TwoTargetSwitch {
+            title: "Dark theme",
+            summary: Some("Will never turn off automatically".to_string()),
+            checked: config.theme.is_dark(),
+            primary_action: HitAction::ToggleDarkTheme,
+            switch_action: HitAction::ToggleDarkTheme,
+        },
+        RowSpec::Plain {
+            title: "Display size & text",
+            summary: Some("Font size, display size, bold text, outline text".to_string()),
+            action: HitAction::OpenSystemSettings("android.settings.DISPLAY_SETTINGS"),
+        },
+        RowSpec::Plain {
+            title: "Navigation mode",
+            summary: Some(nav_summary.to_string()),
+            action: HitAction::ToggleNavMode,
+        },
+        RowSpec::Plain {
+            title: "Refresh rate",
+            summary: Some(format!("{} Hz", state.telemetry.refresh_hz)),
+            action: HitAction::CycleRefreshRate,
+        },
+        RowSpec::Switch {
+            title: "Expressive motion",
+            summary: Some(config.motion_mode.label().to_string()),
+            checked: config.motion_mode != dios_tokens::MotionMode::Reduced,
+            action: HitAction::ToggleMotion,
+        },
+    ];
+    y = render_group(
+        canvas, x, y, w, clip, settings, &app_rows, sp, hits, ripples,
+    );
 
     // `myron` / Xiaomi touch hardware controls (strictly gated on `hw_caps.xiaomi_touch`).
     if state.hw_caps.xiaomi_touch {
@@ -330,45 +502,19 @@ fn render_display_touch(
                 action: HitAction::ToggleHtsr,
             },
         ];
-        y = render_group(canvas, x, y, w, clip, settings, &touch_rows, sp, hits);
+        y = render_group(
+            canvas,
+            x,
+            y,
+            w,
+            clip,
+            settings,
+            &touch_rows,
+            sp,
+            hits,
+            ripples,
+        );
     }
-
-    // Appearance
-    y = draw_section_header(canvas, x, y, w, "Appearance", sp);
-    let nav_summary = match config.nav_mode {
-        NavMode::FullGesture => "Gesture navigation",
-        NavMode::TwoButtonHybrid => "2-button navigation",
-    };
-    let app_rows = [
-        RowSpec::Switch {
-            title: "Dark theme",
-            summary: Some("Will never turn off automatically".to_string()),
-            checked: config.theme.is_dark(),
-            action: HitAction::ToggleDarkTheme,
-        },
-        RowSpec::Plain {
-            title: "Display size & text",
-            summary: Some("Font size, display size, bold text, outline text".to_string()),
-            action: HitAction::OpenSystemSettings("android.settings.DISPLAY_SETTINGS"),
-        },
-        RowSpec::Plain {
-            title: "Navigation mode",
-            summary: Some(nav_summary.to_string()),
-            action: HitAction::ToggleNavMode,
-        },
-        RowSpec::Plain {
-            title: "Refresh rate",
-            summary: Some(format!("{} Hz", state.telemetry.refresh_hz)),
-            action: HitAction::CycleRefreshRate,
-        },
-        RowSpec::Switch {
-            title: "Expressive motion",
-            summary: Some(config.motion_mode.label().to_string()),
-            checked: config.motion_mode != dios_tokens::MotionMode::Reduced,
-            action: HitAction::ToggleMotion,
-        },
-    ];
-    y = render_group(canvas, x, y, w, clip, settings, &app_rows, sp, hits);
 
     // Capability-gated `aurad` hardware calibration controls (hidden if unsupported)
     let mut hw_rows = Vec::new();
@@ -421,7 +567,7 @@ fn render_display_touch(
         action: HitAction::SetDisplayKelvin,
     });
     y = draw_section_header(canvas, x, y, w, "Display hardware (aurad)", sp);
-    render_group(canvas, x, y, w, clip, settings, &hw_rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &hw_rows, sp, hits, ripples)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -435,6 +581,7 @@ fn render_network(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Connectivity", sp);
     let wifi_sub = if state.network.wifi_enabled {
@@ -491,7 +638,7 @@ fn render_network(
             action: HitAction::OpenSystemSettings("android.settings.WIRELESS_SETTINGS"),
         },
     ];
-    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits, ripples)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -505,6 +652,7 @@ fn render_connected_devices(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Connection preferences", sp);
     let mut rows = vec![
@@ -538,7 +686,7 @@ fn render_connected_devices(
             action: HitAction::OpenSystemSettings("android.settings.BLUETOOTH_SETTINGS"),
         });
     }
-    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits, ripples)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -553,6 +701,7 @@ fn render_apps(
     viewport: &AppViewportState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "App management", sp);
     let prof = viewport.active_profile();
@@ -575,7 +724,7 @@ fn render_apps(
             action: HitAction::ViewportToggleMonoFocus,
         },
     ];
-    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits, ripples)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -589,6 +738,7 @@ fn render_notifications(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Notifications", sp);
     let mut rows = vec![
@@ -617,7 +767,7 @@ fn render_notifications(
             action: HitAction::ToggleNotifLedPulse,
         });
     }
-    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits, ripples)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -632,6 +782,7 @@ fn render_sound(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Volume", sp);
     let media_v = settings.volume_overrides[0].unwrap_or(state.audio.media_volume);
@@ -664,7 +815,9 @@ fn render_sound(
             action: HitAction::VolumeMixerDrag(3),
         },
     ];
-    y = render_group(canvas, x, y, w, clip, settings, &vol_rows, sp, hits);
+    y = render_group(
+        canvas, x, y, w, clip, settings, &vol_rows, sp, hits, ripples,
+    );
 
     y = draw_section_header(canvas, x, y, w, "Audio & haptics", sp);
     let mut rows = vec![
@@ -714,7 +867,7 @@ fn render_sound(
         summary: Some(state.audio_pro.bt_codec.label().to_string()),
         action: HitAction::CycleBtCodec,
     });
-    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits, ripples)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -728,6 +881,7 @@ fn render_modes(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Modes", sp);
     let rows = [
@@ -743,7 +897,7 @@ fn render_modes(
             action: HitAction::CycleDeviceMode,
         },
     ];
-    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits, ripples)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -757,6 +911,7 @@ fn render_wallpaper_style(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Theme", sp);
     let rows = [
@@ -777,7 +932,7 @@ fn render_wallpaper_style(
             action: HitAction::NextChapter,
         },
     ];
-    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits, ripples)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -791,6 +946,7 @@ fn render_battery(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Battery status", sp);
     let core_rows = [
@@ -809,7 +965,9 @@ fn render_battery(
             action: HitAction::ToggleBatterySaver,
         },
     ];
-    y = render_group(canvas, x, y, w, clip, settings, &core_rows, sp, hits);
+    y = render_group(
+        canvas, x, y, w, clip, settings, &core_rows, sp, hits, ripples,
+    );
 
     // Strictly capability-gated `aurad` charging controls
     let mut hw_rows = Vec::new();
@@ -846,7 +1004,7 @@ fn render_battery(
             action: HitAction::CyclePerfProfile,
         });
         y = draw_section_header(canvas, x, y, w, "Battery hardware (aurad)", sp);
-        y = render_group(canvas, x, y, w, clip, settings, &hw_rows, sp, hits);
+        y = render_group(canvas, x, y, w, clip, settings, &hw_rows, sp, hits, ripples);
     }
     y
 }
@@ -862,6 +1020,7 @@ fn render_security(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Device unlock & privacy", sp);
     let mut rows = vec![
@@ -897,7 +1056,7 @@ fn render_security(
             action: HitAction::ToggleSofod,
         });
     }
-    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits, ripples)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -912,6 +1071,7 @@ fn render_system(
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Gestures & system", sp);
     let mut rows = vec![
@@ -957,7 +1117,7 @@ fn render_system(
             action: HitAction::TogglePocketGuard,
         });
     }
-    y = render_group(canvas, x, y, w, clip, settings, &rows, sp, hits);
+    y = render_group(canvas, x, y, w, clip, settings, &rows, sp, hits, ripples);
 
     y = draw_section_header(canvas, x, y, w, "Backup (dios-config.toml)", sp);
     let mut toml_rows = vec![
@@ -979,5 +1139,7 @@ fn render_system(
             action: HitAction::SettingsToggleModified,
         });
     }
-    render_group(canvas, x, y, w, clip, settings, &toml_rows, sp, hits)
+    render_group(
+        canvas, x, y, w, clip, settings, &toml_rows, sp, hits, ripples,
+    )
 }

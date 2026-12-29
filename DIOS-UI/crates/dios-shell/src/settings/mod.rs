@@ -26,7 +26,9 @@ use crate::systembar::draw_gestural_home_pill;
 use crate::viewport::AppViewportState;
 use crate::{HitAction, HitRegion};
 
-use widgets::{draw_setting_row, draw_subpage_header, group_corner_radii};
+use widgets::{
+    RippleTarget, TouchRipple, draw_setting_row, draw_subpage_header, group_corner_radii,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SettingsCategory {
@@ -135,43 +137,62 @@ impl SettingsCategory {
     }
 
     pub fn icon_spec(self) -> (CarbonIcon, Rgba, Rgba) {
-        // Exact Stock Pixel 17 colorful 40dp circular badges sampled from `10_settings_main.png`
-        let dark_fg = Rgba::from_rgb_hex(0x14181E);
+        // Exact Stock Pixel 17 colorful 40dp circular badges + tonal fg glyphs sampled from `10_settings_main.png`
         match self {
-            SettingsCategory::NetworkInternet => {
-                (CarbonIcon::Wifi, Rgba::from_rgb_hex(0x6AD7F5), dark_fg)
-            }
-            SettingsCategory::ConnectedDevices => {
-                (CarbonIcon::Devices, Rgba::from_rgb_hex(0x6AD7F5), dark_fg)
-            }
-            SettingsCategory::Apps => (CarbonIcon::Apps, Rgba::from_rgb_hex(0x9BB6FF), dark_fg),
-            SettingsCategory::Notifications => {
-                (CarbonIcon::Bell, Rgba::from_rgb_hex(0xF69FD6), dark_fg)
-            }
-            SettingsCategory::SoundVibration => {
-                (CarbonIcon::Volume, Rgba::from_rgb_hex(0xF69FD6), dark_fg)
-            }
+            SettingsCategory::NetworkInternet => (
+                CarbonIcon::Wifi,
+                Rgba::from_rgb_hex(0x67D4FF),
+                Rgba::from_rgb_hex(0x004D68),
+            ),
+            SettingsCategory::ConnectedDevices => (
+                CarbonIcon::Devices,
+                Rgba::from_rgb_hex(0x67D4FF),
+                Rgba::from_rgb_hex(0x004D68),
+            ),
+            SettingsCategory::Apps => (
+                CarbonIcon::Apps,
+                Rgba::from_rgb_hex(0xA1C9FF),
+                Rgba::from_rgb_hex(0x04409F),
+            ),
+            SettingsCategory::Notifications => (
+                CarbonIcon::Bell,
+                Rgba::from_rgb_hex(0xFFAEE4),
+                Rgba::from_rgb_hex(0x8D0053),
+            ),
+            SettingsCategory::SoundVibration => (
+                CarbonIcon::Volume,
+                Rgba::from_rgb_hex(0xFFAEE4),
+                Rgba::from_rgb_hex(0x8D0053),
+            ),
             SettingsCategory::Modes => (
                 CarbonIcon::DoNotDisturb,
-                Rgba::from_rgb_hex(0xF69FD6),
-                dark_fg,
+                Rgba::from_rgb_hex(0xFFAEE4),
+                Rgba::from_rgb_hex(0x8D0053),
             ),
-            SettingsCategory::DisplayTouch => {
-                (CarbonIcon::Sun, Rgba::from_rgb_hex(0xFFBD86), dark_fg)
-            }
-            SettingsCategory::WallpaperStyle => {
-                (CarbonIcon::Palette, Rgba::from_rgb_hex(0xFFBD86), dark_fg)
-            }
-            SettingsCategory::Battery => {
-                (CarbonIcon::Battery, Rgba::from_rgb_hex(0x88D99B), dark_fg)
-            }
-            SettingsCategory::SecurityPrivacy => {
-                (CarbonIcon::Shield, Rgba::from_rgb_hex(0x88D99B), dark_fg)
-            }
+            SettingsCategory::DisplayTouch => (
+                CarbonIcon::Sun,
+                Rgba::from_rgb_hex(0xFFB683),
+                Rgba::from_rgb_hex(0x753403),
+            ),
+            SettingsCategory::WallpaperStyle => (
+                CarbonIcon::Palette,
+                Rgba::from_rgb_hex(0xFFB683),
+                Rgba::from_rgb_hex(0x753403),
+            ),
+            SettingsCategory::Battery => (
+                CarbonIcon::Battery,
+                Rgba::from_rgb_hex(0x88D99B),
+                Rgba::from_rgb_hex(0x005226),
+            ),
+            SettingsCategory::SecurityPrivacy => (
+                CarbonIcon::Shield,
+                Rgba::from_rgb_hex(0x88D99B),
+                Rgba::from_rgb_hex(0x005226),
+            ),
             SettingsCategory::System => (
                 CarbonIcon::InfoCircle,
                 Rgba::from_rgb_hex(0xD8CFC7),
-                dark_fg,
+                Rgba::from_rgb_hex(0x3F3730),
             ),
         }
     }
@@ -310,7 +331,10 @@ pub struct SettingsState {
     pub detail_spring: Spring1D,
     pub switch_springs: HashMap<&'static str, Spring1D>,
     pub brightness_override: Option<f32>,
+    pub brightness_slider_expanded: bool,
     pub volume_overrides: [Option<f32>; 4],
+    pub ripples: Vec<TouchRipple>,
+    pub ripple_targets: Vec<RippleTarget>,
     switches_initialized: bool,
 }
 
@@ -336,7 +360,10 @@ impl Default for SettingsState {
             detail_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
             switch_springs: HashMap::new(),
             brightness_override: None,
+            brightness_slider_expanded: false,
             volume_overrides: [None; 4],
+            ripples: Vec::new(),
+            ripple_targets: Vec::new(),
             switches_initialized: false,
         }
     }
@@ -387,7 +414,29 @@ impl SettingsState {
     }
 
     pub fn has_active_animations(&self) -> bool {
-        !self.detail_spring.is_settled() || self.switch_springs.values().any(|s| !s.is_settled())
+        !self.detail_spring.is_settled()
+            || self.switch_springs.values().any(|s| !s.is_settled())
+            || !self.ripples.is_empty()
+    }
+
+    pub fn spawn_ripple_at(&mut self, x: f32, y: f32, mode: MotionMode) {
+        if let Some(&target) = self
+            .ripple_targets
+            .iter()
+            .rev()
+            .find(|t| t.clip.contains(x, y) && t.rect.contains(x, y))
+        {
+            self.ripples.push(TouchRipple::spawn(target, x, y, mode));
+            if self.ripples.len() > 6 {
+                self.ripples.remove(0);
+            }
+        }
+    }
+
+    pub fn release_ripples(&mut self) {
+        for r in &mut self.ripples {
+            r.released = true;
+        }
     }
 
     pub fn tick_with_state(
@@ -482,6 +531,10 @@ impl SettingsState {
             }
         }
         self.switches_initialized = true;
+        for r in &mut self.ripples {
+            r.tick(dt_sec);
+        }
+        self.ripples.retain(|r| !r.is_finished());
     }
 }
 
@@ -509,23 +562,19 @@ pub struct SettingsPalette {
 }
 
 impl SettingsPalette {
-    /// Derives both Dark and Light Settings M3E palettes strictly from `M3ColorScheme` (zero hardcoded Warm-Amber).
+    /// Derives both Dark and Light Settings M3E palettes strictly from `M3ColorScheme`.
+    /// Matches Stock Pixel 17 Dark (`bg = surfaceContainer #201810`, `search = lowest #000000`,
+    /// `card = surfaceBright #352A20`, `back = highest #2E241A`, `divider = outline #817366`).
     pub fn from_scheme(scheme: &M3ColorScheme) -> Self {
         Self {
             is_dark: scheme.is_dark,
             bg: scheme.surface_container,
-            search_bg: if scheme.is_dark {
-                scheme.surface_container_high
+            search_bg: scheme.surface_container_lowest,
+            search_border: scheme.outline_variant,
+            card_bg: if scheme.is_dark {
+                scheme.surface_bright
             } else {
                 scheme.surface_container_lowest
-            },
-            search_border: scheme
-                .outline_variant
-                .with_alpha(if scheme.is_dark { 64 } else { 180 }),
-            card_bg: if scheme.is_dark {
-                scheme.surface_container_high
-            } else {
-                scheme.surface_bright
             },
             back_btn_bg: scheme.surface_container_highest,
             accent: scheme.primary,
@@ -539,7 +588,7 @@ impl SettingsPalette {
             switch_off_icon: scheme.surface_container_highest,
             text_primary: scheme.on_surface,
             text_secondary: scheme.on_surface_variant,
-            divider: scheme.outline_variant,
+            divider: scheme.outline,
         }
     }
 }
@@ -1115,6 +1164,8 @@ pub fn render_settings(
 ) {
     let vp = metrics.viewport;
     let sp = SettingsPalette::from_scheme(scheme);
+    settings.ripple_targets.clear();
+    let mut ripple_targets = Vec::new();
 
     // Fill entire viewport (including under status bar & gestural nav bar)
     canvas.fill_rect(vp, sp.bg);
@@ -1131,8 +1182,19 @@ pub fn render_settings(
 
     // Live-Action Search view (activates on focus OR non-empty query)
     if settings.search_focused || !settings.search_query.trim().is_empty() {
-        render_search_results(canvas, body, state, settings, &sp, hits);
-        // Solid top status-bar mask so scrolled items never bleed behind the status bar
+        render_search_results(
+            canvas,
+            body,
+            state,
+            settings,
+            &sp,
+            hits,
+            &mut ripple_targets,
+        );
+        for r in &settings.ripples {
+            r.draw(canvas, sp.text_primary);
+        }
+        settings.ripple_targets = ripple_targets;
         canvas.fill_rect(Rect::new(vp.x, vp.y, vp.w, top_inset), sp.bg);
         draw_gestural_home_pill(canvas, vp, sp.is_dark, 0.0);
         return;
@@ -1140,8 +1202,11 @@ pub fn render_settings(
 
     // MODIFIED Diff Filter View
     if settings.modified_only {
-        render_modified_diff(canvas, body, &modified, &sp, hits);
-        // Solid top status-bar mask so scrolled items never bleed behind the status bar
+        render_modified_diff(canvas, body, &modified, &sp, hits, &mut ripple_targets);
+        for r in &settings.ripples {
+            r.draw(canvas, sp.text_primary);
+        }
+        settings.ripple_targets = ripple_targets;
         canvas.fill_rect(Rect::new(vp.x, vp.y, vp.w, top_inset), sp.bg);
         draw_gestural_home_pill(canvas, vp, sp.is_dark, 0.0);
         return;
@@ -1156,48 +1221,92 @@ pub fn render_settings(
             (body.w - master_w).max(240.0),
             body.h,
         );
-        homepage::render_homepage(canvas, master, config, state, settings, &sp, true, hits);
+        homepage::render_homepage(
+            canvas,
+            master,
+            config,
+            state,
+            settings,
+            &sp,
+            true,
+            hits,
+            &mut ripple_targets,
+        );
         subpages::render_subpage(
-            canvas, detail, config, state, settings, viewport, &sp, false, hits,
+            canvas,
+            detail,
+            config,
+            state,
+            settings,
+            viewport,
+            &sp,
+            false,
+            hits,
+            &mut ripple_targets,
         );
     } else {
         let detail_t = settings.effective_detail_t();
         if detail_t <= 0.01 {
-            homepage::render_homepage(canvas, body, config, state, settings, &sp, false, hits);
+            homepage::render_homepage(
+                canvas,
+                body,
+                config,
+                state,
+                settings,
+                &sp,
+                false,
+                hits,
+                &mut ripple_targets,
+            );
         } else if detail_t >= 0.99 {
             subpages::render_subpage(
-                canvas, body, config, state, settings, viewport, &sp, true, hits,
+                canvas,
+                body,
+                config,
+                state,
+                settings,
+                viewport,
+                &sp,
+                true,
+                hits,
+                &mut ripple_targets,
             );
         } else {
             // Shared-Axis-X compact transition (`homepage` slides left, `subpage` glides in)
             let mut ignored_hits = Vec::new();
+            let mut ignored_ripples = Vec::new();
             let home_area = Rect::new(body.x - detail_t * body.w * 0.25, body.y, body.w, body.h);
             let sub_x = body.x + (1.0 - detail_t) * body.w * 0.35;
             let sub_area = Rect::new(sub_x, body.y, body.w, body.h);
 
-            let home_hits = if settings.compact_detail_open {
-                &mut ignored_hits
+            let (home_hits, home_rips) = if settings.compact_detail_open {
+                (&mut ignored_hits, &mut ignored_ripples)
             } else {
-                &mut *hits
+                (&mut *hits, &mut ripple_targets)
             };
             homepage::render_homepage(
-                canvas, home_area, config, state, settings, &sp, false, home_hits,
+                canvas, home_area, config, state, settings, &sp, false, home_hits, home_rips,
             );
 
             canvas.fill_rect(
                 Rect::new(sub_x, body.y, body.w, body.h),
                 sp.bg.with_alpha_f32(detail_t),
             );
-            let sub_hits = if settings.compact_detail_open {
-                &mut *hits
+            let (sub_hits, sub_rips) = if settings.compact_detail_open {
+                (&mut *hits, &mut ripple_targets)
             } else {
-                &mut ignored_hits
+                (&mut ignored_hits, &mut ignored_ripples)
             };
             subpages::render_subpage(
-                canvas, sub_area, config, state, settings, viewport, &sp, true, sub_hits,
+                canvas, sub_area, config, state, settings, viewport, &sp, true, sub_hits, sub_rips,
             );
         }
     }
+
+    for r in &settings.ripples {
+        r.draw(canvas, sp.text_primary);
+    }
+    settings.ripple_targets = ripple_targets;
 
     // Solid top status-bar mask so scrolled items never bleed behind the status bar
     canvas.fill_rect(Rect::new(vp.x, vp.y, vp.w, top_inset), sp.bg);
@@ -1211,6 +1320,7 @@ fn render_search_results(
     settings: &mut SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) {
     let pad = 16.0;
     let content_w = (area.w - pad * 2.0).max(200.0);
@@ -1341,6 +1451,7 @@ fn render_search_results(
             None,
             hit_action,
             hits,
+            ripples,
         );
         y += 74.0;
     }
@@ -1355,10 +1466,12 @@ fn render_modified_diff(
     modified: &[ModifiedEntry],
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) {
     let pad = 16.0;
     let content_w = (area.w - pad * 2.0).max(200.0);
-    let header_bottom = draw_subpage_header(canvas, area, "Modified settings", true, sp, hits);
+    let header_bottom =
+        draw_subpage_header(canvas, area, "Modified settings", true, sp, hits, ripples);
     let clip = Rect::new(
         area.x,
         header_bottom,
@@ -1396,6 +1509,7 @@ fn render_modified_diff(
             None,
             HitAction::SettingsResetKey(m.key),
             hits,
+            ripples,
         );
         y += 74.0;
         if y + 72.0 > area.y + area.h - 60.0 {

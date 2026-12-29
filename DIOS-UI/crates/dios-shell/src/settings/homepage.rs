@@ -1,10 +1,10 @@
-//! Stock Android 17 Settings Homepage (clean M3E Expressive baseline).
+//! Stock Android 17 Settings Homepage (1:1 Pixel 17 M3E baseline).
 
 use dios_ipc::SystemState;
 use dios_tokens::{FontFace, Rect, truncate_to_width};
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
-use super::widgets::{GROUP_GAP_DP, group_corner_radii, push_clipped_hit};
+use super::widgets::{GROUP_GAP_DP, RippleTarget, group_corner_radii, push_clipped_hit};
 use super::{SettingsCategory, SettingsPalette, SettingsState};
 use crate::ShellConfig;
 use crate::{HitAction, HitRegion};
@@ -19,6 +19,7 @@ pub fn render_homepage(
     sp: &SettingsPalette,
     highlight_selected: bool,
     hits: &mut Vec<HitRegion>,
+    ripples: &mut Vec<RippleTarget>,
 ) {
     let pad = 16.0;
     let content_w = (area.w - pad * 2.0).max(200.0);
@@ -32,10 +33,11 @@ pub fn render_homepage(
     let start_y = area.y + 8.0 - scroll;
     let mut y = start_y;
 
-    // 1. AOSP 17 Search Pill (`72dp` height, `40dp` radius, `24dp` icon, `20sp` label)
+    // 1. AOSP 17 Search Pill (`72dp` height, `36dp` full-pill radius, `1dp` outlineVariant border,
+    //    `24dp` icon at `x=40dp`, `20sp` Regular text at `x=72.6dp` — verified vs `10_settings_main.png`)
     let search_r = Rect::new(area.x + pad, y, content_w, 72.0);
-    canvas.fill_rounded_rect(search_r, [40.0; 4], sp.search_bg);
-    canvas.stroke_rounded_rect(search_r, [40.0; 4], 1.0, sp.search_border);
+    canvas.fill_rounded_rect(search_r, [36.0; 4], sp.search_bg);
+    canvas.stroke_rounded_rect(search_r, [36.0; 4], 1.0, sp.search_border);
     draw_icon(
         canvas,
         CarbonIcon::Search,
@@ -45,7 +47,7 @@ pub fn render_homepage(
         sp.text_secondary,
     );
     canvas.draw_text(
-        Rect::new(search_r.x + 56.0, search_r.y + 22.0, content_w - 80.0, 28.0),
+        Rect::new(search_r.x + 56.6, search_r.y, content_w - 80.0, 72.0),
         "Search Settings",
         FontFace::PlexSansRegular,
         20.0,
@@ -53,9 +55,15 @@ pub fn render_homepage(
         TextAlign::Left,
     );
     push_clipped_hit(hits, search_r, area, HitAction::SettingsFocusSearch);
+    ripples.push(RippleTarget {
+        rect: search_r,
+        radii: [36.0; 4],
+        clip: area,
+    });
     y += 72.0 + 16.0;
 
-    // 2. Real system category groups (`20/4/2dp`, colorful 40dp circular badges)
+    // 2. Real system category groups (`20/4/2dp`, `73.5dp` row height, `16dp` inter-group gap,
+    //    colorful `40dp` circular badges with tonal fg glyphs sampled from `10_settings_main.png`)
     let groups: &[&[SettingsCategory]] = &[
         &[
             SettingsCategory::NetworkInternet,
@@ -76,7 +84,7 @@ pub fn render_homepage(
         ],
     ];
 
-    let row_h = 72.0;
+    let row_h = 73.43;
     let text_w = (content_w - 84.0).max(80.0);
     for group in groups {
         let total = group.len();
@@ -99,7 +107,7 @@ pub fn render_homepage(
             let text_x = ic_r.x + ic_r.w + 12.0;
             let text_mid = r.y + row_h * 0.5;
             canvas.draw_text(
-                Rect::new(text_x, text_mid - 21.0, text_w, 22.0),
+                Rect::new(text_x, text_mid - 20.0, text_w, 21.0),
                 truncate_to_width(cat.title(), FontFace::PlexSansMedium, 16.0, text_w),
                 FontFace::PlexSansMedium,
                 16.0,
@@ -108,7 +116,7 @@ pub fn render_homepage(
             );
             let sub = cat.subtitle(state, config);
             canvas.draw_text(
-                Rect::new(text_x, text_mid + 2.0, text_w, 20.0),
+                Rect::new(text_x, text_mid + 1.5, text_w, 19.0),
                 truncate_to_width(&sub, FontFace::PlexSansRegular, 14.0, text_w),
                 FontFace::PlexSansRegular,
                 14.0,
@@ -117,9 +125,15 @@ pub fn render_homepage(
             );
 
             push_clipped_hit(hits, r, area, HitAction::SettingsSelectCategory(cat));
+            ripples.push(RippleTarget {
+                rect: r,
+                radii,
+                clip: area,
+            });
             y += row_h + GROUP_GAP_DP;
         }
-        y += 12.0;
+        // `GROUP_GAP_DP (2.0) + 14.0 = 16.0dp` exact inter-group spacing
+        y += 14.0;
     }
 
     let total_h = (y - start_y) + 16.0;

@@ -112,6 +112,15 @@ pub enum DrawCmd {
         align: TextAlign,
         scope: Option<TransformScope>,
     },
+    FillRipple {
+        rect: Rect,
+        radii: [f32; 4],
+        origin_local: [f32; 2],
+        ripple_radius: f32,
+        state_alpha: f32,
+        color: Rgba,
+        scope: Option<TransformScope>,
+    },
     PushClip(Rect),
     PopClip,
 }
@@ -407,6 +416,30 @@ impl Canvas {
             size,
             color,
             align,
+            scope: self.active_scope,
+        });
+    }
+
+    pub fn fill_ripple(
+        &mut self,
+        rect: Rect,
+        radii: [f32; 4],
+        origin_local: [f32; 2],
+        ripple_radius: f32,
+        state_alpha: f32,
+        color: Rgba,
+    ) {
+        let color = self.apply_alpha(color);
+        if color.a == 0 || rect.w <= 0.0 || rect.h <= 0.0 {
+            return;
+        }
+        self.cmds.push(DrawCmd::FillRipple {
+            rect,
+            radii,
+            origin_local,
+            ripple_radius: ripple_radius.max(0.0),
+            state_alpha: state_alpha.clamp(0.0, 1.0),
+            color,
             scope: self.active_scope,
         });
     }

@@ -8,7 +8,7 @@ use dios_tokens::{Rect, Rgba};
 
 use crate::canvas::Canvas;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CarbonIcon {
     // Core system & utility icons
     Dashboard,

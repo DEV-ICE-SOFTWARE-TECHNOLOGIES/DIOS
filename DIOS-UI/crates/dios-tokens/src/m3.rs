@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::Rgba;
+use crate::hct::{Hct, TonalPalette, foreground_tone, piecewise_hue, rotated_hue};
 
 /// Android 17 translucent glass / blur surface effect tokens (`system_surface_effect_*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,97 +371,221 @@ impl M3ColorScheme {
         }
     }
 
-    /// Deterministically synthesize a full M3 tonal palette from a seed color and style,
-    /// using Android 17 `ColorSpec2025` phone surface tones and chroma multipliers.
+    /// Synthesize a full Android 17 `ColorSpec2025` (Phone) Material 3 tonal palette from a
+    /// wallpaper seed using exact HCT / CAM16 math ported from AOSP 17 `external/libmonet`.
     ///
-    /// Guarantees monotonic `surface_container_lowest..highest` luminance order and
-    /// WCAG AA (`>= 4.5:1`) contrast on primary/surface/error text pairings.
+    /// Matches live Pixel 7 Pro `dumpsys overlay` surface tiers (`surface = T4`,
+    /// `lowest = T0`, `low = T6`, `container = T9`, `high = T12`, `highest = T15`,
+    /// `bright = T18` in Dark Mode; `T98..T90` in Light Mode) within `Delta-E <= 2.0`.
     pub fn from_seed(seed: MonetSeed, is_dark: bool) -> Self {
-        let (hue, raw_sat, _) = rgb_to_hsl(seed.source_color);
-        let base_sat = raw_sat.clamp(0.18, 0.85);
+        let src = Hct::from_rgb(seed.source_color);
+        let hue = src.hue;
 
-        let (p_sat, s_sat, t_sat, n_sat, t_hue_shift, c_mult) = match seed.style {
-            MonetStyle::TonalSpot => (
-                base_sat * 0.78,
-                base_sat * 0.32,
-                base_sat * 0.48,
-                0.08,
-                60.0,
-                [1.0_f32, 1.25, 1.4, 1.5, 1.7],
-            ),
-            MonetStyle::Vibrant => (
-                (base_sat * 1.15).min(0.92),
-                base_sat * 0.48,
-                base_sat * 0.62,
-                0.10,
-                35.0,
-                [1.0_f32, 1.08, 1.15, 1.22, 1.29],
-            ),
-            MonetStyle::Expressive => (
-                base_sat * 0.88,
-                base_sat * 0.42,
-                base_sat * 0.68,
-                0.12,
-                120.0,
-                [1.0_f32, 1.15, 1.3, 1.45, 1.6],
-            ),
-            MonetStyle::Neutral => (
-                base_sat * 0.25,
-                base_sat * 0.14,
-                base_sat * 0.18,
-                0.04,
-                30.0,
-                [1.0_f32, 1.3, 1.6, 1.9, 2.2],
-            ),
-            MonetStyle::Monochrome => (0.0, 0.0, 0.0, 0.0, 0.0, [0.0; 5]),
+        let (p_pal, s_pal, t_pal, n_pal, _nv_pal, err_pal, cm_surf) = match seed.style {
+            MonetStyle::TonalSpot => {
+                let p = TonalPalette::from_hue_and_chroma(hue, if is_dark { 26.0 } else { 32.0 });
+                let s = TonalPalette::from_hue_and_chroma(hue, 16.0);
+                let t = TonalPalette::from_hue_and_chroma(
+                    rotated_hue(
+                        hue,
+                        &[0.0, 20.0, 71.0, 161.0, 333.0, 360.0],
+                        &[-40.0, 48.0, -32.0, 40.0, -32.0],
+                    ),
+                    28.0,
+                );
+                let n = TonalPalette::from_hue_and_chroma(hue, 5.0);
+                let nv = TonalPalette::from_hue_and_chroma(hue, 5.0 * 1.7);
+                let err_h = piecewise_hue(
+                    hue,
+                    &[0.0, 3.0, 13.0, 23.0, 33.0, 43.0, 153.0, 273.0, 360.0],
+                    &[12.0, 22.0, 32.0, 12.0, 22.0, 32.0, 22.0, 12.0],
+                );
+                let err = TonalPalette::from_hue_and_chroma(err_h, 60.0);
+                (p, s, t, n, nv, err, [1.0, 1.25, 1.4, 1.5, 1.7])
+            }
+            MonetStyle::Vibrant => {
+                let vn_hue = rotated_hue(
+                    hue,
+                    &[0.0, 38.0, 105.0, 140.0, 333.0, 360.0],
+                    &[-14.0, 10.0, -14.0, 10.0, -14.0],
+                );
+                let p = TonalPalette::from_hue_and_chroma(hue, 74.0);
+                let s = TonalPalette::from_hue_and_chroma(vn_hue, 56.0);
+                let t = TonalPalette::from_hue_and_chroma(
+                    rotated_hue(
+                        hue,
+                        &[0.0, 38.0, 71.0, 105.0, 140.0, 161.0, 253.0, 333.0, 360.0],
+                        &[-72.0, 35.0, 24.0, -24.0, 62.0, 50.0, 62.0, -72.0],
+                    ),
+                    56.0,
+                );
+                let n = TonalPalette::from_hue_and_chroma(vn_hue, 28.0);
+                let nv = TonalPalette::from_hue_and_chroma(vn_hue, 28.0 * 1.29);
+                let err_h = piecewise_hue(
+                    hue,
+                    &[0.0, 3.0, 13.0, 23.0, 33.0, 43.0, 153.0, 273.0, 360.0],
+                    &[12.0, 22.0, 32.0, 12.0, 22.0, 32.0, 22.0, 12.0],
+                );
+                let err = TonalPalette::from_hue_and_chroma(err_h, 80.0);
+                (p, s, t, n, nv, err, [1.0, 1.08, 1.15, 1.22, 1.29])
+            }
+            MonetStyle::Expressive => {
+                let en_hue = rotated_hue(
+                    hue,
+                    &[0.0, 71.0, 124.0, 253.0, 278.0, 300.0, 360.0],
+                    &[10.0, 0.0, 10.0, 0.0, 10.0, 0.0],
+                );
+                let en_c = if is_dark {
+                    if Hct::is_yellow(en_hue) { 6.0 } else { 14.0 }
+                } else {
+                    18.0
+                };
+                let p = TonalPalette::from_hue_and_chroma(hue, if is_dark { 36.0 } else { 48.0 });
+                let s = TonalPalette::from_hue_and_chroma(
+                    rotated_hue(
+                        hue,
+                        &[0.0, 105.0, 140.0, 204.0, 253.0, 278.0, 300.0, 333.0, 360.0],
+                        &[-160.0, 155.0, -100.0, 96.0, -96.0, -156.0, -165.0, -160.0],
+                    ),
+                    if is_dark { 16.0 } else { 24.0 },
+                );
+                let t = TonalPalette::from_hue_and_chroma(
+                    rotated_hue(
+                        hue,
+                        &[0.0, 105.0, 140.0, 204.0, 253.0, 278.0, 300.0, 333.0, 360.0],
+                        &[-165.0, 160.0, -105.0, 101.0, -101.0, -160.0, -170.0, -165.0],
+                    ),
+                    48.0,
+                );
+                let n = TonalPalette::from_hue_and_chroma(en_hue, en_c);
+                let nv_mult = if (105.0..125.0).contains(&en_hue) {
+                    1.6
+                } else {
+                    2.3
+                };
+                let nv = TonalPalette::from_hue_and_chroma(en_hue, en_c * nv_mult);
+                let err_h = piecewise_hue(
+                    hue,
+                    &[0.0, 3.0, 13.0, 23.0, 33.0, 43.0, 153.0, 273.0, 360.0],
+                    &[12.0, 22.0, 32.0, 12.0, 22.0, 32.0, 22.0, 12.0],
+                );
+                let err = TonalPalette::from_hue_and_chroma(err_h, 64.0);
+                (p, s, t, n, nv, err, [1.0, 1.15, 1.3, 1.45, 1.6])
+            }
+            MonetStyle::Neutral => {
+                let p = TonalPalette::from_hue_and_chroma(
+                    hue,
+                    if Hct::is_blue(hue) { 12.0 } else { 8.0 },
+                );
+                let s = TonalPalette::from_hue_and_chroma(
+                    hue,
+                    if Hct::is_blue(hue) { 6.0 } else { 4.0 },
+                );
+                let t = TonalPalette::from_hue_and_chroma(
+                    rotated_hue(
+                        hue,
+                        &[0.0, 38.0, 105.0, 161.0, 204.0, 278.0, 333.0, 360.0],
+                        &[-32.0, 26.0, 10.0, -39.0, 24.0, -15.0, -32.0],
+                    ),
+                    20.0,
+                );
+                let n = TonalPalette::from_hue_and_chroma(hue, 1.4);
+                let nv = TonalPalette::from_hue_and_chroma(hue, 1.4 * 2.2);
+                let err_h = piecewise_hue(
+                    hue,
+                    &[0.0, 3.0, 13.0, 23.0, 33.0, 43.0, 153.0, 273.0, 360.0],
+                    &[12.0, 22.0, 32.0, 12.0, 22.0, 32.0, 22.0, 12.0],
+                );
+                let err = TonalPalette::from_hue_and_chroma(err_h, 50.0);
+                (p, s, t, n, nv, err, [1.0, 1.3, 1.6, 1.9, 2.2])
+            }
+            MonetStyle::Monochrome => {
+                let z = TonalPalette::from_hue_and_chroma(0.0, 0.0);
+                (z, z, z, z, z, z, [1.0; 5])
+            }
         };
 
-        let s_hue = hue;
-        let t_hue = (hue + t_hue_shift).rem_euclid(360.0);
-        let tone = |h: f32, s: f32, l: f32| hsl_to_rgb(h, s, l);
-        let surface_tone = |t: f32, mult: f32| {
-            hsl_to_rgb(
-                hue,
-                (n_sat * mult).clamp(0.0, 1.0),
-                lstar_to_hsl_lightness(t),
-            )
-        };
+        let bg_ref_tone = if is_dark { 18.0 } else { 87.0 };
 
         if is_dark {
-            let bg = surface_tone(4.0, c_mult[0]);
-            let primary = ensure_contrast(tone(hue, p_sat, 0.80), tone(hue, p_sat, 0.18), 4.8);
-            let on_primary = ensure_contrast(tone(hue, p_sat, 0.16), primary, 4.8);
-            let primary_container = tone(hue, p_sat * 0.9, 0.24);
-            let on_primary_container =
-                ensure_contrast(tone(hue, p_sat, 0.90), primary_container, 4.8);
-            let secondary = tone(s_hue, s_sat, 0.78);
-            let on_secondary = ensure_contrast(tone(s_hue, s_sat, 0.16), secondary, 4.8);
-            let secondary_container = tone(s_hue, s_sat, 0.26);
-            let on_secondary_container =
-                ensure_contrast(tone(s_hue, s_sat, 0.90), secondary_container, 4.8);
-            let tertiary = tone(t_hue, t_sat, 0.82);
-            let on_tertiary = ensure_contrast(tone(t_hue, t_sat, 0.16), tertiary, 4.8);
-            let tertiary_container = tone(t_hue, t_sat, 0.27);
-            let on_tertiary_container =
-                ensure_contrast(tone(t_hue, t_sat, 0.90), tertiary_container, 4.8);
-            let on_surface = ensure_contrast(tone(hue, n_sat, 0.91), bg, 7.0);
-            let error = Rgba::from_rgb_hex(0xFFB4AB);
-            let on_error = ensure_contrast(Rgba::from_rgb_hex(0x690005), error, 4.8);
+            let bg = n_pal.tone_rgb(4.0);
+            let sc_low = n_pal.with_chroma_mult(6.0, cm_surf[1]);
+            let sc = n_pal.with_chroma_mult(9.0, cm_surf[2]);
+            let sc_high = n_pal.with_chroma_mult(12.0, cm_surf[3]);
+            let sc_highest = n_pal.with_chroma_mult(15.0, cm_surf[4]);
+            let s_bright = n_pal.with_chroma_mult(18.0, cm_surf[4]);
+
+            let on_surf_t = foreground_tone(bg_ref_tone, 11.0);
+            let on_surf_var_t = foreground_tone(bg_ref_tone, 6.0);
+            let outline_t = foreground_tone(bg_ref_tone, 3.0);
+            let outline_var_t = foreground_tone(bg_ref_tone, 1.5);
+            let on_surface =
+                ensure_contrast(n_pal.with_chroma_mult(on_surf_t, cm_surf[4]), s_bright, 7.0);
+            let on_surface_variant = ensure_contrast(
+                n_pal.with_chroma_mult(on_surf_var_t, cm_surf[4]),
+                s_bright,
+                4.5,
+            );
+
+            let primary_t = 80.0;
+            let primary = ensure_contrast(p_pal.tone_rgb(primary_t), s_bright, 4.5);
+            let on_primary = ensure_contrast(
+                p_pal.tone_rgb(foreground_tone(primary_t, 6.0)),
+                primary,
+                4.5,
+            );
+            let pc_t = 34.0;
+            let primary_container = p_pal.tone_rgb(pc_t);
+            let on_primary_container = ensure_contrast(
+                p_pal.tone_rgb(foreground_tone(pc_t, 6.0)),
+                primary_container,
+                4.5,
+            );
+
+            let secondary = s_pal.tone_rgb(80.0);
+            let on_secondary =
+                ensure_contrast(s_pal.tone_rgb(foreground_tone(80.0, 6.0)), secondary, 4.5);
+            let secondary_container = s_pal.tone_rgb(26.0);
+            let on_secondary_container = ensure_contrast(
+                s_pal.tone_rgb(foreground_tone(26.0, 6.0)),
+                secondary_container,
+                4.5,
+            );
+
+            let tertiary = t_pal.tone_rgb(88.0);
+            let on_tertiary =
+                ensure_contrast(t_pal.tone_rgb(foreground_tone(88.0, 6.0)), tertiary, 4.5);
+            let tertiary_container = t_pal.tone_rgb(82.0);
+            let on_tertiary_container = ensure_contrast(
+                t_pal.tone_rgb(foreground_tone(82.0, 6.0)),
+                tertiary_container,
+                4.5,
+            );
+
+            let error = err_pal.tone_rgb(70.0);
+            let on_error =
+                ensure_contrast(err_pal.tone_rgb(foreground_tone(70.0, 6.0)), error, 4.5);
+            let error_container = err_pal.tone_rgb(25.0);
+            let on_error_container = ensure_contrast(
+                err_pal.tone_rgb(foreground_tone(25.0, 6.0)),
+                error_container,
+                4.5,
+            );
 
             Self {
                 is_dark: true,
                 background: bg,
                 surface: bg,
-                surface_dim: surface_tone(4.0, c_mult[0]),
-                surface_bright: surface_tone(18.0, c_mult[4]),
+                surface_dim: bg,
+                surface_bright: s_bright,
                 surface_container_lowest: Rgba::from_rgb_hex(0x000000),
-                surface_container_low: surface_tone(6.0, c_mult[1]),
-                surface_container: surface_tone(9.0, c_mult[2]),
-                surface_container_high: surface_tone(12.0, c_mult[3]),
-                surface_container_highest: surface_tone(15.0, c_mult[4]),
-                surface_variant: surface_tone(15.0, c_mult[4]),
+                surface_container_low: sc_low,
+                surface_container: sc,
+                surface_container_high: sc_high,
+                surface_container_highest: sc_highest,
+                surface_variant: sc_highest,
                 on_surface,
-                on_surface_variant: ensure_contrast(tone(hue, n_sat * 1.3, 0.72), bg, 4.5),
+                on_surface_variant,
                 primary,
                 on_primary,
                 primary_container,
@@ -473,68 +598,114 @@ impl M3ColorScheme {
                 on_tertiary,
                 tertiary_container,
                 on_tertiary_container,
-                outline: tone(hue, n_sat * 1.3, 0.54),
-                outline_variant: tone(hue, n_sat * 1.2, 0.30),
+                outline: n_pal.with_chroma_mult(outline_t, cm_surf[4]),
+                outline_variant: n_pal.with_chroma_mult(outline_var_t, cm_surf[4]),
                 error,
                 on_error,
-                error_container: Rgba::from_rgb_hex(0x93000A),
-                on_error_container: Rgba::from_rgb_hex(0xFFDAD6),
+                error_container,
+                on_error_container,
                 surface_tint: primary,
                 control_activated: primary_container,
-                control_normal: tone(hue, n_sat * 1.3, 0.72),
-                accent1_500: tone(hue, p_sat, 0.50),
-                neutral1_900: surface_tone(10.0, c_mult[0]),
-                neutral1_100: tone(hue, n_sat, 0.89),
-                neutral1_10: tone(hue, n_sat, 0.99),
+                control_normal: on_surface_variant,
+                accent1_500: p_pal.tone_rgb(50.0),
+                neutral1_900: n_pal.tone_rgb(10.0),
+                neutral1_100: n_pal.tone_rgb(90.0),
+                neutral1_10: n_pal.tone_rgb(99.0),
                 surface_effects: SurfaceEffects {
                     effect_0: primary_container.with_alpha(0x80),
-                    effect_0_fallback: surface_tone(18.0, c_mult[4]),
-                    effect_1: surface_tone(6.0, c_mult[1]).with_alpha(0x8A),
+                    effect_0_fallback: s_bright,
+                    effect_1: sc_low.with_alpha(0x8A),
                     effect_2: primary.with_alpha(0x26),
                     effect_3: primary.with_alpha(0x1A),
                     effect_4: primary.with_alpha(0xD9),
                 },
             }
         } else {
-            let (surf_t, dim_t) = if seed.style == MonetStyle::Vibrant {
-                (97.0, 85.0)
+            let (s_t, l_t, c_t, h_t, hi_t, d_t) = if Hct::is_yellow(n_pal.hue) {
+                (99.0, 98.0, 96.0, 94.0, 92.0, 90.0)
+            } else if seed.style == MonetStyle::Vibrant {
+                (97.0, 95.0, 92.0, 90.0, 88.0, 85.0)
             } else {
-                (98.0, 87.0)
+                (98.0, 96.0, 94.0, 92.0, 90.0, 87.0)
             };
-            let bg = surface_tone(surf_t, c_mult[0]);
-            let primary = ensure_contrast(tone(hue, p_sat, 0.36), bg, 4.8);
-            let on_primary = ensure_contrast(Rgba::from_rgb_hex(0xFFFFFF), primary, 4.8);
-            let primary_container = tone(hue, p_sat, 0.88);
-            let on_primary_container =
-                ensure_contrast(tone(hue, p_sat, 0.18), primary_container, 4.8);
-            let secondary = ensure_contrast(tone(s_hue, s_sat, 0.38), bg, 4.8);
-            let on_secondary = ensure_contrast(Rgba::from_rgb_hex(0xFFFFFF), secondary, 4.8);
-            let secondary_container = tone(s_hue, s_sat, 0.88);
-            let on_secondary_container =
-                ensure_contrast(tone(s_hue, s_sat, 0.18), secondary_container, 4.8);
-            let tertiary = ensure_contrast(tone(t_hue, t_sat, 0.36), bg, 4.8);
-            let on_tertiary = ensure_contrast(Rgba::from_rgb_hex(0xFFFFFF), tertiary, 4.8);
-            let tertiary_container = tone(t_hue, t_sat, 0.88);
-            let on_tertiary_container =
-                ensure_contrast(tone(t_hue, t_sat, 0.18), tertiary_container, 4.8);
-            let on_surface = ensure_contrast(tone(hue, n_sat, 0.12), bg, 7.0);
-            let error = Rgba::from_rgb_hex(0xBA1A1A);
-            let on_error = Rgba::from_rgb_hex(0xFFFFFF);
+            let bg = n_pal.tone_rgb(s_t);
+            let s_dim = n_pal.with_chroma_mult(d_t, cm_surf[4]);
+            let sc_low = n_pal.with_chroma_mult(l_t, cm_surf[1]);
+            let sc = n_pal.with_chroma_mult(c_t, cm_surf[2]);
+            let sc_high = n_pal.with_chroma_mult(h_t, cm_surf[3]);
+            let sc_highest = n_pal.with_chroma_mult(hi_t, cm_surf[4]);
+
+            let on_surf_t = foreground_tone(bg_ref_tone, 9.0);
+            let on_surf_var_t = foreground_tone(bg_ref_tone, 4.5);
+            let outline_t = foreground_tone(bg_ref_tone, 3.0);
+            let outline_var_t = foreground_tone(bg_ref_tone, 1.5);
+            let on_surface =
+                ensure_contrast(n_pal.with_chroma_mult(on_surf_t, cm_surf[4]), s_dim, 7.0);
+            let on_surface_variant = ensure_contrast(
+                n_pal.with_chroma_mult(on_surf_var_t, cm_surf[4]),
+                s_dim,
+                4.5,
+            );
+
+            let primary_t = 40.0;
+            let primary = ensure_contrast(p_pal.tone_rgb(primary_t), bg, 4.5);
+            let on_primary = ensure_contrast(
+                p_pal.tone_rgb(foreground_tone(primary_t, 6.0)),
+                primary,
+                4.5,
+            );
+            let pc_t = 82.0;
+            let primary_container = p_pal.tone_rgb(pc_t);
+            let on_primary_container = ensure_contrast(
+                p_pal.tone_rgb(foreground_tone(pc_t, 6.0)),
+                primary_container,
+                4.5,
+            );
+
+            let secondary = ensure_contrast(s_pal.tone_rgb(40.0), bg, 4.5);
+            let on_secondary =
+                ensure_contrast(s_pal.tone_rgb(foreground_tone(40.0, 6.0)), secondary, 4.5);
+            let secondary_container = s_pal.tone_rgb(90.0);
+            let on_secondary_container = ensure_contrast(
+                s_pal.tone_rgb(foreground_tone(90.0, 6.0)),
+                secondary_container,
+                4.5,
+            );
+
+            let tertiary = ensure_contrast(t_pal.tone_rgb(40.0), bg, 4.5);
+            let on_tertiary =
+                ensure_contrast(t_pal.tone_rgb(foreground_tone(40.0, 6.0)), tertiary, 4.5);
+            let tertiary_container = t_pal.tone_rgb(90.0);
+            let on_tertiary_container = ensure_contrast(
+                t_pal.tone_rgb(foreground_tone(90.0, 6.0)),
+                tertiary_container,
+                4.5,
+            );
+
+            let error = err_pal.tone_rgb(40.0);
+            let on_error =
+                ensure_contrast(err_pal.tone_rgb(foreground_tone(40.0, 6.0)), error, 4.5);
+            let error_container = err_pal.tone_rgb(80.0);
+            let on_error_container = ensure_contrast(
+                err_pal.tone_rgb(foreground_tone(80.0, 6.0)),
+                error_container,
+                4.5,
+            );
 
             Self {
                 is_dark: false,
                 background: bg,
                 surface: bg,
-                surface_dim: surface_tone(dim_t, c_mult[4]),
+                surface_dim: s_dim,
                 surface_bright: bg,
                 surface_container_lowest: Rgba::from_rgb_hex(0xFFFFFF),
-                surface_container_low: surface_tone(96.0, c_mult[1]),
-                surface_container: surface_tone(94.0, c_mult[2]),
-                surface_container_high: surface_tone(92.0, c_mult[3]),
-                surface_container_highest: surface_tone(90.0, c_mult[4]),
-                surface_variant: surface_tone(90.0, c_mult[4]),
+                surface_container_low: sc_low,
+                surface_container: sc,
+                surface_container_high: sc_high,
+                surface_container_highest: sc_highest,
+                surface_variant: sc_highest,
                 on_surface,
-                on_surface_variant: ensure_contrast(tone(hue, n_sat * 1.3, 0.34), bg, 4.5),
+                on_surface_variant,
                 primary,
                 on_primary,
                 primary_container,
@@ -547,19 +718,19 @@ impl M3ColorScheme {
                 on_tertiary,
                 tertiary_container,
                 on_tertiary_container,
-                outline: tone(hue, n_sat * 1.2, 0.48),
-                outline_variant: tone(hue, n_sat * 1.2, 0.76),
+                outline: n_pal.with_chroma_mult(outline_t, cm_surf[4]),
+                outline_variant: n_pal.with_chroma_mult(outline_var_t, cm_surf[4]),
                 error,
                 on_error,
-                error_container: Rgba::from_rgb_hex(0xFFDAD6),
-                on_error_container: Rgba::from_rgb_hex(0x410002),
+                error_container,
+                on_error_container,
                 surface_tint: primary,
                 control_activated: primary_container,
-                control_normal: tone(hue, n_sat * 1.3, 0.34),
-                accent1_500: tone(hue, p_sat, 0.48),
-                neutral1_900: surface_tone(10.0, c_mult[0]),
-                neutral1_100: tone(hue, n_sat, 0.89),
-                neutral1_10: tone(hue, n_sat, 0.99),
+                control_normal: on_surface_variant,
+                accent1_500: p_pal.tone_rgb(50.0),
+                neutral1_900: n_pal.tone_rgb(10.0),
+                neutral1_100: n_pal.tone_rgb(90.0),
+                neutral1_10: n_pal.tone_rgb(99.0),
                 surface_effects: SurfaceEffects {
                     effect_0: primary_container.with_alpha(0x80),
                     effect_0_fallback: secondary_container,
@@ -651,73 +822,10 @@ fn ensure_contrast(fg: Rgba, bg: Rgba, min_ratio: f32) -> Rgba {
     target
 }
 
-fn rgb_to_hsl(c: Rgba) -> (f32, f32, f32) {
-    let r = c.r as f32 / 255.0;
-    let g = c.g as f32 / 255.0;
-    let b = c.b as f32 / 255.0;
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) * 0.5;
-    if (max - min).abs() < 1e-6 {
-        return (0.0, 0.0, l);
-    }
-    let d = max - min;
-    let s = if l > 0.5 {
-        d / (2.0 - max - min)
-    } else {
-        d / (max + min)
-    };
-    let h = if (max - r).abs() < 1e-6 {
-        ((g - b) / d + if g < b { 6.0 } else { 0.0 }) * 60.0
-    } else if (max - g).abs() < 1e-6 {
-        ((b - r) / d + 2.0) * 60.0
-    } else {
-        ((r - g) / d + 4.0) * 60.0
-    };
-    (h.rem_euclid(360.0), s.clamp(0.0, 1.0), l.clamp(0.0, 1.0))
-}
-
-fn lstar_to_hsl_lightness(tone: f32) -> f32 {
-    let t = tone.clamp(0.0, 100.0);
-    let y = if t > 8.0 {
-        let f = (t + 16.0) / 116.0;
-        f * f * f
-    } else {
-        t / 903.3
-    };
-    let srgb = if y <= 0.003_130_8 {
-        12.92 * y
-    } else {
-        1.055 * y.powf(1.0 / 2.4) - 0.055
-    };
-    srgb.clamp(0.0, 1.0)
-}
-
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Rgba {
-    let h = h.rem_euclid(360.0);
-    let s = s.clamp(0.0, 1.0);
-    let l = l.clamp(0.0, 1.0);
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
-    let m = l - c * 0.5;
-    let (r1, g1, b1) = match (h / 60.0) as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    Rgba::rgb(
-        ((r1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-        ((g1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-        ((b1 + m) * 255.0).round().clamp(0.0, 255.0) as u8,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hct::cielab_delta_e;
 
     fn assert_surface_container_order(scheme: M3ColorScheme, name: &str) {
         let levels = [
@@ -842,6 +950,61 @@ mod tests {
             WarmAmberSample::LIGHT_BRIGHTNESS_FILL,
             Rgba::from_rgb_hex(0x825621)
         );
+    }
+
+    #[test]
+    fn hct_engine_matches_pixel17_cool_blue_and_warm_amber_surfaces_within_delta_e_2() {
+        // 1. Live Pixel 7 Pro Cool-Blue `dumpsys overlay` ground truth (Google Blue seed 0x1B6EF3)
+        let cool = M3ColorScheme::from_seed(
+            MonetSeed::new(Rgba::from_rgb_hex(0x1B6EF3), MonetStyle::TonalSpot),
+            true,
+        );
+        let cool_expected = [
+            ("surface", cool.surface, 0x0D0E12),
+            ("lowest", cool.surface_container_lowest, 0x000000),
+            ("low", cool.surface_container_low, 0x111318),
+            ("container", cool.surface_container, 0x171A1F),
+            ("high", cool.surface_container_high, 0x1D2026),
+            ("highest", cool.surface_container_highest, 0x23262D),
+            ("bright", cool.surface_bright, 0x292C34),
+        ];
+        for (name, actual, hex) in cool_expected {
+            let exp = Rgba::from_rgb_hex(hex);
+            let de = cielab_delta_e(actual, exp);
+            assert!(
+                de <= 2.0,
+                "cool_blue {name}: actual=#{:02X}{:02X}{:02X} exp=#{hex:06X} Delta-E={de:.2} > 2.0",
+                actual.r,
+                actual.g,
+                actual.b
+            );
+        }
+
+        // 2. Pixel 7 Pro Warm-Amber `refs/pixel17-dump/dumpsys/overlay.txt` (derived from 0x825621)
+        let amber = M3ColorScheme::from_seed(
+            MonetSeed::new(Rgba::from_rgb_hex(0x825621), MonetStyle::TonalSpot),
+            true,
+        );
+        let amber_expected = [
+            ("surface", amber.surface, 0x120D08),
+            ("lowest", amber.surface_container_lowest, 0x000000),
+            ("low", amber.surface_container_low, 0x19120B),
+            ("container", amber.surface_container, 0x201810),
+            ("high", amber.surface_container_high, 0x271E15),
+            ("highest", amber.surface_container_highest, 0x2E241A),
+            ("bright", amber.surface_bright, 0x352A20),
+        ];
+        for (name, actual, hex) in amber_expected {
+            let exp = Rgba::from_rgb_hex(hex);
+            let de = cielab_delta_e(actual, exp);
+            assert!(
+                de <= 2.0,
+                "warm_amber {name}: actual=#{:02X}{:02X}{:02X} exp=#{hex:06X} Delta-E={de:.2} > 2.0",
+                actual.r,
+                actual.g,
+                actual.b
+            );
+        }
     }
 
     #[test]

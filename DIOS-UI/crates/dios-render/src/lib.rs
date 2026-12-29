@@ -488,7 +488,7 @@ impl DiosRenderer {
         };
         queue.write_buffer(&self.ui_uniform_buf, 0, bytemuck::bytes_of(&ui_uniforms));
 
-        let max_blur_dp = self.build_vertices(queue, canvas);
+        let max_blur_dp = self.build_vertices(device, queue, canvas);
         if self.vertices.len() > self.vertex_capacity {
             self.vertex_capacity = self.vertices.len().next_power_of_two();
             self.vertex_buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -761,7 +761,12 @@ impl DiosRenderer {
         }
     }
 
-    fn build_vertices(&mut self, queue: &wgpu::Queue, canvas: &Canvas) -> f32 {
+    fn build_vertices(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        canvas: &Canvas,
+    ) -> f32 {
         self.vertices.clear();
         self.batches.clear();
 
@@ -1117,7 +1122,15 @@ impl DiosRenderer {
                     color,
                     scope,
                 } => {
-                    if let Some((atlas_id, uv_min, uv_max)) = self.icon_atlas.uv_for(*icon) {
+                    let target_px = (rect.w.max(rect.h) * scale).round().clamp(12.0, 256.0) as u32;
+                    if let Some((atlas_id, uv_min, uv_max)) = self.icon_atlas.get_or_rasterize(
+                        device,
+                        queue,
+                        &mut self.textures,
+                        &self.ui_tex_bgl,
+                        *icon,
+                        target_px,
+                    ) {
                         let target_tex = BatchTexture::User(atlas_id);
                         if cur_tex != target_tex || cur_is_blur {
                             Self::flush_batch(
@@ -1131,12 +1144,16 @@ impl DiosRenderer {
                             cur_tex = target_tex;
                             cur_is_blur = false;
                         }
+                        let snap_x = (rect.x * scale).round() / scale;
+                        let snap_y = (rect.y * scale).round() / scale;
+                        let snap_sz = target_px as f32 / scale;
+                        let snapped = Rect::new(snap_x, snap_y, snap_sz, snap_sz);
                         self.push_quad(
-                            *rect,
+                            snapped,
                             uv_min,
                             uv_max,
                             color.to_linear_f32_array(),
-                            [8.0, rect.w * 0.5, rect.h * 0.5, 0.0],
+                            [8.0, snapped.w * 0.5, snapped.h * 0.5, 0.0],
                             [0.0; 4],
                             *scope,
                         );
@@ -1240,6 +1257,50 @@ impl DiosRenderer {
                             col,
                             [mode, 0.0, 0.0, 0.0],
                             [0.0; 4],
+                            *scope,
+                        );
+                    }
+                }
+                DrawCmd::FillRipple {
+                    rect,
+                    radii,
+                    origin_local,
+                    ripple_radius,
+                    state_alpha,
+                    color,
+                    scope,
+                } => {
+                    if cur_tex != BatchTexture::Default || cur_is_blur {
+                        Self::flush_batch(
+                            self.vertices.len(),
+                            &mut batch_start,
+                            &mut self.batches,
+                            clip_stack.last().copied(),
+                            cur_tex,
+                            cur_is_blur,
+                        );
+                        cur_tex = BatchTexture::Default;
+                        cur_is_blur = false;
+                    }
+                    if *state_alpha > 0.001 {
+                        self.push_quad(
+                            *rect,
+                            [0.0, 0.0],
+                            [0.0, 0.0],
+                            color.with_alpha_f32(*state_alpha).to_linear_f32_array(),
+                            [6.0, rect.w * 0.5, rect.h * 0.5, 0.0],
+                            *radii,
+                            *scope,
+                        );
+                    }
+                    if *ripple_radius > 0.5 && color.a > 0 {
+                        self.push_quad(
+                            *rect,
+                            *origin_local,
+                            *origin_local,
+                            color.to_linear_f32_array(),
+                            [12.0, rect.w * 0.5, rect.h * 0.5, *ripple_radius],
+                            *radii,
                             *scope,
                         );
                     }

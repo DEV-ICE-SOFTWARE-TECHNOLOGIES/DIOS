@@ -8,6 +8,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 
 use dios_widgets::CarbonIcon;
@@ -15,6 +16,7 @@ use dios_widgets::TextureId;
 use dios_widgets::aosp_icons::{AOSP_VECTOR_ICONS, vector_icon_index};
 use tiny_skia::{Color, FillRule, Paint, Path, PathBuilder, Pixmap, Transform};
 
+use crate::text::ShelfPacker;
 use crate::textures::TextureStore;
 
 pub const ATLAS_SIZE: u32 = 1024;
@@ -22,9 +24,15 @@ pub const CELL_SIZE: u32 = 96;
 pub const CELL_PAD: f32 = 4.0;
 pub const ATLAS_COLS: u32 = 10;
 
-/// GPU-resident HiDPI vector icon atlas with lazy first-frame upload.
+/// GPU-resident on-demand exact target-DPI vector icon cache.
+///
+/// Each `(CarbonIcon, target_px)` pair is rasterized directly via `tiny-skia` into a
+/// `(target_px + 2) × (target_px + 2)` straight-alpha white-mask cell with a `1px`
+/// transparent-white gutter, eliminating fractional GPU scaling blur and neighbor bleed.
 pub struct IconAtlas {
     texture_id: Option<TextureId>,
+    packer: ShelfPacker,
+    cache: HashMap<(CarbonIcon, u16), ([f32; 2], [f32; 2])>,
     uvs: Vec<[f32; 4]>,
 }
 
@@ -38,12 +46,25 @@ impl IconAtlas {
     pub fn new() -> Self {
         Self {
             texture_id: None,
+            packer: ShelfPacker::new(ATLAS_SIZE),
+            cache: HashMap::with_capacity(128),
             uvs: Vec::new(),
         }
     }
 
-    /// Lazily rasterizes and uploads the AOSP-17 icon atlas once into `textures`.
-    pub fn ensure_uploaded(
+    fn clear_atlas_buffer() -> Vec<u8> {
+        let mut atlas = vec![0u8; (ATLAS_SIZE as usize) * (ATLAS_SIZE as usize) * 4];
+        for px in atlas.as_chunks_mut::<4>().0 {
+            px[0] = 255;
+            px[1] = 255;
+            px[2] = 255;
+            px[3] = 0;
+        }
+        atlas
+    }
+
+    /// Lazily allocates the empty straight-alpha white atlas texture once.
+    pub fn ensure_atlas_texture(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -53,20 +74,107 @@ impl IconAtlas {
         if let Some(id) = self.texture_id {
             return id;
         }
-        let (w, h, rgba, uvs) = rasterize_atlas_rgba();
-        let id = textures.upload_rgba(device, queue, tex_bgl, w, h, &rgba);
+        let atlas = Self::clear_atlas_buffer();
+        let id = textures.upload_rgba(device, queue, tex_bgl, ATLAS_SIZE, ATLAS_SIZE, &atlas);
         self.texture_id = Some(id);
-        self.uvs = uvs;
         id
     }
 
-    /// Returns `(texture_id, uv_min, uv_max)` for an AOSP-17-backed `CarbonIcon`.
+    /// Backwards-compatible hook ensuring the backing atlas texture exists.
+    pub fn ensure_uploaded(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        textures: &mut TextureStore,
+        tex_bgl: &wgpu::BindGroupLayout,
+    ) -> TextureId {
+        self.ensure_atlas_texture(device, queue, textures, tex_bgl)
+    }
+
+    /// Returns or rasterizes `icon` at the exact physical pixel size `target_px` (clamped `12..=256`).
+    pub fn get_or_rasterize(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        textures: &mut TextureStore,
+        tex_bgl: &wgpu::BindGroupLayout,
+        icon: CarbonIcon,
+        target_px: u32,
+    ) -> Option<(TextureId, [f32; 2], [f32; 2])> {
+        vector_icon_index(icon)?;
+        let sz = target_px.clamp(12, 256);
+        let tex_id = self.ensure_atlas_texture(device, queue, textures, tex_bgl);
+        let key = (icon, sz as u16);
+        if let Some(&(uv_min, uv_max)) = self.cache.get(&key) {
+            return Some((tex_id, uv_min, uv_max));
+        }
+
+        let cell = sz + 2;
+        let rgba = rasterize_icon_exact_px(icon, sz)?;
+        let (x, y, reset) = self.packer.alloc(cell, cell)?;
+        if reset {
+            self.cache.clear();
+            let clear = Self::clear_atlas_buffer();
+            textures.write_subrect(queue, tex_id, 0, 0, ATLAS_SIZE, ATLAS_SIZE, &clear);
+        }
+        textures.write_subrect(queue, tex_id, x, y, cell, cell, &rgba);
+
+        // Exact pixel-aligned UV skipping the 1px transparent-white gutter on every edge.
+        let inv = 1.0 / ATLAS_SIZE as f32;
+        let uv_min = [(x + 1) as f32 * inv, (y + 1) as f32 * inv];
+        let uv_max = [(x + 1 + sz) as f32 * inv, (y + 1 + sz) as f32 * inv];
+        self.cache.insert(key, (uv_min, uv_max));
+        Some((tex_id, uv_min, uv_max))
+    }
+
+    /// Returns cached UVs if already populated.
     pub fn uv_for(&self, icon: CarbonIcon) -> Option<(TextureId, [f32; 2], [f32; 2])> {
         let tex_id = self.texture_id?;
         let idx = vector_icon_index(icon)?;
         let uv = *self.uvs.get(idx)?;
         Some((tex_id, [uv[0], uv[1]], [uv[2], uv[3]]))
     }
+}
+
+/// Rasterizes a single AOSP-17 vector icon at exact physical size `target_px × target_px`
+/// inside a `(target_px + 2) × (target_px + 2)` straight-alpha white RGBA8 cell (1px gutter).
+pub fn rasterize_icon_exact_px(icon: CarbonIcon, target_px: u32) -> Option<Vec<u8>> {
+    let idx = vector_icon_index(icon)?;
+    let (_, def) = &AOSP_VECTOR_ICONS[idx];
+    let sz = target_px.clamp(12, 256);
+    let cell = sz + 2;
+    let mut pixmap = Pixmap::new(cell, cell)?;
+
+    let mut paint = Paint::default();
+    paint.set_color(Color::WHITE);
+    paint.anti_alias = true;
+
+    let vw = def.viewport_w.max(1.0);
+    let vh = def.viewport_h.max(1.0);
+    let scale = sz as f32 / vw.max(vh);
+    let tx = 1.0 + (sz as f32 - vw * scale) * 0.5;
+    let ty = 1.0 + (sz as f32 - vh * scale) * 0.5;
+    let xf = Transform::from_scale(scale, scale).post_translate(tx, ty);
+
+    for pdef in def.paths {
+        if let Some(path) = parse_svg_path(pdef.d) {
+            let rule = if pdef.even_odd {
+                FillRule::EvenOdd
+            } else {
+                FillRule::Winding
+            };
+            pixmap.fill_path(&path, &paint, rule, xf, None);
+        }
+    }
+
+    let mut out = vec![0u8; (cell as usize) * (cell as usize) * 4];
+    for (dst, src) in out.as_chunks_mut::<4>().0.iter_mut().zip(pixmap.pixels()) {
+        dst[0] = 255;
+        dst[1] = 255;
+        dst[2] = 255;
+        dst[3] = src.alpha();
+    }
+    Some(out)
 }
 
 /// Rasterizes all curated AOSP-17 vector icons into a white straight-alpha RGBA8 atlas.
@@ -614,6 +722,34 @@ mod tests {
                 "icon {icon:?} filled >85% of cell ({filled}/{cell_pixels}) — stray bbox?"
             );
         }
+    }
+
+    #[test]
+    fn exact_target_dpi_rasterization_560_and_480_dpi() {
+        for target_px in [72u32, 84u32] {
+            let cell = target_px + 2;
+            let rgba = rasterize_icon_exact_px(CarbonIcon::Wifi, target_px).expect("wifi icon");
+            assert_eq!(rgba.len(), (cell as usize) * (cell as usize) * 4);
+            let mut filled = 0usize;
+            for px in rgba.as_chunks::<4>().0 {
+                assert_eq!(&px[..3], &[255, 255, 255]);
+                if px[3] > 128 {
+                    filled += 1;
+                }
+            }
+            assert!(
+                filled > 100,
+                "expected crisp filled pixels at {target_px}px"
+            );
+            // 1px gutter must remain transparent
+            for i in 0..cell as usize {
+                assert_eq!(rgba[i * 4 + 3], 0, "top gutter must be transparent");
+            }
+        }
+        let mut packer = ShelfPacker::new(ATLAS_SIZE);
+        let a = packer.alloc(74, 74).expect("480dpi alloc");
+        let b = packer.alloc(86, 86).expect("560dpi alloc");
+        assert_ne!((a.0, a.1), (b.0, b.1));
     }
 
     #[test]

@@ -258,6 +258,7 @@ pub enum HitAction {
     SettingsSelectDomain(SettingsDomain),
     SettingsSelectCategory(SettingsCategory),
     SettingsBackToList,
+    SettingsToggleBrightnessSlider,
     ToggleAdaptiveBrightness,
     ToggleEnhancedHdrBrightness,
     SettingsToggleExtended,
@@ -1439,6 +1440,9 @@ impl DiosShell {
         }
         if let Some((act, rect)) = self.active_slider_drag {
             self.settings_drag_prev_y = None;
+            if self.screen == ShellScreen::Settings {
+                self.settings.release_ripples();
+            }
             let audio = &backend.state().audio;
             match act {
                 HitAction::SetBrightness => {
@@ -1552,6 +1556,7 @@ impl DiosShell {
                         self.scroll_active_settings_by(-dy);
                         self.settings_drag_prev_y = Some(y);
                         self.settings_scrolled = true;
+                        self.settings.release_ripples();
                     }
                 }
             }
@@ -1583,6 +1588,9 @@ impl DiosShell {
             None
         };
         self.settings_scrolled = false;
+        if self.screen == ShellScreen::Settings {
+            self.settings.spawn_ripple_at(x, y, self.config.motion_mode);
+        }
         let vw = self.config.effective_size().0;
         self.lockscreen.last_thumb_side = if x < vw * 0.5 {
             ThumbSide::Left
@@ -1691,6 +1699,9 @@ impl DiosShell {
             match action {
                 HitAction::SetBrightness => {
                     self.settings_drag_prev_y = None;
+                    if self.screen == ShellScreen::Settings {
+                        self.settings.release_ripples();
+                    }
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0);
                     self.brightness_drag.begin(v);
                     self.panels.display_brightness_override = Some(v);
@@ -1699,6 +1710,9 @@ impl DiosShell {
                 }
                 HitAction::SetVolume => {
                     self.settings_drag_prev_y = None;
+                    if self.screen == ShellScreen::Settings {
+                        self.settings.release_ripples();
+                    }
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
                     self.volume_drags[0].begin(v);
                     self.volume_overlay.stream_value_overrides[0] = Some(v);
@@ -1707,6 +1721,9 @@ impl DiosShell {
                 }
                 HitAction::VolumeOverlayDrag => {
                     self.settings_drag_prev_y = None;
+                    if self.screen == ShellScreen::Settings {
+                        self.settings.release_ripples();
+                    }
                     let v = (1.0 - (y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
                     self.volume_overlay.dragging_stream = Some(0);
                     self.volume_overlay.ttl_sec = 3.5;
@@ -1717,6 +1734,9 @@ impl DiosShell {
                 }
                 HitAction::VolumeMixerDrag(stream_idx) => {
                     self.settings_drag_prev_y = None;
+                    if self.screen == ShellScreen::Settings {
+                        self.settings.release_ripples();
+                    }
                     let idx = (stream_idx as usize).min(3);
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
                     self.volume_overlay.dragging_stream = Some(stream_idx);
@@ -1728,6 +1748,9 @@ impl DiosShell {
                 }
                 HitAction::SetDisplayKelvin => {
                     self.settings_drag_prev_y = None;
+                    if self.screen == ShellScreen::Settings {
+                        self.settings.release_ripples();
+                    }
                     self.active_slider_drag = Some((action, rect));
                 }
                 HitAction::PatternNode(node) => {
@@ -1738,6 +1761,9 @@ impl DiosShell {
                 }
                 HitAction::SetTorchLevel => {
                     self.settings_drag_prev_y = None;
+                    if self.screen == ShellScreen::Settings {
+                        self.settings.release_ripples();
+                    }
                     self.torch_send_cooldown_sec = 0.0;
                     self.active_slider_drag = Some((action, rect));
                 }
@@ -1753,6 +1779,9 @@ impl DiosShell {
         self.panels.nonius_micro_gear = None;
         self.nonius_drag_start = None;
         self.settings_drag_prev_y = None;
+        if self.screen == ShellScreen::Settings {
+            self.settings.release_ripples();
+        }
         self.volume_overlay.dragging_stream = None;
         if let Some((act, rect)) = self.active_slider_drag.take() {
             match act {
@@ -3014,6 +3043,11 @@ impl DiosShell {
                 HitAction::SettingsSelectCategory(cat) => {
                     self.settings.select_category(cat);
                     self.settings.set_detail_open(true, self.config.motion_mode);
+                    self.sonic.emit(SonicCue::TouchPulse);
+                }
+                HitAction::SettingsToggleBrightnessSlider => {
+                    self.settings.brightness_slider_expanded =
+                        !self.settings.brightness_slider_expanded;
                     self.sonic.emit(SonicCue::TouchPulse);
                 }
                 HitAction::ToggleAdaptiveBrightness => {
@@ -5934,7 +5968,7 @@ mod tests {
         let mut st = backend.state().clone();
         st.hw_caps.xiaomi_touch = true;
         let mut myron_backend = MockBackend::with_state(st);
-        shell.settings.subpage_scroll_offset = 360.0;
+        shell.settings.subpage_scroll_offset = 620.0;
         shell.render(&mut canvas, &myron_backend);
         for act in [
             HitAction::ToggleDt2w,
@@ -5967,6 +6001,48 @@ mod tests {
             .center();
         shell.handle_click(sofod_pos.0, sofod_pos.1, &mut myron_backend);
         assert!(myron_backend.state().touch_hw.sofod);
+    }
+
+    #[test]
+    fn settings_m3_ripple_lifecycle_and_reduced_motion() {
+        let mut backend = MockBackend::pixel17_settings_reference(true);
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Expressive,
+            ..ShellConfig::default()
+        });
+        let mut canvas = Canvas::new(411.43, 891.43);
+        shell.set_logical_size(411.43, 891.43);
+        shell.screen = ShellScreen::Settings;
+        shell.settings.compact_detail_open = false;
+        shell.render(&mut canvas, &backend);
+        assert!(!shell.settings.ripple_targets.is_empty());
+
+        let target = shell.settings.ripple_targets[1].rect.center();
+        shell.handle_pointer_down(target.0, target.1);
+        assert_eq!(shell.settings.ripples.len(), 1);
+        assert!(shell.has_active_animations());
+        let r0 = shell.settings.ripples[0].current_radius();
+        shell.tick(0.10, &mut backend);
+        let r1 = shell.settings.ripples[0].current_radius();
+        assert!(r1 > r0, "expected ripple wave to expand: {r0} -> {r1}");
+
+        shell.handle_pointer_up(target.0, target.1, &mut backend);
+        assert!(shell.settings.ripples.iter().all(|r| r.released));
+        for _ in 0..30 {
+            shell.tick(0.016, &mut backend);
+        }
+        assert!(shell.settings.ripples.is_empty());
+
+        // Reduced motion: frame-0 state layer only (no expanding wave).
+        shell.config.motion_mode = MotionMode::Reduced;
+        shell.settings.compact_detail_open = false;
+        shell.render(&mut canvas, &backend);
+        let t2 = shell.settings.ripple_targets[0].rect.center();
+        shell.handle_pointer_down(t2.0, t2.1);
+        assert_eq!(shell.settings.ripples.len(), 1);
+        assert_eq!(shell.settings.ripples[0].current_radius(), 0.0);
+        assert!(shell.settings.ripples[0].fade_factor() > 0.9);
     }
 
     #[test]

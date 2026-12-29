@@ -40,10 +40,23 @@ fn main() {
         let mut width = 1440u32;
         let mut height = 3120u32;
         let mut theme = ThemeId::Gray100;
+        let mut only_settings = false;
+        let mut monet_seed: Option<Rgba> = None;
         let mut i = 1usize;
         while i < args.len() {
             match args[i].as_str() {
                 "--render-dir" => i += 1,
+                "--only-settings" => only_settings = true,
+                "--monet-seed" => {
+                    i += 1;
+                    let hex_str = args
+                        .get(i)
+                        .expect("--monet-seed requires RRGGBB hex value")
+                        .trim_start_matches('#');
+                    let rgb = u32::from_str_radix(hex_str, 16)
+                        .expect("valid RRGGBB hex for --monet-seed");
+                    monet_seed = Some(Rgba::from_rgb_hex(rgb));
+                }
                 "--preset" => {
                     i += 1;
                     let slug = args.get(i).expect("--preset requires value");
@@ -78,7 +91,14 @@ fn main() {
             }
             i += 1;
         }
-        run_headless_render_dir(Path::new(out_dir), width, height, theme);
+        run_headless_render_dir(
+            Path::new(out_dir),
+            width,
+            height,
+            theme,
+            only_settings,
+            monet_seed,
+        );
         return;
     }
 
@@ -114,7 +134,14 @@ fn create_headless_device() -> (wgpu::Device, wgpu::Queue) {
     .expect("create wgpu device")
 }
 
-fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: ThemeId) {
+fn run_headless_render_dir(
+    out_dir: &Path,
+    width: u32,
+    height: u32,
+    theme: ThemeId,
+    only_settings: bool,
+    monet_seed: Option<Rgba>,
+) {
     std::fs::create_dir_all(out_dir).expect("create render output directory");
     let (device, queue) = create_headless_device();
 
@@ -225,6 +252,80 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
             dest.display()
         );
     };
+
+    let monet_preset_override = monet_seed.map(|rgb| {
+        dios_tokens::MonetPreset::Seed(dios_tokens::MonetSeed::new(
+            rgb,
+            dios_tokens::MonetStyle::TonalSpot,
+        ))
+    });
+
+    if only_settings {
+        for (filename, is_dark, th, cat, open_sub, myron_touch) in [
+            (
+                "p5_settings_main_dark.png",
+                true,
+                ThemeId::Gray100,
+                SettingsCategory::DisplayTouch,
+                false,
+                false,
+            ),
+            (
+                "p5_settings_display_dark.png",
+                true,
+                ThemeId::Gray100,
+                SettingsCategory::DisplayTouch,
+                true,
+                false,
+            ),
+            (
+                "p5_settings_main_light.png",
+                false,
+                ThemeId::White,
+                SettingsCategory::DisplayTouch,
+                false,
+                false,
+            ),
+            (
+                "p5_settings_display_light.png",
+                false,
+                ThemeId::White,
+                SettingsCategory::DisplayTouch,
+                true,
+                false,
+            ),
+            (
+                "p5_settings_myron_touch_dark.png",
+                true,
+                ThemeId::Gray100,
+                SettingsCategory::DisplayTouch,
+                true,
+                true,
+            ),
+        ] {
+            let mut backend = MockBackend::pixel17_settings_reference(is_dark);
+            if myron_touch {
+                let mut state = backend.state().clone();
+                state.hw_caps.xiaomi_touch = true;
+                state.touch_hw.dt2w = true;
+                state.touch_hw.st2w = false;
+                state.touch_hw.sofod = true;
+                state.touch_hw.htsr = true;
+                backend = MockBackend::with_state(state);
+            }
+            let mut shell = DiosShell::default();
+            shell.config.theme = th;
+            if let Some(p) = monet_preset_override {
+                shell.config.monet_preset = p;
+            }
+            shell.set_logical_size(logical_w, logical_h);
+            shell.screen = ShellScreen::Settings;
+            shell.settings.select_category(cat);
+            shell.settings.compact_detail_open = open_sub;
+            render_to_png(filename, &mut renderer, &mut shell, &mut backend);
+        }
+        return;
+    }
 
     // 1. Lockscreen
     {
@@ -700,6 +801,9 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         let mut backend = MockBackend::pixel17_settings_reference(is_dark);
         let mut shell = DiosShell::default();
         shell.config.theme = th;
+        if let Some(p) = monet_preset_override {
+            shell.config.monet_preset = p;
+        }
         shell.set_logical_size(logical_w, logical_h);
         shell.screen = ShellScreen::Settings;
         shell.settings.select_category(cat);

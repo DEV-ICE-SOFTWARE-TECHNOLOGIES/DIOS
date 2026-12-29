@@ -64,11 +64,25 @@ pub const fn embedded_font_bytes(face: FontFace) -> &'static [u8] {
     }
 }
 
-/// Selects and loads system fonts cleanly (Android `/system/fonts/Roboto*` first,
-/// desktop Roboto/Noto/DejaVu next, embedded fallback only in bare containers).
+/// Selects and loads system fonts cleanly:
+/// - Android: `/product/fonts/GoogleSansFlex*` / `GoogleSans*` (if present via AURA-GApps),
+///   then Clean AOSP 17 `/system/fonts/RobotoFlex-Regular.ttf` / `Roboto-*` / `DroidSansMono.ttf`.
+/// - Desktop: Clean AOSP 17 `RobotoFlex-Regular.ttf` (via `DIOS_AOSP_ROOT` or `aosp-src/`),
+///   then system Roboto/Noto/DejaVu, embedded fallback only in bare containers.
 pub fn load_default_system_fonts(db: &mut Database, include_emoji: bool) {
-    let candidates: &[&str] = if cfg!(target_os = "android") {
-        &[
+    let mut loaded_any = false;
+
+    let mut try_load = |path: &std::path::Path| {
+        if path.is_file() && db.load_font_file(path).is_ok() {
+            loaded_any = true;
+        }
+    };
+
+    if cfg!(target_os = "android") {
+        let android_candidates = [
+            "/product/fonts/GoogleSansFlex-Regular.ttf",
+            "/product/fonts/GoogleSans-Regular.ttf",
+            "/product/fonts/GoogleSans-Italic.ttf",
             "/system/fonts/RobotoFlex-Regular.ttf",
             "/system/fonts/Roboto-Regular.ttf",
             "/system/fonts/Roboto-Medium.ttf",
@@ -77,9 +91,26 @@ pub fn load_default_system_fonts(db: &mut Database, include_emoji: bool) {
             "/system/fonts/RobotoStatic-Regular.ttf",
             "/system/fonts/DroidSansMono.ttf",
             "/system/fonts/DroidSansFallback.ttf",
-        ]
+        ];
+        for path_str in android_candidates {
+            try_load(std::path::Path::new(path_str));
+        }
     } else {
-        &[
+        // Host desktop: prefer Clean AOSP 17 RobotoFlex-Regular.ttf so heatmap renders match Android 1:1.
+        if let Ok(aosp_root) = std::env::var("DIOS_AOSP_ROOT") {
+            let p = std::path::PathBuf::from(aosp_root)
+                .join("external/roboto-flex-fonts/RobotoFlex-Regular.ttf");
+            try_load(&p);
+        }
+        let manifest_aosp = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../aosp-src/external/roboto-flex-fonts/RobotoFlex-Regular.ttf");
+        try_load(&manifest_aosp);
+        if let Ok(home) = std::env::var("HOME") {
+            let p = std::path::PathBuf::from(home)
+                .join("DIOS/aosp-src/external/roboto-flex-fonts/RobotoFlex-Regular.ttf");
+            try_load(&p);
+        }
+        let desktop_candidates = [
             "/usr/share/fonts/truetype/roboto/Roboto-Regular.ttf",
             "/usr/share/fonts/truetype/roboto/Roboto-Medium.ttf",
             "/usr/share/fonts/truetype/roboto/Roboto-Light.ttf",
@@ -91,14 +122,9 @@ pub fn load_default_system_fonts(db: &mut Database, include_emoji: bool) {
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
-        ]
-    };
-
-    let mut loaded_any = false;
-    for path_str in candidates {
-        let p = std::path::Path::new(path_str);
-        if p.is_file() && db.load_font_file(p).is_ok() {
-            loaded_any = true;
+        ];
+        for path_str in desktop_candidates {
+            try_load(std::path::Path::new(path_str));
         }
     }
 
@@ -132,11 +158,15 @@ pub fn load_default_system_fonts(db: &mut Database, include_emoji: bool) {
             .any(|f| f.families.iter().any(|(fam, _)| fam == name))
     };
 
-    // Prefer Clean AOSP 17 Roboto / Roboto Flex; never alias to IBM Plex in default mode.
-    let sans = if has_family("Roboto") {
-        "Roboto"
+    // Prefer Pixel Google Sans Flex -> Google Sans -> Clean AOSP 17 Roboto Flex -> Roboto.
+    let sans = if has_family("Google Sans Flex") {
+        "Google Sans Flex"
+    } else if has_family("Google Sans") {
+        "Google Sans"
     } else if has_family("Roboto Flex") {
         "Roboto Flex"
+    } else if has_family("Roboto") {
+        "Roboto"
     } else if has_family("RobotoStatic") {
         "RobotoStatic"
     } else if has_family("Noto Sans") {

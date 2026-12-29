@@ -115,8 +115,11 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let dist = abs(length(in.local) - half_w) - p3 * 0.5;
         alpha *= 1.0 - smoothstep(-aa, aa, dist);
     } else if (mode == 4) {
-        // Monochrome Glyph Atlas (R8Unorm)
-        alpha *= mono_cov;
+        // Monochrome Glyph Atlas (R8Unorm) with luminance-aware Skia-style gamma correction.
+        // Prevents white-on-dark blooming/thickening and dark-on-light thinning in linear space.
+        let fg_luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let glyph_gamma = mix(0.72, 1.35, clamp(sqrt(fg_luma), 0.0, 1.0));
+        alpha *= pow(clamp(mono_cov, 0.0, 1.0), glyph_gamma);
     } else if (mode == 5) {
         // Color Emoji Glyph Atlas (Rgba8UnormSrgb — preserve emoji RGB)
         rgb = color_glyph.rgb;
@@ -153,6 +156,14 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         let qx = abs(in.local.x) - half_w;
         let dist = length(vec2<f32>(max(qx, 0.0), in.local.y)) - half_h;
         alpha *= 1.0 - smoothstep(-aa, aa, dist);
+    } else if (mode == 12) {
+        // M3 Touch Ripple clipped to per-corner rounded rect SDF
+        let box_dist = sd_rounded_box(in.local, vec2<f32>(half_w, half_h), in.radii, 0.0);
+        let clip_mask = 1.0 - smoothstep(-aa, aa, box_dist);
+        let d_origin = length(in.local - in.uv);
+        let feather = max(p3 * 0.25, 16.0);
+        let wave = 1.0 - smoothstep(max(p3 - feather, 0.0), p3, d_origin);
+        alpha *= clip_mask * wave;
     }
 
     if (alpha <= 0.002) {

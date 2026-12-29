@@ -446,6 +446,7 @@ dependencies = [
  "dios-motion",
  "dios-tokens",
  "dios-widgets",
+ "swash",
  "tiny-skia",
  "wgpu",
 ]

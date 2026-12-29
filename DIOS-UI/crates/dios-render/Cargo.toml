@@ -11,5 +11,6 @@ dios-motion = { path = "../dios-motion" }
 dios-widgets = { path = "../dios-widgets" }
 bytemuck.workspace = true
 cosmic-text.workspace = true
+swash.workspace = true
 tiny-skia.workspace = true
 wgpu.workspace = true

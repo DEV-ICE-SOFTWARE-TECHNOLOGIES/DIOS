@@ -3,6 +3,7 @@
 
 pub mod color;
 pub mod grid;
+pub mod hct;
 pub mod m3;
 pub mod motion;
 pub mod pixel17;
