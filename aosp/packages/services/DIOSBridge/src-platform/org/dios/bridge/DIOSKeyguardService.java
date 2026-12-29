@@ -641,7 +641,9 @@ public final class DIOSKeyguardService extends Service implements DIOSBridgeHub.
         }
         hwExecutor.execute(() -> {
             try {
-                AuradClient.setTouchFeature("sofod", enable);
+                if (!XiaomiTouchHalClient.setFeature("sofod", enable)) {
+                    AuradClient.setTouchFeature("sofod", enable);
+                }
             } catch (Throwable ignored) {
             }
         });

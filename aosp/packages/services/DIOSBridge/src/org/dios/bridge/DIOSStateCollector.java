@@ -187,10 +187,9 @@ public final class DIOSStateCollector {
         DIOSBridgeProtocol.StateSnapshot s = new DIOSBridgeProtocol.StateSnapshot();
 
         Date now = new Date();
-        s.timeLabel = new SimpleDateFormat("HH:mm", Locale.US).format(now);
-        s.dateLabel = new SimpleDateFormat("EEE dd MMM", Locale.US)
-                .format(now)
-                .toUpperCase(Locale.US);
+        boolean is24h = android.text.format.DateFormat.is24HourFormat(context);
+        s.timeLabel = new SimpleDateFormat(is24h ? "HH:mm" : "h:mm", Locale.getDefault()).format(now);
+        s.dateLabel = new SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(now);
 
         collectKeyguardAndDisplay(s);
         collectBattery(s);
@@ -1023,7 +1022,7 @@ public final class DIOSStateCollector {
         caps.slowCharge = diosdSlowCharge;
         caps.bypassCharging = diosdBypassCharging;
         caps.hbmPeakBrightness = diosdHbmPeakBrightness;
-        caps.xiaomiTouch = diosdXiaomiTouch;
+        caps.xiaomiTouch = diosdXiaomiTouch || XiaomiTouchHalClient.isAvailable();
 
         synchronized (displayProState) {
             s.displayPro.colorProfile = displayProState.colorProfile;

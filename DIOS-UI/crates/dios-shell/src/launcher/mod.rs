@@ -200,6 +200,9 @@ impl LauncherState {
 #[derive(Debug, Clone)]
 pub struct RecentsState {
     pub scroll_spring: Spring1D,
+    pub open_spring: Spring1D,
+    pub drag_frac: f32,
+    pub dragging_open: bool,
     pub selected_index: usize,
     pub split_primary: Option<String>,
     pub dragging_x: bool,
@@ -214,6 +217,9 @@ impl Default for RecentsState {
     fn default() -> Self {
         Self {
             scroll_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
+            open_spring: Spring1D::settled(1.0, M3Spring::ExpressiveSpatialDefault.params()),
+            drag_frac: 1.0,
+            dragging_open: false,
             selected_index: 0,
             split_primary: None,
             dragging_x: false,
@@ -235,6 +241,9 @@ impl RecentsState {
         if !self.dragging_x {
             self.scroll_spring.step_with_mode(dt_sec, mode);
         }
+        if !self.dragging_open {
+            self.open_spring.step_with_mode(dt_sec, mode);
+        }
         if self.dismiss_index.is_some() {
             self.dismiss_spring.step_with_mode(dt_sec, mode);
             self.dismiss_offset_y = self.dismiss_spring.value;
@@ -242,6 +251,25 @@ impl RecentsState {
                 self.dismiss_index = None;
                 self.dismiss_offset_y = 0.0;
             }
+        }
+    }
+
+    pub fn trigger_open(&mut self, from_frac: f32, mode: MotionMode) {
+        self.dragging_open = false;
+        self.open_spring.params = M3Spring::ExpressiveSpatialDefault.resolve(mode);
+        if mode == MotionMode::Reduced {
+            self.open_spring.snap(1.0);
+        } else {
+            self.open_spring.snap(from_frac.clamp(0.0, 1.0));
+            self.open_spring.set_target(1.0);
+        }
+    }
+
+    pub fn effective_open_t(&self) -> f32 {
+        if self.dragging_open {
+            self.drag_frac.clamp(0.0, 1.0)
+        } else {
+            self.open_spring.value.clamp(0.0, 1.0)
         }
     }
 
@@ -258,13 +286,16 @@ impl RecentsState {
 
     pub fn snap_all_springs(&mut self) {
         self.scroll_spring.snap(self.scroll_spring.target);
+        self.open_spring.snap(self.open_spring.target);
         self.dismiss_spring.snap(self.dismiss_spring.target);
         self.dismiss_offset_y = self.dismiss_spring.value;
     }
 
     pub fn has_active_animations(&self) -> bool {
         self.dragging_x
+            || self.dragging_open
             || !self.scroll_spring.is_settled()
+            || !self.open_spring.is_settled()
             || (self.dismiss_index.is_some() && !self.dismiss_spring.is_settled())
     }
 }
@@ -304,61 +335,61 @@ impl LauncherPalette {
     pub(crate) fn from_scheme(scheme: &M3ColorScheme) -> Self {
         if scheme.is_dark {
             Self {
-                wallpaper_fg: Rgba::rgb(248, 244, 238),
+                wallpaper_fg: Rgba::rgb(248, 248, 252),
                 wallpaper_shadow: Rgba::from_rgba(0, 0, 0, 128),
-                qsb_bg: Rgba::from_rgba(56, 42, 30, 224),
+                qsb_bg: scheme.surface_container_high.with_alpha(228),
                 qsb_icon: scheme.primary,
-                qsb_hint: Rgba::from_rgba(235, 220, 204, 180),
-                weather_card_bg: Rgba::from_rgba(56, 41, 23, 242),
-                weather_fg: Rgba::rgb(242, 232, 220),
-                weather_icon: Rgba::from_rgba(196, 180, 162, 220),
-                folder_closed_bg: Rgba::from_rgba(56, 44, 34, 212),
-                folder_closed_rim: Rgba::from_rgba(255, 240, 220, 36),
-                drawer_top_scrim: Rgba::from_rgba(22, 16, 10, 178),
-                drawer_blur_tint_1: Rgba::from_rgba(26, 19, 12, 228),
-                drawer_blur_tint_2: scheme.surface_effects.effect_3.with_alpha(18),
-                drawer_search_bg: Rgba::from_rgba(18, 13, 8, 230),
-                drawer_handle: Rgba::from_rgba(228, 218, 206, 205),
-                drawer_fg: Rgba::rgb(246, 240, 232),
-                drawer_fg_muted: Rgba::from_rgba(210, 196, 182, 210),
-                folder_scrim: Rgba::from_rgba(0, 0, 0, 74),
-                folder_blur_tint_1: Rgba::from_rgba(40, 30, 22, 242),
-                folder_blur_tint_2: scheme.surface_effects.effect_3.with_alpha(20),
-                folder_rim: Rgba::from_rgba(255, 240, 224, 34),
-                recents_blur_tint_1: Rgba::from_rgba(22, 17, 11, 168),
-                recents_blur_tint_2: scheme.surface_effects.effect_3.with_alpha(18),
-                recents_chip_bg: Rgba::from_rgba(52, 41, 32, 242),
-                recents_action_bg: Rgba::from_rgba(48, 40, 32, 232),
-                recents_fg: Rgba::rgb(246, 240, 234),
+                qsb_hint: scheme.on_surface_variant.with_alpha(190),
+                weather_card_bg: scheme.surface_container_high.with_alpha(238),
+                weather_fg: scheme.on_surface,
+                weather_icon: scheme.on_surface_variant,
+                folder_closed_bg: scheme.surface_container_high.with_alpha(212),
+                folder_closed_rim: scheme.outline_variant.with_alpha(48),
+                drawer_top_scrim: scheme.surface_dim.with_alpha(232),
+                drawer_blur_tint_1: scheme.surface.with_alpha(226),
+                drawer_blur_tint_2: scheme.surface_effects.effect_3.with_alpha(12),
+                drawer_search_bg: scheme.surface_container_high.with_alpha(236),
+                drawer_handle: scheme.on_surface_variant.with_alpha(180),
+                drawer_fg: scheme.on_surface,
+                drawer_fg_muted: scheme.on_surface_variant,
+                folder_scrim: Rgba::from_rgba(0, 0, 0, 84),
+                folder_blur_tint_1: scheme.surface_container.with_alpha(242),
+                folder_blur_tint_2: scheme.surface_effects.effect_3.with_alpha(16),
+                folder_rim: scheme.outline_variant.with_alpha(40),
+                recents_blur_tint_1: scheme.surface.with_alpha(210),
+                recents_blur_tint_2: scheme.surface_effects.effect_3.with_alpha(14),
+                recents_chip_bg: scheme.surface_container_high.with_alpha(242),
+                recents_action_bg: scheme.surface_container_high.with_alpha(232),
+                recents_fg: scheme.on_surface,
             }
         } else {
             Self {
-                wallpaper_fg: Rgba::rgb(34, 26, 18),
-                wallpaper_shadow: Rgba::from_rgba(255, 250, 244, 150),
-                qsb_bg: Rgba::from_rgba(255, 248, 243, 236),
+                wallpaper_fg: scheme.on_surface,
+                wallpaper_shadow: Rgba::from_rgba(255, 255, 255, 140),
+                qsb_bg: scheme.surface_container_lowest.with_alpha(236),
                 qsb_icon: scheme.primary,
-                qsb_hint: Rgba::from_rgba(92, 76, 60, 185),
-                weather_card_bg: Rgba::from_rgba(246, 236, 226, 242),
-                weather_fg: Rgba::rgb(38, 28, 18),
-                weather_icon: Rgba::rgb(96, 78, 60),
-                folder_closed_bg: Rgba::from_rgba(246, 236, 226, 224),
-                folder_closed_rim: Rgba::from_rgba(82, 66, 52, 40),
-                drawer_top_scrim: Rgba::from_rgba(232, 220, 208, 165),
-                drawer_blur_tint_1: Rgba::from_rgba(248, 242, 236, 230),
-                drawer_blur_tint_2: scheme.surface_effects.effect_2.with_alpha(48),
-                drawer_search_bg: Rgba::from_rgba(255, 252, 248, 242),
-                drawer_handle: Rgba::from_rgba(92, 78, 64, 165),
-                drawer_fg: Rgba::rgb(34, 26, 18),
-                drawer_fg_muted: Rgba::rgb(92, 78, 64),
+                qsb_hint: scheme.on_surface_variant,
+                weather_card_bg: scheme.surface_container_low.with_alpha(242),
+                weather_fg: scheme.on_surface,
+                weather_icon: scheme.on_surface_variant,
+                folder_closed_bg: scheme.surface_container_low.with_alpha(228),
+                folder_closed_rim: scheme.outline_variant.with_alpha(48),
+                drawer_top_scrim: scheme.surface_dim.with_alpha(190),
+                drawer_blur_tint_1: scheme.surface.with_alpha(232),
+                drawer_blur_tint_2: scheme.surface_effects.effect_2.with_alpha(36),
+                drawer_search_bg: scheme.surface_container_lowest.with_alpha(242),
+                drawer_handle: scheme.on_surface_variant.with_alpha(160),
+                drawer_fg: scheme.on_surface,
+                drawer_fg_muted: scheme.on_surface_variant,
                 folder_scrim: Rgba::from_rgba(0, 0, 0, 48),
-                folder_blur_tint_1: Rgba::from_rgba(246, 236, 228, 244),
-                folder_blur_tint_2: scheme.surface_effects.effect_2.with_alpha(40),
-                folder_rim: Rgba::from_rgba(82, 66, 52, 36),
-                recents_blur_tint_1: Rgba::from_rgba(232, 220, 208, 168),
-                recents_blur_tint_2: scheme.surface_effects.effect_2.with_alpha(42),
-                recents_chip_bg: Rgba::from_rgba(246, 236, 228, 244),
-                recents_action_bg: Rgba::from_rgba(246, 236, 228, 238),
-                recents_fg: Rgba::rgb(34, 26, 18),
+                folder_blur_tint_1: scheme.surface_container_low.with_alpha(244),
+                folder_blur_tint_2: scheme.surface_effects.effect_2.with_alpha(32),
+                folder_rim: scheme.outline_variant.with_alpha(40),
+                recents_blur_tint_1: scheme.surface_container.with_alpha(204),
+                recents_blur_tint_2: scheme.surface_effects.effect_2.with_alpha(32),
+                recents_chip_bg: scheme.surface_container_lowest.with_alpha(244),
+                recents_action_bg: scheme.surface_container_lowest.with_alpha(238),
+                recents_fg: scheme.on_surface,
             }
         }
     }

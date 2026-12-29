@@ -26,6 +26,6 @@ pub use pixel17::{
     OverlayGeometry, Pixel17Display, Pixel17DisplayMode, QsGeometry, SettingsGeometry,
 };
 pub use typography::{
-    FontFace, M3TypeScale, TypeScale, embedded_font_bytes, line_height, measure_text,
-    truncate_to_width,
+    FontFace, M3TypeScale, TypeScale, embedded_font_bytes, line_height, load_default_system_fonts,
+    measure_text, truncate_to_width,
 };

@@ -49,17 +49,18 @@ pub fn render_recents(
     scheme: &M3ColorScheme,
     hits: &mut Vec<HitRegion>,
 ) {
+    let open_t = recents.effective_open_t();
     let vp = metrics.viewport;
     let (sx, sy) = launcher_scale(vp);
     let lp = LauncherPalette::from_scheme(scheme);
 
-    // 30dp Dual-Kawase blur backdrop over wallpaper
+    // 30dp Dual-Kawase blur backdrop ramped smoothly with open/drag progress
     canvas.backdrop_blur_layered(
         vp,
         [0.0; 4],
-        BlurTokens::DEPTH_BLUR_ENHANCED_DP,
-        lp.recents_blur_tint_1,
-        lp.recents_blur_tint_2,
+        BlurTokens::DEPTH_BLUR_ENHANCED_DP * open_t,
+        lp.recents_blur_tint_1.with_alpha_f32(open_t),
+        lp.recents_blur_tint_2.with_alpha_f32(open_t),
     );
     // Tap on blurred backdrop returns to Homescreen
     hits.push(HitRegion {
@@ -69,23 +70,28 @@ pub fn render_recents(
 
     let tasks = effective_recent_tasks(state);
     if tasks.is_empty() {
+        let rise_y = (1.0 - open_t) * 28.0;
         canvas.draw_text(
-            Rect::new(vp.x + 24.0, vp.y + vp.h * 0.44, vp.w - 48.0, 32.0),
+            Rect::new(vp.x + 24.0, vp.y + vp.h * 0.44 + rise_y, vp.w - 48.0, 32.0),
             "No recent items",
             FontFace::PlexSansRegular,
             16.5,
-            lp.recents_fg.with_alpha(200),
+            lp.recents_fg.with_alpha((200.0 * open_t) as u8),
             TextAlign::Center,
         );
         return;
     }
 
-    // Exact Pixel 17 card bounds (279.6×605.7dp @ y=103.2dp, gap=16dp)
-    let card_w = (LauncherGeometry::RECENTS_SNAPSHOT_CARD_DP.0 * sx).min(vp.w - 96.0);
-    let card_h = (LauncherGeometry::RECENTS_SNAPSHOT_CARD_DP.1 * sy).min(vp.h - 210.0);
-    let card_y = vp.y + (LauncherGeometry::RECENTS_SNAPSHOT_ORIGIN_DP.1 * sy).min(110.0);
+    // Exact Pixel 17 card bounds scaled 0.86 -> 1.0 during open transition
+    let scale = 0.86 + 0.14 * open_t;
+    let base_card_w = (LauncherGeometry::RECENTS_SNAPSHOT_CARD_DP.0 * sx).min(vp.w - 96.0);
+    let base_card_h = (LauncherGeometry::RECENTS_SNAPSHOT_CARD_DP.1 * sy).min(vp.h - 210.0);
+    let card_w = base_card_w * scale;
+    let card_h = base_card_h * scale;
+    let base_card_y = vp.y + (LauncherGeometry::RECENTS_SNAPSHOT_ORIGIN_DP.1 * sy).min(110.0);
+    let card_y = base_card_y + (base_card_h - card_h) * 0.5 + (1.0 - open_t) * 32.0;
     let gap = 16.0 * sx;
-    let stride = card_w + gap;
+    let stride = base_card_w + gap;
     recents.card_stride = stride;
     let center_x = vp.x + (vp.w - card_w) * 0.5;
     let card_r = M3ERadii::RECENTS_TASK;

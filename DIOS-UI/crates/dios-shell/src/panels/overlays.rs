@@ -40,6 +40,9 @@ pub struct VolumeOverlayState {
     pub dragging_stream: Option<u8>,
     pub open_spring: Spring1D,
     pub mixer_spring: Spring1D,
+    /// Critically-damped media slider spring (`VolumeSlider.kt:71`: k=1500, ζ=1.0).
+    pub slider_value_spring: Spring1D,
+    slider_spring_initialized: bool,
     pub ttl_sec: f32,
     pub stream_value_overrides: [Option<f32>; 4],
 }
@@ -53,6 +56,14 @@ impl Default for VolumeOverlayState {
             // AOSP 17 `VolumeDialogViewBinder.kt:61-65`: SpringForce(700f, 0.9f)
             open_spring: Spring1D::settled(0.0, M3Spring::StandardSpatialDefault.params()),
             mixer_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
+            slider_value_spring: Spring1D::settled(
+                0.5,
+                dios_motion::SpringParams {
+                    stiffness: 1500.0,
+                    damping: 2.0 * 1500.0_f32.sqrt(),
+                },
+            ),
+            slider_spring_initialized: false,
             ttl_sec: 0.0,
             stream_value_overrides: [None; 4],
         }
@@ -121,6 +132,25 @@ impl VolumeOverlayState {
         self.dragging_stream.is_some()
             || !self.open_spring.is_settled()
             || !self.mixer_spring.is_settled()
+            || (self.slider_spring_initialized && !self.slider_value_spring.is_settled())
+    }
+
+    pub fn sync_media_volume(&mut self, target: f32, mode: MotionMode) {
+        let clamped = target.clamp(0.0, 1.0);
+        if !self.slider_spring_initialized || mode == MotionMode::Reduced {
+            self.slider_value_spring.snap(clamped);
+            self.slider_spring_initialized = true;
+        } else {
+            self.slider_value_spring.set_target(clamped);
+        }
+    }
+
+    pub fn effective_media_volume(&self, fallback: f32) -> f32 {
+        if self.slider_spring_initialized {
+            self.slider_value_spring.value.clamp(0.0, 1.0)
+        } else {
+            fallback.clamp(0.0, 1.0)
+        }
     }
 
     pub fn tick(&mut self, dt_sec: f32, mode: MotionMode) {
@@ -132,6 +162,9 @@ impl VolumeOverlayState {
         }
         self.open_spring.step_with_mode(dt_sec, mode);
         self.mixer_spring.step_with_mode(dt_sec, mode);
+        if self.slider_spring_initialized {
+            self.slider_value_spring.step_with_mode(dt_sec, mode);
+        }
     }
 }
 
@@ -268,34 +301,29 @@ struct OverlayPalette {
 
 impl OverlayPalette {
     fn from_scheme(scheme: &M3ColorScheme) -> Self {
-        if scheme.is_dark {
-            Self {
-                card_bg: Rgba::from_rgba(22, 16, 10, 248),
-                card_tint: scheme.surface_effects.effect_3.with_alpha(8),
-                btn_muted: Rgba::from_rgb_hex(0x2E241A),
-                track_unfilled: Rgba::from_rgb_hex(0x2E241A),
-                accent: Rgba::from_rgb_hex(0xEEBD8C),
-                on_accent: Rgba::from_rgb_hex(0x201810),
-                text_primary: Rgba::from_rgb_hex(0xF5EEE6),
-                text_secondary: Rgba::from_rgb_hex(0xCBBBAE),
-                emergency_bg: Rgba::from_rgb_hex(0xF25C54),
-                emergency_fg: Rgba::from_rgb_hex(0x1E0806),
-                border: Rgba::from_rgba(255, 232, 208, 22),
-            }
-        } else {
-            Self {
-                card_bg: scheme.surface_container_high.with_alpha(238),
-                card_tint: scheme.surface_effects.effect_2.with_alpha(40),
-                btn_muted: scheme.surface_container_highest,
-                track_unfilled: scheme.surface_container_highest,
-                accent: scheme.primary,
-                on_accent: scheme.on_primary,
-                text_primary: scheme.on_surface,
-                text_secondary: scheme.on_surface_variant,
-                emergency_bg: Rgba::from_rgb_hex(0xE0433E),
-                emergency_fg: Rgba::rgb(255, 255, 255),
-                border: Rgba::from_rgba(32, 24, 18, 20),
-            }
+        Self {
+            card_bg: scheme.surface_container_low.with_alpha(242),
+            card_tint: scheme
+                .surface_effects
+                .effect_3
+                .with_alpha(if scheme.is_dark { 10 } else { 32 }),
+            btn_muted: scheme.surface_container_high,
+            track_unfilled: scheme.surface_container_high,
+            accent: scheme.primary,
+            on_accent: scheme.on_primary,
+            text_primary: scheme.on_surface,
+            text_secondary: scheme.on_surface_variant,
+            emergency_bg: if scheme.is_dark {
+                Rgba::from_rgb_hex(0xF25C54)
+            } else {
+                Rgba::from_rgb_hex(0xE0433E)
+            },
+            emergency_fg: if scheme.is_dark {
+                Rgba::from_rgb_hex(0x1E0806)
+            } else {
+                Rgba::rgb(255, 255, 255)
+            },
+            border: Rgba::from_rgba(0, 0, 0, 0),
         }
     }
 }
@@ -353,12 +381,6 @@ pub fn render_volume_overlay(
             op.card_bg.with_alpha_f32(capsule_t),
             op.card_tint.with_alpha_f32(capsule_t),
         );
-        canvas.stroke_rounded_rect(
-            cap_rect,
-            [VOLUME_CAPSULE_RADIUS_DP; 4],
-            1.0,
-            op.border.with_alpha_f32(capsule_t),
-        );
 
         // Top circular Ringer-Mode button (48dp)
         let ringer_x = cap_x + (VOLUME_CAPSULE_W_DP - VOLUME_RINGER_BTN_DP) * 0.5;
@@ -395,9 +417,14 @@ pub fn render_volume_overlay(
         // Vertical M3E media volume slider (40dp track, 52×4dp thumb, 6dp gap, 12dp/2dp radii)
         let slider_x = cap_x + (VOLUME_CAPSULE_W_DP - VOLUME_SLIDER_W_DP) * 0.5;
         let slider_y = ringer_y + VOLUME_RINGER_BTN_DP + VOLUME_COMPONENT_SPACING_DP;
-        let vol = vol_state.stream_value_overrides[0]
+        let raw_vol = vol_state.stream_value_overrides[0]
             .unwrap_or(state.audio.media_volume)
             .clamp(0.0, 1.0);
+        let vol = if vol_state.dragging_stream == Some(0) {
+            raw_vol
+        } else {
+            vol_state.effective_media_volume(raw_vol)
+        };
         let thumb_gap = VOLUME_TRACK_GAP_DP;
         let total_gap = VOLUME_THUMB_H_DP + thumb_gap * 2.0;
         let usable_h = (slider_h - total_gap).max(16.0);
@@ -438,31 +465,23 @@ pub fn render_volume_overlay(
                 ],
                 op.accent.with_alpha_f32(capsule_t),
             );
-            // 20dp Music note icon anchored cleanly inside the filled track (or just above if very low)
-            let note_sz = 20.0;
-            let (note_y, note_col) = if fill_h >= 34.0 {
-                (fill_y + 10.0, op.on_accent)
-            } else {
-                (slider_y + slider_h - 26.0, op.accent)
-            };
-            draw_icon(
-                canvas,
-                CarbonIcon::MusicNote,
-                slider_x + (VOLUME_SLIDER_W_DP - note_sz) * 0.5,
-                note_y,
-                note_sz,
-                note_col.with_alpha_f32(capsule_t),
-            );
-        } else {
-            draw_icon(
-                canvas,
-                CarbonIcon::MusicNote,
-                slider_x + (VOLUME_SLIDER_W_DP - 20.0) * 0.5,
-                slider_y + slider_h - 28.0,
-                20.0,
-                op.accent.with_alpha_f32(capsule_t),
-            );
         }
+        // Pixel 17 parity (`06_volume_hud.png`): 20dp MusicNote sits at top of inactive track,
+        // falling back inside the filled track only when volume is near 100%.
+        let note_sz = 20.0;
+        let (note_y, note_col) = if unfilled_h >= 30.0 {
+            (slider_y + 10.0, op.text_primary)
+        } else {
+            (fill_y + 10.0, op.on_accent)
+        };
+        draw_icon(
+            canvas,
+            CarbonIcon::MusicNote,
+            slider_x + (VOLUME_SLIDER_W_DP - note_sz) * 0.5,
+            note_y,
+            note_sz,
+            note_col.with_alpha_f32(capsule_t),
+        );
 
         // Generous horizontal hit area covering full capsule width
         hits.push(HitRegion {

@@ -11,8 +11,8 @@ use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 use crate::layouts::{LayoutMetrics, NavMode, SystemBarKind};
 use crate::{HitAction, HitRegion};
 
-/// Android 17 vibrant battery green (`#3DDC84`).
-pub const PIXEL17_BATTERY_GREEN: Rgba = Rgba::from_rgb_hex(0x3DDC84);
+/// Android 17 vibrant battery green (`#34A853`).
+pub const PIXEL17_BATTERY_GREEN: Rgba = Rgba::from_rgb_hex(0x34A853);
 /// Privacy indicator active green dot.
 pub const PIXEL17_PRIVACY_GREEN: Rgba = Rgba::from_rgb_hex(0x3DDC84);
 
@@ -91,9 +91,6 @@ fn render_pixel17_status_bar(
         ctx.m3_scheme.on_surface
     };
     let white_fg = fg == Rgba::rgb(255, 255, 255);
-    if white_fg {
-        canvas.fill_rect(rect, Rgba::from_rgba(0, 0, 0, 42));
-    }
 
     let (cutout_left, cutout_right) = cutout_exclusion_range(rect.w);
     let pad = 16.0;
@@ -187,7 +184,7 @@ fn render_pixel17_status_bar(
         cy,
         state.battery.percent,
         state.battery.charging,
-        ctx.is_lockscreen,
+        true,
         fg,
         ctx.m3_scheme.is_dark || ctx.over_dark_wallpaper,
     );

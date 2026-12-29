@@ -514,8 +514,14 @@ impl SettingsPalette {
         Self {
             is_dark: scheme.is_dark,
             bg: scheme.surface_container,
-            search_bg: scheme.surface_container_lowest,
-            search_border: scheme.outline_variant,
+            search_bg: if scheme.is_dark {
+                scheme.surface_container_high
+            } else {
+                scheme.surface_container_lowest
+            },
+            search_border: scheme
+                .outline_variant
+                .with_alpha(if scheme.is_dark { 64 } else { 180 }),
             card_bg: if scheme.is_dark {
                 scheme.surface_container_high
             } else {
@@ -1126,6 +1132,8 @@ pub fn render_settings(
     // Live-Action Search view (activates on focus OR non-empty query)
     if settings.search_focused || !settings.search_query.trim().is_empty() {
         render_search_results(canvas, body, state, settings, &sp, hits);
+        // Solid top status-bar mask so scrolled items never bleed behind the status bar
+        canvas.fill_rect(Rect::new(vp.x, vp.y, vp.w, top_inset), sp.bg);
         draw_gestural_home_pill(canvas, vp, sp.is_dark, 0.0);
         return;
     }
@@ -1133,6 +1141,8 @@ pub fn render_settings(
     // MODIFIED Diff Filter View
     if settings.modified_only {
         render_modified_diff(canvas, body, &modified, &sp, hits);
+        // Solid top status-bar mask so scrolled items never bleed behind the status bar
+        canvas.fill_rect(Rect::new(vp.x, vp.y, vp.w, top_inset), sp.bg);
         draw_gestural_home_pill(canvas, vp, sp.is_dark, 0.0);
         return;
     }
@@ -1189,6 +1199,8 @@ pub fn render_settings(
         }
     }
 
+    // Solid top status-bar mask so scrolled items never bleed behind the status bar
+    canvas.fill_rect(Rect::new(vp.x, vp.y, vp.w, top_inset), sp.bg);
     draw_gestural_home_pill(canvas, vp, sp.is_dark, 0.0);
 }
 

@@ -21,12 +21,17 @@ use aod::{render_aod, render_aod_with_alpha};
 use carbon_pie::{CarbonPieAction, CarbonPieState, render_carbon_pie};
 use config_toml::{export_dios_config_toml, import_dios_config_toml};
 use dialer::{DialerState, DialerTab, render_dialer, render_incall_overlay};
-use dios_ipc::{BridgeCommand, CallPhase, DeviceMode, NotificationSilo, SystemBackend};
+use dios_ipc::{
+    BridgeCommand, CallPhase, DeviceMode, NotificationSilo, SystemBackend, SystemState,
+};
 use dios_motion::{
     AuraBgState, M3Spring, Spring1D, SpringParams, TileDeconstructor, TouchPointerState,
     WireframeLaunchState,
 };
-use dios_tokens::{M3ColorScheme, MonetPreset, MotionMode, Palette, Rect, ThemeId, ViewportPreset};
+use dios_tokens::{
+    M3ColorScheme, MonetPreset, MonetSeed, MonetStyle, MotionMode, Palette, Rect, Rgba, ThemeId,
+    ViewportPreset,
+};
 use dios_widgets::Canvas;
 use edge_telemetry::render_edge_telemetry;
 use ime::{ImeState, render_dios_ime};
@@ -63,6 +68,8 @@ pub struct ShellConfig {
     pub touch_pointer_enabled: bool,
     pub screensaver_active: bool,
     pub monet_preset: MonetPreset,
+    /// Opt-in flag for legacy Stage-2 IBM Carbon / Heritage overlays (MUST stay `false` in Stock Pixel 17 default).
+    pub heritage_mode: bool,
 }
 
 impl ShellConfig {
@@ -87,7 +94,8 @@ impl Default for ShellConfig {
             sound_profile: SoundProfile::IbmSonic,
             touch_pointer_enabled: false,
             screensaver_active: false,
-            monet_preset: MonetPreset::WarmAmberFeather,
+            monet_preset: MonetPreset::FrameworkDefault,
+            heritage_mode: false,
         }
     }
 }
@@ -352,6 +360,7 @@ enum LauncherGesture {
     FastScroll,
     RecentsSwipeX { start_x: f32, start_scroll: f32 },
     RecentsDismissY { idx: usize, start_y: f32 },
+    NavBarRecentsPull { start_y: f32 },
 }
 
 pub const SLIDER_IPC_LOCK_SEC: f32 = 0.60;
@@ -524,6 +533,10 @@ pub struct DiosShell {
     settings_scrolled: bool,
     shade_drag_start: Option<(f32, f32, f32)>,
     shade_drag_last: Option<(f32, f32)>,
+    last_synced_dark_theme: Option<bool>,
+    drag_elapsed_sec: f32,
+    drag_prev_y: f32,
+    drag_vel_y: f32,
     notif_drag_id: Option<(u64, f32, f32, f32)>,
     launcher_gesture: LauncherGesture,
     last_volume_overlay_seq: Option<u64>,
@@ -587,6 +600,10 @@ impl DiosShell {
             settings_scrolled: false,
             shade_drag_start: None,
             shade_drag_last: None,
+            last_synced_dark_theme: None,
+            drag_elapsed_sec: 0.0,
+            drag_prev_y: 0.0,
+            drag_vel_y: 0.0,
             notif_drag_id: None,
             launcher_gesture: LauncherGesture::None,
             last_volume_overlay_seq: None,
@@ -679,6 +696,36 @@ impl DiosShell {
         M3ColorScheme::for_preset(self.config.monet_preset, self.config.theme.is_dark())
     }
 
+    /// Computes the active Material 3 scheme, synthesizing live Monet colors from
+    /// `state.launcher.wallpaper_seed_rgb` when using `MonetPreset::FrameworkDefault`.
+    pub fn m3_scheme_for(&self, state: &SystemState) -> M3ColorScheme {
+        let is_dark = self.config.theme.is_dark();
+        if self.config.monet_preset == MonetPreset::FrameworkDefault
+            && let Some(rgb) = state.launcher.wallpaper_seed_rgb
+        {
+            let r = ((rgb >> 16) & 0xFF) as f32 / 255.0;
+            let g = ((rgb >> 8) & 0xFF) as f32 / 255.0;
+            let b = (rgb & 0xFF) as f32 / 255.0;
+            let mx = r.max(g).max(b);
+            let mn = r.min(g).min(b);
+            let lum = (mx + mn) * 0.5;
+            let sat = if (mx - mn).abs() < 1e-4 {
+                0.0
+            } else {
+                (mx - mn) / (1.0 - (2.0 * lum - 1.0).abs()).max(1e-4)
+            };
+            // Avoid muddy/brown/pitch-black artifacts on dark wallpapers: only synthesize from
+            // clearly chromatic, non-extreme seeds; otherwise use clean cool FrameworkDefault.
+            if sat >= 0.22 && (0.18..=0.88).contains(&lum) {
+                return M3ColorScheme::from_seed(
+                    MonetSeed::new(Rgba::from_rgb_hex(rgb), MonetStyle::TonalSpot),
+                    is_dark,
+                );
+            }
+        }
+        M3ColorScheme::for_preset(self.config.monet_preset, is_dark)
+    }
+
     pub fn navigate_to(&mut self, target: ShellScreen) {
         if self.screen == target && self.pending_screen.is_none() {
             return;
@@ -696,6 +743,7 @@ impl DiosShell {
         } else if target == ShellScreen::Recents {
             self.recents.select_mode = false;
             self.recents.focus_index(0, self.config.motion_mode);
+            self.recents.trigger_open(0.0, self.config.motion_mode);
         } else if target == ShellScreen::Lockscreen {
             self.lockscreen.trigger_lock_enter(self.config.motion_mode);
         }
@@ -883,6 +931,36 @@ impl DiosShell {
             }
             _ => {}
         }
+        let live_dark = backend.state().dark_theme;
+        if self.last_synced_dark_theme != Some(live_dark) {
+            self.last_synced_dark_theme = Some(live_dark);
+            if self.config.theme.is_dark() != live_dark {
+                self.config.theme = if live_dark {
+                    ThemeId::Gray100
+                } else {
+                    ThemeId::White
+                };
+            }
+        }
+        let media_vol = backend.state().audio.media_volume;
+        self.volume_overlay
+            .sync_media_volume(media_vol, self.config.motion_mode);
+        self.drag_elapsed_sec += dt_sec.max(0.0);
+        let live_dark = backend.state().dark_theme;
+        if self.last_synced_dark_theme != Some(live_dark) {
+            self.last_synced_dark_theme = Some(live_dark);
+            if self.config.theme.is_dark() != live_dark {
+                self.config.theme = if live_dark {
+                    ThemeId::Gray100
+                } else {
+                    ThemeId::White
+                };
+            }
+        }
+        let media_vol = backend.state().audio.media_volume;
+        self.volume_overlay
+            .sync_media_volume(media_vol, self.config.motion_mode);
+        self.drag_elapsed_sec += dt_sec.max(0.0);
         if backend.state().is_locked()
             && !matches!(self.screen, ShellScreen::Lockscreen | ShellScreen::Aod)
             && self.pending_screen.is_none()
@@ -1207,11 +1285,34 @@ impl DiosShell {
     pub fn handle_pointer_move(&mut self, x: f32, y: f32, backend: &mut dyn SystemBackend) {
         self.last_pointer = (x, y);
         self.touch_pointer.on_move(x, y);
+        if let Some((_sx, sy)) = self.lockscreen_swipe_start
+            && self.screen == ShellScreen::Lockscreen
+            && !self.lockscreen.pin_open
+            && !self.panels.is_visible()
+        {
+            let up_dy = (sy - y).max(0.0);
+            if up_dy > 10.0 || self.lockscreen.unlock_dragging {
+                self.lockscreen.unlock_dragging = true;
+                self.lockscreen.unlock_drag_frac = (up_dy / 260.0).clamp(0.0, 1.0);
+                self.drag_vel_y = (y - self.drag_prev_y) / 0.008;
+                self.drag_prev_y = y;
+                return;
+            }
+        }
         if let Some((_sx, sy, start_frac)) = self.shade_drag_start {
             let dy = y - sy;
             if dy.abs() > 8.0 || self.panels.dragging_shade {
                 self.panels.dragging_shade = true;
-                let frac = start_frac + dy / 240.0;
+                self.drag_vel_y = (y - self.drag_prev_y) / 0.008;
+                self.drag_prev_y = y;
+                // A single pull-down from closed Homescreen lands cleanly on Collapsed Shade (1.0),
+                // and a second pull-down from >= 0.85 expands smoothly to Expanded QS (2.0).
+                let raw_frac = start_frac + dy / 240.0;
+                let frac = if start_frac < 0.05 {
+                    raw_frac.clamp(0.0, 1.05)
+                } else {
+                    raw_frac.clamp(0.0, 2.0)
+                };
                 self.panels
                     .set_shade_fraction(frac, true, self.config.motion_mode);
                 self.shade_drag_last = Some((x, y));
@@ -1242,10 +1343,22 @@ impl DiosShell {
                 let dy = start_y - y;
                 if dy.abs() > 10.0 || self.launcher.drawer_dragging {
                     self.launcher.drawer_dragging = true;
+                    self.drag_vel_y = (y - self.drag_prev_y) / 0.008;
+                    self.drag_prev_y = y;
                     let vp_h = self.layout_metrics().viewport.h.max(400.0);
                     let frac = (start_frac + dy / (vp_h * 0.55)).clamp(0.0, 1.0);
                     self.launcher
                         .set_drawer_fraction(frac, true, self.config.motion_mode);
+                    return;
+                }
+            }
+            LauncherGesture::NavBarRecentsPull { start_y } => {
+                let dy = (start_y - y).max(0.0);
+                if dy > 10.0 || self.recents.dragging_open {
+                    self.recents.dragging_open = true;
+                    self.recents.drag_frac = (dy / 220.0).clamp(0.0, 1.0);
+                    self.drag_vel_y = (y - self.drag_prev_y) / 0.008;
+                    self.drag_prev_y = y;
                     return;
                 }
             }
@@ -1496,9 +1609,22 @@ impl DiosShell {
             && y > top_inset + 44.0
         {
             self.lockscreen_swipe_start = Some((x, y));
+            self.drag_prev_y = y;
+            self.drag_vel_y = 0.0;
         }
+        let vp_h = self.layout_metrics().viewport.h;
         if y <= 53.33 && !self.panels.is_visible() && !modal_open {
             self.shade_drag_start = Some((x, y, self.panels.shade_fraction()));
+            self.drag_prev_y = y;
+            self.drag_vel_y = 0.0;
+        } else if !self.panels.is_visible()
+            && !modal_open
+            && self.screen == ShellScreen::Homescreen
+            && y >= vp_h - 36.0
+        {
+            self.launcher_gesture = LauncherGesture::NavBarRecentsPull { start_y: y };
+            self.drag_prev_y = y;
+            self.drag_vel_y = 0.0;
         } else if self.panels.is_visible()
             && let Some(HitAction::ToggleNotifExpand(id)) = matched
         {
@@ -1693,33 +1819,43 @@ impl DiosShell {
             && self.screen == ShellScreen::Lockscreen
             && !self.lockscreen.pin_open
             && !self.panels.is_visible()
-            && sy - y > 56.0
-            && (x - sx).abs() < (sy - y) * 0.9
         {
-            self.pointer_down = None;
-            if backend.state().keyguard.credential_type == dios_ipc::CredentialType::None {
-                self.lockscreen.clear_credential();
-                self.lockscreen.set_pin_open(false, self.config.motion_mode);
-                self.lockscreen.emergency_notice = false;
-                self.lockscreen.trigger_unlock_fade(self.config.motion_mode);
-                backend.send(BridgeCommand::DismissKeyguard);
-                self.sonic.emit(SonicCue::LockscreenUnlock);
-                self.navigate_to(ShellScreen::Homescreen);
-            } else {
-                self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
-                self.lockscreen.set_pin_open(true, self.config.motion_mode);
-                if self.lockscreen.bouncer_mode == dios_ipc::CredentialType::Password {
-                    self.ime.visible = true;
+            let drag_frac = self.lockscreen.unlock_drag_frac;
+            let did_unlock_swipe =
+                (drag_frac > 0.25 || sy - y > 56.0) && (x - sx).abs() < (sy - y).max(1.0) * 0.9;
+            if did_unlock_swipe {
+                self.pointer_down = None;
+                if backend.state().keyguard.credential_type == dios_ipc::CredentialType::None {
+                    self.lockscreen.clear_credential();
+                    self.lockscreen.set_pin_open(false, self.config.motion_mode);
+                    self.lockscreen.emergency_notice = false;
+                    self.lockscreen.trigger_unlock_fade(self.config.motion_mode);
+                    backend.send(BridgeCommand::DismissKeyguard);
+                    self.sonic.emit(SonicCue::LockscreenUnlock);
+                    self.navigate_to(ShellScreen::Homescreen);
+                } else {
+                    self.lockscreen.unlock_dragging = false;
+                    self.lockscreen.unlock_drag_frac = 0.0;
+                    self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
+                    self.lockscreen.set_pin_open(true, self.config.motion_mode);
+                    if self.lockscreen.bouncer_mode == dios_ipc::CredentialType::Password {
+                        self.ime.visible = true;
+                    }
+                    self.sonic.emit(SonicCue::PanelOpen);
                 }
-                self.sonic.emit(SonicCue::PanelOpen);
+                return;
             }
-            return;
+            self.lockscreen.unlock_dragging = false;
         }
         if let Some((_sx, sy, _start_frac)) = self.shade_drag_start.take() {
             let was_dragging = self.panels.dragging_shade;
             self.shade_drag_last = None;
             if was_dragging {
-                let vel = (y - sy) * 6.0;
+                let vel = if self.drag_vel_y.abs() > 20.0 {
+                    self.drag_vel_y.clamp(-1800.0, 1800.0)
+                } else {
+                    (y - sy) * 6.0
+                };
                 self.panels.finish_shade_drag(vel, self.config.motion_mode);
                 self.pointer_down = None;
                 return;
@@ -1763,7 +1899,16 @@ impl DiosShell {
             LauncherGesture::DrawerPull { start_y, .. } => {
                 let was_dragging = self.launcher.drawer_dragging;
                 if was_dragging {
-                    let vel = (y - start_y) * 5.0;
+                    let vel = if self.drag_vel_y.abs() > 20.0 {
+                        self.drag_vel_y.clamp(-1800.0, 1800.0)
+                    } else {
+                        (y - start_y) * 5.0
+                    };
+                    if self.config.motion_mode != MotionMode::Reduced {
+                        let vp_h = self.layout_metrics().viewport.h.max(400.0);
+                        self.launcher.drawer_spring.velocity =
+                            (-vel / (vp_h * 0.55)).clamp(-8.0, 8.0);
+                    }
                     let opened = self
                         .launcher
                         .finish_drawer_drag(vel, self.config.motion_mode);
@@ -1773,6 +1918,25 @@ impl DiosShell {
                         ShellScreen::Homescreen
                     };
                     self.pending_screen = None;
+                    self.pointer_down = None;
+                    return;
+                }
+            }
+            LauncherGesture::NavBarRecentsPull { .. } => {
+                let was_dragging = self.recents.dragging_open;
+                let frac = self.recents.drag_frac;
+                self.recents.dragging_open = false;
+                if was_dragging {
+                    if frac >= 0.25 || self.drag_vel_y < -280.0 {
+                        self.recents.select_mode = false;
+                        self.recents.focus_index(0, self.config.motion_mode);
+                        self.recents.trigger_open(frac, self.config.motion_mode);
+                        self.screen = ShellScreen::Recents;
+                        self.pending_screen = None;
+                        self.hits.clear();
+                    } else {
+                        self.recents.drag_frac = 0.0;
+                    }
                     self.pointer_down = None;
                     return;
                 }
@@ -3225,7 +3389,7 @@ impl DiosShell {
             self.screen
         };
 
-        let m3_scheme = self.m3_scheme();
+        let m3_scheme = self.m3_scheme_for(state);
         // Smooth AOD <-> Lockscreen cross-fade when `doze_spring` is transitioning
         if active_screen == ShellScreen::Aod {
             let drift = self.aura_bg.burn_in_drift();
@@ -3305,7 +3469,18 @@ impl DiosShell {
                     &m3_scheme,
                     &mut self.hits,
                 );
-                if self.launcher.drawer_fraction() > 0.01 {
+                if self.recents.dragging_open && self.recents.drag_frac > 0.01 {
+                    render_recents(
+                        canvas,
+                        &pal,
+                        &metrics,
+                        state,
+                        &self.launcher,
+                        &mut self.recents,
+                        &m3_scheme,
+                        &mut self.hits,
+                    );
+                } else if self.launcher.drawer_fraction() > 0.01 {
                     render_app_drawer(
                         canvas,
                         &pal,
@@ -3325,6 +3500,16 @@ impl DiosShell {
                         &self.launcher,
                         &m3_scheme,
                         &mut self.hits,
+                    );
+                }
+                if self.lockscreen.is_unlock_fading() {
+                    crate::lockscreen::render_lockscreen_unlock_exit(
+                        canvas,
+                        &pal,
+                        &metrics,
+                        state,
+                        &self.lockscreen,
+                        &m3_scheme,
                     );
                 }
             }
@@ -3497,12 +3682,14 @@ impl DiosShell {
             &m3_scheme,
             &mut self.hits,
         );
-        render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
-        render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
-        if self.magnetic_edge.expanded
-            || (!self.panels.is_visible() && self.config.nav_mode != NavMode::FullGesture)
-        {
-            render_magnetic_edge(canvas, &pal, &metrics, &self.magnetic_edge, &mut self.hits);
+        if self.config.heritage_mode {
+            render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
+            render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
+            if self.magnetic_edge.expanded
+                || (!self.panels.is_visible() && self.config.nav_mode != NavMode::FullGesture)
+            {
+                render_magnetic_edge(canvas, &pal, &metrics, &self.magnetic_edge, &mut self.hits);
+            }
         }
         render_dios_ime(
             canvas,
@@ -3658,7 +3845,7 @@ impl DiosShell {
         let is_locked = state.is_locked();
         let is_aod = self.screen == ShellScreen::Aod || state.keyguard.dozing;
 
-        let m3_scheme = self.m3_scheme();
+        let m3_scheme = self.m3_scheme_for(state);
         if is_aod {
             let drift = self.aura_bg.burn_in_drift();
             let doze_t = self.lockscreen.doze_progress(true);
@@ -3868,8 +4055,10 @@ impl DiosShell {
             &m3_scheme,
             &mut self.hits,
         );
-        render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
-        render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
+        if self.config.heritage_mode {
+            render_xray_flap(canvas, &pal, &metrics, state, &self.xray, &mut self.hits);
+            render_carbon_pie(canvas, &pal, &metrics, &self.carbon_pie, &mut self.hits);
+        }
         if !self.panels.is_visible() && self.config.nav_mode != NavMode::FullGesture {
             render_edge_telemetry(canvas, &pal, metrics.viewport, state);
         }
@@ -4190,6 +4379,7 @@ mod tests {
             shell.render(&mut canvas, &backend);
 
             // 5. Hardware X-Ray Flap, Carbon-Pie, Magnetic Edge, AOD & AppViewport
+            shell.config.heritage_mode = true;
             shell.xray.toggle(MotionMode::Reduced);
             shell.carbon_pie.open = true;
             shell.magnetic_edge.expanded = true;
@@ -5276,7 +5466,7 @@ mod tests {
             (shell.panels.tile_icon_corner_radius(0) - M3ERadii::QS_TILE_ACTIVE_ICON).abs() < 0.01
         );
 
-        let scheme = shell.m3_scheme();
+        let scheme = shell.m3_scheme_for(backend.state());
         shell.render(&mut canvas, &backend);
         let has_surface_effect1 = canvas.commands().iter().any(|c| match c {
             DrawCmd::FillRoundedRect { color, rect, .. } => {
@@ -5318,7 +5508,7 @@ mod tests {
         shell.set_logical_size(411.43, 891.43);
         let mut canvas = Canvas::new(411.43, 891.43);
 
-        // Mid-transition shade_fraction = 1.46 (expand_t = 0.46) lies inside 0.43..0.50 overlap
+        // Mid-transition shade_fraction = 1.46 (expand_t = 0.46) lies inside 0.40..0.55 overlap
         shell
             .panels
             .set_shade_fraction(1.46, true, MotionMode::Expressive);
@@ -5332,8 +5522,8 @@ mod tests {
             .iter()
             .any(|c| matches!(c, DrawCmd::DrawText { text, .. } if text.contains("17 (")));
         assert!(
-            sees_clear_all && sees_build_label,
-            "mid-transition shade_fraction=1.46 must cross-fade both QQS and QS"
+            sees_clear_all && !sees_build_label,
+            "mid-transition shade_fraction=1.46 must cross-fade QQS and QS without leaking build string"
         );
 
         // ToggleQsPage animates `qs_page_spring` instead of popping

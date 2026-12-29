@@ -377,7 +377,7 @@ fn render_notif_card(
     let chev_x = rect.x + rect.w - chev_w - 14.0;
     let chev_y = rect.y + 16.0;
     let chev_bg = if featured {
-        Rgba::from_rgba(32, 24, 18, 28)
+        scheme.outline_variant.with_alpha(36)
     } else {
         sp.chevron_pill_bg
     }
@@ -594,7 +594,7 @@ fn fallback_icon_style(
     scheme: &M3ColorScheme,
 ) -> (Rgba, CarbonIcon, Rgba) {
     if featured {
-        return (Rgba::rgb(24, 18, 12), CarbonIcon::Gear, scheme.primary);
+        return (scheme.on_primary, CarbonIcon::Gear, scheme.primary);
     }
     match notif.category.as_deref() {
         Some("setup") => (
@@ -603,7 +603,7 @@ fn fallback_icon_style(
             scheme.on_primary_container,
         ),
         Some("msg") => (scheme.primary, CarbonIcon::Bell, scheme.on_primary),
-        Some("usb") => (scheme.primary, CarbonIcon::Usb, Rgba::rgb(24, 18, 12)),
+        Some("usb") => (scheme.primary, CarbonIcon::Usb, scheme.on_primary),
         Some("media") => (
             Rgba::from_rgb_hex(0x6D9AB0),
             CarbonIcon::Audio,

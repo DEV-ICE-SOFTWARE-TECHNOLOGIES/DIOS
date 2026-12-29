@@ -19,9 +19,7 @@ WITH_AURA_RECOVERY ?= false
 PRODUCT_PACKAGES += \
     DIOSBridge \
     DIOSShell \
-    DIOSFallbackThemeOverlay \
-    DIOSFonts \
-    fonts_customization.xml
+    DIOSFallbackThemeOverlay
 
 ifeq ($(WITH_AURA_ENGINE),true)
 PRODUCT_PACKAGES += aurad

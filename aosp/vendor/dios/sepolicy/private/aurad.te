@@ -25,6 +25,10 @@ recovery_only(`
   allow recovery metadata_file:dir search;
   allow recovery aura_metadata_file:dir r_dir_perms;
   allow recovery aura_metadata_file:file r_file_perms;
+  allow recovery self:capability sys_module;
+  allow recovery vendor_file:system module_load;
+  allow recovery vendor_file:dir r_dir_perms;
+  allow recovery vendor_file:file r_file_perms;
 ')
 
 # Read /data/system/packages.list for SO_PEERCRED + SO_PEERSEC package verification
@@ -50,6 +54,9 @@ allow aurad sysfs_thermal:file r_file_perms;
 # Power/hardware input event watcher
 allow aurad input_device:dir r_dir_perms;
 allow aurad input_device:chr_file r_file_perms;
+
+# Xiaomi touch ioctl bridge (/dev/xiaomi-touch) — allows aurad to probe & write touch toggles
+allow aurad device:dir r_dir_perms;
 
 # Scoped IPC clients (DIOSBridge / DIOSShell in priv_app / platform_app_all; never untrusted_app)
 allow priv_app aurad:unix_stream_socket connectto;

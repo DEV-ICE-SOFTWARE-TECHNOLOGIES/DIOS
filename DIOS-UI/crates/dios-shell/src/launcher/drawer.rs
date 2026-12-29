@@ -84,6 +84,13 @@ pub fn render_app_drawer(
         action: HitAction::NoOp,
     });
 
+    // Clip all drawer chrome strictly inside the rising sheet and fade in over 0.12..0.55
+    let content_alpha = ((frac - 0.12) / 0.43).clamp(0.0, 1.0);
+    if content_alpha <= 0.01 {
+        return;
+    }
+    canvas.push_clip(sheet_rect);
+
     // Centered drag handle pill (32×4dp matching 03_app_drawer.xml: y=57.1dp -> +16dp from sheet_top)
     let handle_w = 32.0;
     let handle_h = 4.0;
@@ -95,7 +102,7 @@ pub fn render_app_drawer(
             handle_h,
         ),
         [2.0; 4],
-        lp.drawer_handle.with_alpha_f32(frac),
+        lp.drawer_handle.with_alpha_f32(content_alpha),
     );
 
     // Search bar pill (`all_apps_search_bar_field_height = 48dp`, top padding `36dp`)
@@ -112,7 +119,7 @@ pub fn render_app_drawer(
         search_rect,
         search_query,
         "Search apps",
-        lp.drawer_search_bg.with_alpha_f32(frac),
+        lp.drawer_search_bg.with_alpha_f32(content_alpha),
         &lp,
         HitAction::FocusAppSearch,
         Some(HitAction::ClearAppSearch),
@@ -300,4 +307,6 @@ pub fn render_app_drawer(
             TextAlign::Center,
         );
     }
+
+    canvas.pop_clip();
 }

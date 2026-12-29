@@ -189,7 +189,8 @@ impl PanelsState {
         self.shade_spring.value.clamp(0.0, 2.0)
     }
 
-    /// Snaps a dragged shade fraction to the nearest canonical detent (`0.0`, `1.0`, `2.0`).
+    /// Snaps a dragged shade fraction to the nearest canonical detent (`0.0`, `1.0`, `2.0`),
+    /// injecting real finger release velocity into `shade_spring`.
     pub fn finish_shade_drag(&mut self, velocity_dp_s: f32, mode: MotionMode) {
         self.dragging_shade = false;
         let f = self.shade_fraction();
@@ -204,6 +205,9 @@ impl PanelsState {
         } else {
             2.0
         };
+        if mode != MotionMode::Reduced {
+            self.shade_spring.velocity = (velocity_dp_s / 240.0).clamp(-8.0, 8.0);
+        }
         self.set_shade_fraction(target, false, mode);
     }
 
@@ -593,61 +597,53 @@ impl ShadePalette {
     pub(crate) fn from_scheme(scheme: &M3ColorScheme) -> Self {
         if scheme.is_dark {
             Self {
-                backdrop_tint_1: scheme.surface_dim.with_alpha(228),
-                backdrop_tint_2: scheme.surface_effects.effect_3.with_alpha(20),
-                tile_inactive_bg: scheme
-                    .neutral1_900
-                    .lerp(scheme.surface_container, 0.35)
-                    .with_alpha(178),
+                backdrop_tint_1: scheme.surface.with_alpha(232),
+                backdrop_tint_2: scheme.surface_effects.effect_3.with_alpha(12),
+                tile_inactive_bg: scheme.surface_container_high.with_alpha(212),
                 dual_target_active_bg: scheme.surface_effects.effect_1,
-                tile_circle_bg: Rgba::from_rgba(255, 240, 224, 28),
+                tile_circle_bg: scheme.on_surface.with_alpha(24),
                 tile_active_bg: scheme.primary,
                 tile_active_fg: scheme.on_primary,
-                tile_unavailable_bg: scheme.neutral1_900.with_alpha(118),
+                tile_unavailable_bg: scheme.surface_container.with_alpha(132),
                 tile_unavailable_fg: scheme.on_surface_variant.with_alpha(145),
-                text_primary: Rgba::rgb(245, 238, 230),
+                text_primary: scheme.on_surface,
                 text_secondary: scheme.on_surface_variant,
-                card_bg: scheme
-                    .neutral1_900
-                    .lerp(scheme.surface_container_low, 0.4)
-                    .with_alpha(218),
-                card_featured_bg: scheme.primary.lerp(Rgba::rgb(232, 210, 188), 0.35),
-                card_featured_fg: Rgba::rgb(26, 20, 14),
-                card_featured_sub: Rgba::rgb(58, 46, 36),
+                card_bg: scheme.surface_container.with_alpha(232),
+                card_featured_bg: scheme.primary_container,
+                card_featured_fg: scheme.on_primary_container,
+                card_featured_sub: scheme.on_primary_container.with_alpha(200),
                 slider_fill: scheme.primary,
-                slider_track: scheme.neutral1_900.with_alpha(190),
-                pill_bg: scheme.surface_container.with_alpha(205),
-                pill_fg: Rgba::rgb(245, 238, 230),
+                slider_track: scheme.surface_container_highest.with_alpha(212),
+                pill_bg: scheme.surface_container_high.with_alpha(220),
+                pill_fg: scheme.on_surface,
                 power_btn_bg: scheme.primary,
                 power_btn_fg: scheme.on_primary,
-                chevron_pill_bg: Rgba::from_rgba(255, 255, 255, 28),
+                chevron_pill_bg: scheme.on_surface.with_alpha(26),
             }
         } else {
             Self {
-                backdrop_tint_1: Rgba::from_argb_hex(0xD6D2_BCA8)
-                    .lerp(scheme.surface_dim, 0.35)
-                    .with_alpha(212),
-                backdrop_tint_2: scheme.surface_effects.effect_2.with_alpha(48),
-                tile_inactive_bg: Rgba::from_rgba(246, 238, 232, 212),
+                backdrop_tint_1: scheme.surface_container.with_alpha(224),
+                backdrop_tint_2: scheme.surface_effects.effect_2.with_alpha(36),
+                tile_inactive_bg: scheme.surface_container_lowest.with_alpha(220),
                 dual_target_active_bg: scheme.surface_effects.effect_1,
-                tile_circle_bg: Rgba::from_rgba(255, 252, 248, 225),
+                tile_circle_bg: scheme.surface_container_high.with_alpha(225),
                 tile_active_bg: scheme.primary,
                 tile_active_fg: scheme.on_primary,
-                tile_unavailable_bg: Rgba::from_rgba(218, 202, 186, 165),
-                tile_unavailable_fg: Rgba::from_rgba(92, 78, 66, 155),
+                tile_unavailable_bg: scheme.surface_container_highest.with_alpha(165),
+                tile_unavailable_fg: scheme.on_surface_variant.with_alpha(155),
                 text_primary: scheme.on_surface,
                 text_secondary: scheme.on_surface_variant,
-                card_bg: Rgba::from_rgba(248, 240, 234, 224),
+                card_bg: scheme.surface_container_lowest.with_alpha(230),
                 card_featured_bg: scheme.primary_container,
                 card_featured_fg: scheme.on_primary_container,
                 card_featured_sub: scheme.on_surface_variant,
                 slider_fill: scheme.primary,
                 slider_track: scheme.surface_container_highest.with_alpha(232),
-                pill_bg: Rgba::from_rgba(244, 236, 228, 224),
+                pill_bg: scheme.surface_container_low.with_alpha(228),
                 pill_fg: scheme.on_surface,
                 power_btn_bg: scheme.primary,
                 power_btn_fg: scheme.on_primary,
-                chevron_pill_bg: Rgba::from_rgba(32, 24, 18, 22),
+                chevron_pill_bg: scheme.on_surface.with_alpha(22),
             }
         }
     }
@@ -711,45 +707,35 @@ pub fn render_active_panel(
     let expand_t = (frac - 1.0).clamp(0.0, 1.0);
     let sp = ShadePalette::from_scheme(scheme);
 
-    // 34dp Dual-Kawase blur backdrop + Android 17 surface_effect tint
+    // 34dp Dual-Kawase blur backdrop ramped smoothly with gesture fraction (no harsh curtain seam)
+    let blur_t = open_t.powf(0.85);
     canvas.backdrop_blur_layered(
         vp,
         [0.0; 4],
-        BlurTokens::SHADE_MAX_DP * open_t,
-        sp.backdrop_tint_1.with_alpha_f32(open_t),
-        sp.backdrop_tint_2.with_alpha_f32(open_t),
+        BlurTokens::SHADE_MAX_DP * blur_t,
+        sp.backdrop_tint_1.with_alpha_f32(blur_t),
+        sp.backdrop_tint_2.with_alpha_f32(blur_t),
     );
     hits.push(HitRegion {
         rect: vp,
         action: HitAction::ClosePanel,
     });
 
-    // Top-edge reveal clip + subtle pull-down parallax (`ToSingleShadeTransition.kt`)
-    let clipped = open_t < 0.995;
-    if clipped {
-        canvas.push_clip(Rect::new(
-            vp.x,
-            vp.y,
-            vp.w,
-            (vp.h * open_t.powf(0.65)).max(1.0),
-        ));
-    }
-
-    let y_shift = (1.0 - open_t) * -28.0;
+    let y_shift = (1.0 - open_t) * -40.0;
     let side = 16.0_f32.min(vp.w * 0.04);
     let content_w = (vp.w - side * 2.0).max(220.0);
 
     // Continuous QQS <-> QS transition curves (`FromShadeToQuickSettingsTransition.kt`)
     let collapsed_hdr_a = (1.0 - range_progress(expand_t, 0.0, 0.14)) * open_t;
-    let qqs_p = range_progress(expand_t, 0.0, 0.50);
+    let qqs_p = range_progress(expand_t, 0.0, 0.55);
     let qqs_a = (1.0 - qqs_p) * open_t;
-    let qqs_y_off = -24.0 * qqs_p;
+    let qqs_y_off = 191.3 * qqs_p;
 
-    let expanded_hdr_a = range_progress(expand_t, 0.58, 1.0) * open_t;
-    let qs_p = range_progress(expand_t, 0.43, 1.0);
+    let expanded_hdr_a = range_progress(expand_t, 0.55, 1.0) * open_t;
+    let qs_p = range_progress(expand_t, 0.40, 1.0);
     let qs_a = qs_p * open_t;
-    let qs_y_off = (1.0 - qs_p) * 28.0;
-    let footer_a = range_progress(expand_t, 0.90, 1.0) * open_t;
+    let qs_y_off = (1.0 - qs_p) * -32.0;
+    let footer_a = range_progress(expand_t, 0.85, 1.0) * open_t;
 
     let mut ignored_hits = Vec::new();
 
@@ -825,10 +811,6 @@ pub fn render_active_panel(
             footer_a,
             h_out,
         );
-    }
-
-    if clipped {
-        canvas.pop_clip();
     }
 
     // Always keep the gestural home pill crisp above the shade backdrop

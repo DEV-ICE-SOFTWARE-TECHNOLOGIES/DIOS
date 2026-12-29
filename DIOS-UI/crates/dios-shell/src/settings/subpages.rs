@@ -960,7 +960,7 @@ fn render_system(
     y = render_group(canvas, x, y, w, clip, settings, &rows, sp, hits);
 
     y = draw_section_header(canvas, x, y, w, "Backup (dios-config.toml)", sp);
-    let toml_rows = [
+    let mut toml_rows = vec![
         RowSpec::Plain {
             title: "Export configuration",
             summary: settings.toml_status.clone(),
@@ -971,11 +971,13 @@ fn render_system(
             summary: None,
             action: HitAction::SettingsImportToml,
         },
-        RowSpec::Plain {
+    ];
+    if config.heritage_mode {
+        toml_rows.push(RowSpec::Plain {
             title: "Modified settings",
             summary: Some("Review and reset overrides".to_string()),
             action: HitAction::SettingsToggleModified,
-        },
-    ];
+        });
+    }
     render_group(canvas, x, y, w, clip, settings, &toml_rows, sp, hits)
 }

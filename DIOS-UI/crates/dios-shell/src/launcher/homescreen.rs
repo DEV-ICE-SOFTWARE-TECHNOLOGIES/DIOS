@@ -24,6 +24,13 @@ pub fn render_homescreen(
     let vp = metrics.viewport;
     let (sx, sy) = launcher_scale(vp);
     let lp = LauncherPalette::from_scheme(scheme);
+    let drawer_frac = launcher.drawer_fraction();
+    // Fade and gently recede homescreen icons when App Drawer rises (`AllAppsTransitionController`).
+    let home_fade = (1.0 - (drawer_frac / 0.45).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    if home_fade <= 0.02 {
+        return;
+    }
+    let home_rise_y = -drawer_frac * 24.0;
 
     let side_margin = 20.0 * sx;
     let cell_w = LauncherGeometry::WORKSPACE_CELL_WIDTH_DP * sx;
@@ -39,8 +46,8 @@ pub fn render_homescreen(
 
     if !launcher.show_legacy_homescreen_widgets {
         // Clean OS Homescreen: calm wallpaper, 41.14dp statusbar, real app grid, dock & 4dp home pill.
-        let grid_top = vp.y + 72.0 * sy;
-        let dock_y = vp.y + vp.h - 24.0 - 82.0 * sy;
+        let grid_top = vp.y + 72.0 * sy + home_rise_y;
+        let dock_y = vp.y + vp.h - 24.0 - 82.0 * sy + home_rise_y * 0.5;
         let has_page1 = state.launcher.workspace_items.iter().any(|i| i.page == 1);
         let page_offset_x = -launcher.page_spring.value * vp.w;
 

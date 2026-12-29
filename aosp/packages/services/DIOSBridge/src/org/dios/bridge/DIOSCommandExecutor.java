@@ -453,7 +453,8 @@ public final class DIOSCommandExecutor {
                     collector.touchHwState.dt2w = cmd.boolArg;
                 }
                 sonicExecutor.execute(() -> {
-                    if (!AuradClient.setTouchFeature("dt2w", cmd.boolArg)) {
+                    if (!XiaomiTouchHalClient.setFeature("dt2w", cmd.boolArg)
+                            && !AuradClient.setTouchFeature("dt2w", cmd.boolArg)) {
                         forwardToDiosd("{\"cmd\":\"SetDt2w\",\"enabled\":" + cmd.boolArg + "}");
                     }
                 });
@@ -463,7 +464,8 @@ public final class DIOSCommandExecutor {
                     collector.touchHwState.st2w = cmd.boolArg;
                 }
                 sonicExecutor.execute(() -> {
-                    if (!AuradClient.setTouchFeature("st2w", cmd.boolArg)) {
+                    if (!XiaomiTouchHalClient.setFeature("st2w", cmd.boolArg)
+                            && !AuradClient.setTouchFeature("st2w", cmd.boolArg)) {
                         forwardToDiosd("{\"cmd\":\"SetSt2w\",\"enabled\":" + cmd.boolArg + "}");
                     }
                 });
@@ -473,7 +475,8 @@ public final class DIOSCommandExecutor {
                     collector.touchHwState.sofod = cmd.boolArg;
                 }
                 sonicExecutor.execute(() -> {
-                    if (!AuradClient.setTouchFeature("sofod", cmd.boolArg)) {
+                    if (!XiaomiTouchHalClient.setFeature("sofod", cmd.boolArg)
+                            && !AuradClient.setTouchFeature("sofod", cmd.boolArg)) {
                         forwardToDiosd("{\"cmd\":\"SetSofod\",\"enabled\":" + cmd.boolArg + "}");
                     }
                 });
@@ -483,7 +486,8 @@ public final class DIOSCommandExecutor {
                     collector.touchHwState.htsr = cmd.boolArg;
                 }
                 sonicExecutor.execute(() -> {
-                    if (!AuradClient.setTouchFeature("htsr", cmd.boolArg)) {
+                    if (!XiaomiTouchHalClient.setFeature("htsr", cmd.boolArg)
+                            && !AuradClient.setTouchFeature("htsr", cmd.boolArg)) {
                         forwardToDiosd("{\"cmd\":\"SetHtsr\",\"enabled\":" + cmd.boolArg + "}");
                     }
                 });

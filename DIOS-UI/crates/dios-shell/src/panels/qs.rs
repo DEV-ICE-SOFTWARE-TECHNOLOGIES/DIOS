@@ -311,12 +311,6 @@ pub(crate) fn render_expanded_qs(
         let settings_x = power_x - 10.0 - btn_sz;
 
         let settings_rect = Rect::new(settings_x, footer_y, btn_sz, btn_sz);
-        canvas.fill_circle(
-            settings_rect.x + btn_sz * 0.5,
-            settings_rect.y + btn_sz * 0.5,
-            btn_sz * 0.5,
-            sp_f.tile_inactive_bg,
-        );
         draw_icon(
             canvas,
             CarbonIcon::Gear,
@@ -927,27 +921,14 @@ fn render_pager_strip(
     x: f32,
     y: f32,
     w: f32,
-    state: &SystemState,
+    _state: &SystemState,
     page_pos: f32,
     sp: &ShadePalette,
     hits: &mut Vec<HitRegion>,
 ) {
     let strip_h = 48.0;
-    let build = if state.build_label.is_empty() {
-        "17 (CP4A.261205.010)"
-    } else {
-        state.build_label.as_str()
-    };
-    canvas.draw_text(
-        Rect::new(x, y, 220.0, strip_h),
-        build,
-        FontFace::PlexSansRegular,
-        12.5,
-        sp.text_secondary,
-        TextAlign::Left,
-    );
 
-    // Center page indicator pills (smoothly morphed with `qs_page_spring`)
+    // Center page indicator pills (smoothly morphed with `qs_page_spring`; zero debug build label)
     let cx = x + w * 0.5;
     let cy = y + strip_h * 0.5;
     let p_t = page_pos.clamp(0.0, 1.0);

@@ -5,14 +5,12 @@
 //! - Bounded shaped-line cache for a zero-allocation hotpath across frames
 
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::Arc;
 
-use cosmic_text::fontdb::{Database, Source};
+use cosmic_text::fontdb::Database;
 use cosmic_text::{
     Attrs, Buffer, CacheKey, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Wrap,
 };
-use dios_tokens::{FontFace, Rect, embedded_font_bytes, line_height};
+use dios_tokens::{FontFace, Rect, line_height, load_default_system_fonts};
 
 pub const MONO_ATLAS_SIZE: u32 = 2048;
 pub const COLOR_ATLAS_SIZE: u32 = 1024;
@@ -112,43 +110,9 @@ pub struct PositionedGlyph {
     pub is_color: bool,
 }
 
-fn load_fallback_fonts(db: &mut Database) {
-    let candidates: &[&str] = if cfg!(target_os = "android") {
-        &[
-            "/system/fonts/Roboto-Regular.ttf",
-            "/system/fonts/Roboto-Medium.ttf",
-            "/system/fonts/Roboto-Light.ttf",
-            "/system/fonts/Roboto-Bold.ttf",
-            "/system/fonts/NotoColorEmoji.ttf",
-            "/system/fonts/DroidSansFallback.ttf",
-        ]
-    } else {
-        &[
-            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
-            "/usr/share/fonts/noto/NotoColorEmoji.ttf",
-            "/usr/share/fonts/TTF/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
-            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
-            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        ]
-    };
-
-    for path_str in candidates {
-        let path = Path::new(path_str);
-        if path.is_file() {
-            let _ = db.load_font_file(path);
-        }
-    }
-}
-
 fn build_font_system() -> FontSystem {
     let mut db = Database::new();
-    for face in FontFace::ALL {
-        db.load_font_source(Source::Binary(Arc::new(embedded_font_bytes(face))));
-    }
-    load_fallback_fonts(&mut db);
-    db.set_sans_serif_family("IBM Plex Sans");
-    db.set_monospace_family("IBM Plex Mono");
+    load_default_system_fonts(&mut db, true);
     FontSystem::new_with_locale_and_db("en-US".to_string(), db)
 }
 
@@ -463,6 +427,7 @@ impl CosmicTextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn shelf_packer_packs_and_wraps_cleanly() {

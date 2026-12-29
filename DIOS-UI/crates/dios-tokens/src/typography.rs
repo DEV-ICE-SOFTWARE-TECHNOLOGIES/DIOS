@@ -48,13 +48,13 @@ impl FontFace {
 
     pub const fn family(self) -> Family<'static> {
         match self {
-            FontFace::PlexMonoRegular => Family::Name("IBM Plex Mono"),
-            _ => Family::Name("IBM Plex Sans"),
+            FontFace::PlexMonoRegular => Family::Monospace,
+            _ => Family::SansSerif,
         }
     }
 }
 
-/// Raw embedded TrueType font bytes for `cosmic-text` and Android bridges.
+/// Raw embedded TrueType font bytes (fallback only when system AOSP/OS fonts are unavailable).
 pub const fn embedded_font_bytes(face: FontFace) -> &'static [u8] {
     match face {
         FontFace::PlexSansLight => PLEX_LIGHT_BYTES,
@@ -64,17 +64,106 @@ pub const fn embedded_font_bytes(face: FontFace) -> &'static [u8] {
     }
 }
 
-fn measure_font_system() -> &'static Mutex<FontSystem> {
-    static FS: OnceLock<Mutex<FontSystem>> = OnceLock::new();
-    FS.get_or_init(|| {
-        let mut db = Database::new();
+/// Selects and loads system fonts cleanly (Android `/system/fonts/Roboto*` first,
+/// desktop Roboto/Noto/DejaVu next, embedded fallback only in bare containers).
+pub fn load_default_system_fonts(db: &mut Database, include_emoji: bool) {
+    let candidates: &[&str] = if cfg!(target_os = "android") {
+        &[
+            "/system/fonts/RobotoFlex-Regular.ttf",
+            "/system/fonts/Roboto-Regular.ttf",
+            "/system/fonts/Roboto-Medium.ttf",
+            "/system/fonts/Roboto-Light.ttf",
+            "/system/fonts/Roboto-Bold.ttf",
+            "/system/fonts/RobotoStatic-Regular.ttf",
+            "/system/fonts/DroidSansMono.ttf",
+            "/system/fonts/DroidSansFallback.ttf",
+        ]
+    } else {
+        &[
+            "/usr/share/fonts/truetype/roboto/Roboto-Regular.ttf",
+            "/usr/share/fonts/truetype/roboto/Roboto-Medium.ttf",
+            "/usr/share/fonts/truetype/roboto/Roboto-Light.ttf",
+            "/usr/share/fonts/truetype/roboto/Roboto-Bold.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Medium.ttf",
+            "/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        ]
+    };
+
+    let mut loaded_any = false;
+    for path_str in candidates {
+        let p = std::path::Path::new(path_str);
+        if p.is_file() && db.load_font_file(p).is_ok() {
+            loaded_any = true;
+        }
+    }
+
+    if include_emoji {
+        let emoji_candidates: &[&str] = if cfg!(target_os = "android") {
+            &["/system/fonts/NotoColorEmoji.ttf"]
+        } else {
+            &[
+                "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+                "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+            ]
+        };
+        for path_str in emoji_candidates {
+            let p = std::path::Path::new(path_str);
+            if p.is_file() {
+                let _ = db.load_font_file(p);
+            }
+        }
+    }
+
+    if !loaded_any {
         for face in FontFace::ALL {
             db.load_font_source(Source::Binary(std::sync::Arc::new(embedded_font_bytes(
                 face,
             ))));
         }
-        db.set_sans_serif_family("IBM Plex Sans");
-        db.set_monospace_family("IBM Plex Mono");
+    }
+
+    let has_family = |name: &str| {
+        db.faces()
+            .any(|f| f.families.iter().any(|(fam, _)| fam == name))
+    };
+
+    // Prefer Clean AOSP 17 Roboto / Roboto Flex; never alias to IBM Plex in default mode.
+    let sans = if has_family("Roboto") {
+        "Roboto"
+    } else if has_family("Roboto Flex") {
+        "Roboto Flex"
+    } else if has_family("RobotoStatic") {
+        "RobotoStatic"
+    } else if has_family("Noto Sans") {
+        "Noto Sans"
+    } else if has_family("DejaVu Sans") {
+        "DejaVu Sans"
+    } else {
+        "IBM Plex Sans"
+    };
+    let mono = if has_family("Droid Sans Mono") {
+        "Droid Sans Mono"
+    } else if has_family("DejaVu Sans Mono") {
+        "DejaVu Sans Mono"
+    } else if has_family("Noto Sans Mono") {
+        "Noto Sans Mono"
+    } else {
+        "IBM Plex Mono"
+    };
+    db.set_sans_serif_family(sans);
+    db.set_monospace_family(mono);
+}
+
+fn measure_font_system() -> &'static Mutex<FontSystem> {
+    static FS: OnceLock<Mutex<FontSystem>> = OnceLock::new();
+    FS.get_or_init(|| {
+        let mut db = Database::new();
+        load_default_system_fonts(&mut db, false);
         Mutex::new(FontSystem::new_with_locale_and_db("en-US".to_string(), db))
     })
 }

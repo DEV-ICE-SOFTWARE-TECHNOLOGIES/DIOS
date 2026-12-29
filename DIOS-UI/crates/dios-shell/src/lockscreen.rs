@@ -41,6 +41,8 @@ pub struct LockscreenState {
     pub doze_spring: Spring1D,
     pub clock_large_spring: Spring1D,
     pub unlock_spring: Spring1D,
+    pub unlock_drag_frac: f32,
+    pub unlock_dragging: bool,
     pub lock_enter_spring: Spring1D,
     pub pin_error_shake_spring: Spring1D,
     clock_morph_initialized: bool,
@@ -65,6 +67,8 @@ impl Default for LockscreenState {
             doze_spring: Spring1D::settled(0.0, M3Spring::StandardSpatialDefault.params()),
             clock_large_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
             unlock_spring: Spring1D::settled(0.0, M3Spring::StandardSpatialSlow.params()),
+            unlock_drag_frac: 0.0,
+            unlock_dragging: false,
             lock_enter_spring: Spring1D::settled(1.0, M3Spring::StandardSpatialDefault.params()),
             pin_error_shake_spring: Spring1D::settled(
                 0.0,
@@ -89,13 +93,20 @@ impl LockscreenState {
     }
 
     pub fn trigger_unlock_fade(&mut self, mode: MotionMode) {
+        let start = (1.0 - self.unlock_drag_frac).clamp(0.15, 1.0);
+        self.unlock_dragging = false;
+        self.unlock_drag_frac = 0.0;
         if mode == MotionMode::Reduced {
             self.unlock_spring.snap(0.0);
         } else {
             self.unlock_spring.params = M3Spring::StandardSpatialSlow.resolve(mode);
-            self.unlock_spring.snap(1.0);
+            self.unlock_spring.snap(start);
             self.unlock_spring.set_target(0.0);
         }
+    }
+
+    pub fn is_unlock_fading(&self) -> bool {
+        self.unlock_spring.value > 0.02
     }
 
     /// Direct-mutation guard so tests setting `ls.pin_open = true` still render the bouncer immediately.
@@ -155,6 +166,9 @@ impl LockscreenState {
         }
 
         self.unlock_spring.step_with_mode(dt_sec, mode);
+        if !self.unlock_dragging && self.unlock_drag_frac > 0.0 {
+            self.unlock_drag_frac = (self.unlock_drag_frac - dt_sec * 4.5).max(0.0);
+        }
         self.lock_enter_spring.step_with_mode(dt_sec, mode);
         self.pin_error_shake_spring.step_with_mode(dt_sec, mode);
     }
@@ -180,7 +194,9 @@ impl LockscreenState {
     }
 
     pub fn has_active_animations(&self) -> bool {
-        !self.bouncer_spring.is_settled()
+        self.unlock_dragging
+            || self.unlock_drag_frac > 0.005
+            || !self.bouncer_spring.is_settled()
             || !self.doze_spring.is_settled()
             || !self.clock_large_spring.is_settled()
             || !self.unlock_spring.is_settled()
@@ -356,13 +372,17 @@ fn render_lockscreen_inner(
     };
     canvas.fill_rect(vp, scrim);
 
-    // 2. Shade-coupled opacity & parallax shift (plus lock-enter glide spring)
+    // 2. Shade-coupled & unlock-drag-coupled opacity & parallax shift (plus lock-enter glide spring)
     let enter_t = ls.lock_enter_spring.value.clamp(0.0, 1.0);
-    let ls_alpha = ((1.0 - shade_fraction * 1.6) * fade_mul * enter_t).clamp(0.0, 1.0);
-    let y_shift =
-        -shade_fraction.clamp(0.0, 1.0) * 18.0 + upper_extra_shift + (1.0 - enter_t) * 20.0;
-    let notif_shift =
-        -shade_fraction.clamp(0.0, 1.0) * 18.0 + notif_extra_shift + (1.0 - enter_t) * 20.0;
+    let drag_t = ls.unlock_drag_frac.clamp(0.0, 1.0);
+    let ls_alpha =
+        ((1.0 - shade_fraction * 1.6) * (1.0 - drag_t * 1.45) * fade_mul * enter_t).clamp(0.0, 1.0);
+    let y_shift = -shade_fraction.clamp(0.0, 1.0) * 18.0 - drag_t * 56.0
+        + upper_extra_shift
+        + (1.0 - enter_t) * 20.0;
+    let notif_shift = -shade_fraction.clamp(0.0, 1.0) * 18.0 - drag_t * 42.0
+        + notif_extra_shift
+        + (1.0 - enter_t) * 20.0;
 
     if ls_alpha <= 0.01 {
         return;
@@ -465,7 +485,7 @@ fn render_lockscreen_inner(
         } else {
             150.0
         };
-        let line_step = large_sz * 0.70;
+        let line_step = large_sz * 0.84;
         let box_h = large_sz * 1.1;
         let l_col = clock_color.with_alpha_f32(large_t);
         let l_date = date_color.with_alpha_f32(large_t);
@@ -503,7 +523,7 @@ fn render_lockscreen_inner(
             canvas.draw_text(
                 Rect::new(vp.x, hh_y + 2.0, vp.w, box_h),
                 &hh_str,
-                FontFace::PlexSansLight,
+                FontFace::PlexSansRegular,
                 large_sz,
                 l_sh,
                 TextAlign::Center,
@@ -511,7 +531,7 @@ fn render_lockscreen_inner(
             canvas.draw_text(
                 Rect::new(vp.x, hh_y, vp.w, box_h),
                 &hh_str,
-                FontFace::PlexSansLight,
+                FontFace::PlexSansRegular,
                 large_sz,
                 l_col,
                 TextAlign::Center,
@@ -519,7 +539,7 @@ fn render_lockscreen_inner(
             canvas.draw_text(
                 Rect::new(vp.x, hh_y + line_step + 2.0, vp.w, box_h),
                 mm,
-                FontFace::PlexSansLight,
+                FontFace::PlexSansRegular,
                 large_sz,
                 l_sh,
                 TextAlign::Center,
@@ -527,7 +547,7 @@ fn render_lockscreen_inner(
             canvas.draw_text(
                 Rect::new(vp.x, hh_y + line_step, vp.w, box_h),
                 mm,
-                FontFace::PlexSansLight,
+                FontFace::PlexSansRegular,
                 large_sz,
                 l_col,
                 TextAlign::Center,
@@ -610,23 +630,16 @@ fn render_lockscreen_inner(
             )
         };
     let udfps_d = udfps_r * 2.0;
-    let circle_bg = if is_dark {
-        Rgba::from_rgba(38, 29, 21, 228).with_alpha_f32(ls_alpha)
-    } else {
-        Rgba::from_rgba(240, 228, 218, 232).with_alpha_f32(ls_alpha)
-    };
-    let circle_border = if is_dark {
-        Rgba::from_rgba(238, 189, 140, 56).with_alpha_f32(ls_alpha)
-    } else {
-        Rgba::from_rgba(130, 86, 33, 64).with_alpha_f32(ls_alpha)
-    };
+    let circle_bg = scheme
+        .surface_container_high
+        .with_alpha(if is_dark { 228 } else { 235 })
+        .with_alpha_f32(ls_alpha);
     let icon_fg = if is_dark {
         Rgba::rgb(255, 255, 255).with_alpha_f32(ls_alpha)
     } else {
         scheme.on_surface.with_alpha_f32(ls_alpha)
     };
     canvas.fill_circle(udfps_cx, udfps_cy, udfps_r, circle_bg);
-    canvas.stroke_circle(udfps_cx, udfps_cy, udfps_r, 1.2, circle_border);
     let can_bio = state.keyguard.can_use_biometric();
     draw_icon(
         canvas,

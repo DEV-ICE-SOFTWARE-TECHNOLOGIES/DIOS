@@ -81,6 +81,7 @@ public final class DIOSBridgeService extends Service {
         super.onCreate();
         startForegroundNotice();
         hub = DIOSBridgeHub.getOrCreate(this);
+        ensureInitialDisplayAndThemeDefaults();
         hub.startServer();
         broadcastExecutor = Executors.newSingleThreadExecutor();
 
@@ -144,6 +145,39 @@ public final class DIOSBridgeService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    private void ensureInitialDisplayAndThemeDefaults() {
+        try {
+            if (android.provider.Settings.Secure.getString(
+                    getContentResolver(), "ui_night_mode") == null) {
+                android.app.UiModeManager ui = getSystemService(android.app.UiModeManager.class);
+                if (ui != null) {
+                    ui.setNightMode(android.app.UiModeManager.MODE_NIGHT_YES);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        try {
+            android.view.WindowManager wm = getSystemService(android.view.WindowManager.class);
+            float maxHz = 60f;
+            if (wm != null && wm.getDefaultDisplay() != null) {
+                for (android.view.Display.Mode m : wm.getDefaultDisplay().getSupportedModes()) {
+                    if (m.getRefreshRate() > maxHz) {
+                        maxHz = m.getRefreshRate();
+                    }
+                }
+            }
+            if (maxHz >= 119f) {
+                float peak = android.provider.Settings.System.getFloat(
+                        getContentResolver(), "peak_refresh_rate", 0f);
+                if (peak <= 0f) {
+                    android.provider.Settings.System.putFloat(
+                            getContentResolver(), "peak_refresh_rate", Math.round(maxHz));
+                }
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private void startForegroundNotice() {
