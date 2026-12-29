@@ -208,11 +208,11 @@ impl SettingsDomain {
 
     pub fn label(self) -> &'static str {
         match self {
-            SettingsDomain::RadioNetwork => "Funk & Netz",
+            SettingsDomain::RadioNetwork => "Network & Radio",
             SettingsDomain::DisplayAudioMotion => "Display, Audio & Motion",
-            SettingsDomain::PowerPerformance => "Leistung & Energie",
-            SettingsDomain::AppsContainer => "Apps & Container",
-            SettingsDomain::SecurityModesSystem => "Sicherheit, Modi & System",
+            SettingsDomain::PowerPerformance => "Power & Performance",
+            SettingsDomain::AppsContainer => "Apps & Containers",
+            SettingsDomain::SecurityModesSystem => "Security, Modes & System",
         }
     }
 
@@ -299,6 +299,12 @@ pub struct SettingsState {
     pub search_query: String,
     pub search_focused: bool,
     pub scroll_offset: f32,
+    pub homepage_scroll_offset: f32,
+    pub homepage_max_scroll: f32,
+    pub subpage_scroll_offset: f32,
+    pub subpage_max_scroll: f32,
+    pub search_scroll_offset: f32,
+    pub search_max_scroll: f32,
     pub toml_status: Option<String>,
     pub last_exported_toml: Option<String>,
     pub detail_spring: Spring1D,
@@ -319,6 +325,12 @@ impl Default for SettingsState {
             search_query: String::new(),
             search_focused: false,
             scroll_offset: 0.0,
+            homepage_scroll_offset: 0.0,
+            homepage_max_scroll: 0.0,
+            subpage_scroll_offset: 0.0,
+            subpage_max_scroll: 0.0,
+            search_scroll_offset: 0.0,
+            search_max_scroll: 0.0,
             toml_status: None,
             last_exported_toml: None,
             detail_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
@@ -335,12 +347,14 @@ impl SettingsState {
         self.category = cat;
         self.domain = cat.domain();
         self.scroll_offset = 0.0;
+        self.subpage_scroll_offset = 0.0;
     }
 
     pub fn select_domain(&mut self, dom: SettingsDomain) {
         self.domain = dom;
         self.category = dom.default_category();
         self.scroll_offset = 0.0;
+        self.subpage_scroll_offset = 0.0;
     }
 
     pub fn set_detail_open(&mut self, open: bool, mode: MotionMode) {
@@ -396,7 +410,7 @@ impl SettingsState {
         self.detail_spring.step_with_mode(dt_sec, mode);
 
         let prof = viewport.active_profile();
-        let pairs: [(&'static str, bool); 33] = [
+        let pairs: [(&'static str, bool); 37] = [
             ("Adaptive brightness", state.display_pro.adaptive_brightness),
             (
                 "Enhanced HDR brightness",
@@ -412,6 +426,13 @@ impl SettingsState {
             ("True-Tone adaptive", state.display_pro.true_tone),
             ("Hardware DC-Dimming", state.display_pro.dc_dimming),
             ("Dynamic Hz pacer", state.display_pro.dynamic_hz_pacer),
+            ("Double tap to wake (DT2W)", state.touch_hw.dt2w),
+            ("Single tap to wake (ST2W)", state.touch_hw.st2w),
+            ("High touch sampling rate (HTSR)", state.touch_hw.htsr),
+            (
+                "Screen-off fingerprint unlock (SOFOD)",
+                state.touch_hw.sofod,
+            ),
             ("Internet (Wi-Fi)", state.network.wifi_enabled),
             ("Mobile data", state.network.mobile_data_enabled),
             ("Airplane mode", state.network.airplane_mode),
@@ -488,49 +509,31 @@ pub struct SettingsPalette {
 }
 
 impl SettingsPalette {
+    /// Derives both Dark and Light Settings M3E palettes strictly from `M3ColorScheme` (zero hardcoded Warm-Amber).
     pub fn from_scheme(scheme: &M3ColorScheme) -> Self {
-        if scheme.is_dark {
-            Self {
-                is_dark: true,
-                bg: Rgba::from_rgb_hex(0x201810),
-                search_bg: Rgba::from_rgb_hex(0x000000),
-                search_border: Rgba::from_rgba(255, 232, 208, 30),
-                card_bg: Rgba::from_rgb_hex(0x352A20),
-                back_btn_bg: Rgba::from_rgb_hex(0x2E241A),
-                accent: Rgba::from_rgb_hex(0xEEBD8C),
-                on_accent: Rgba::from_rgb_hex(0x201810),
-                switch_on_track: Rgba::from_rgb_hex(0xEEBD8C),
-                switch_on_thumb: Rgba::from_rgb_hex(0x593913),
-                switch_on_icon: Rgba::from_rgb_hex(0xEEBD8C),
-                switch_off_track: Rgba::from_rgb_hex(0x2A2118),
-                switch_off_outline: Rgba::from_rgb_hex(0x9C8D7E),
-                switch_off_thumb: Rgba::from_rgb_hex(0x9C8D7E),
-                switch_off_icon: Rgba::from_rgb_hex(0x2A2118),
-                text_primary: Rgba::from_rgb_hex(0xF5EEE6),
-                text_secondary: Rgba::from_rgb_hex(0xB8A89A),
-                divider: Rgba::from_rgb_hex(0x5C4F43),
-            }
-        } else {
-            Self {
-                is_dark: false,
-                bg: Rgba::from_rgb_hex(0xF6EFE9),
-                search_bg: Rgba::from_rgb_hex(0xFFFFFF),
-                search_border: Rgba::from_rgba(32, 24, 18, 22),
-                card_bg: Rgba::from_rgb_hex(0xFFFFFF),
-                back_btn_bg: Rgba::from_rgb_hex(0xEAE0D7),
-                accent: scheme.primary,
-                on_accent: scheme.on_primary,
-                switch_on_track: scheme.primary,
-                switch_on_thumb: Rgba::from_rgb_hex(0xFFFFFF),
-                switch_on_icon: scheme.primary,
-                switch_off_track: Rgba::from_rgb_hex(0xEDE4DC),
-                switch_off_outline: Rgba::from_rgb_hex(0x837568),
-                switch_off_thumb: Rgba::from_rgb_hex(0x837568),
-                switch_off_icon: Rgba::from_rgb_hex(0xEDE4DC),
-                text_primary: Rgba::from_rgb_hex(0x201810),
-                text_secondary: Rgba::from_rgb_hex(0x5E5146),
-                divider: Rgba::from_rgb_hex(0xD8CCC2),
-            }
+        Self {
+            is_dark: scheme.is_dark,
+            bg: scheme.surface_container,
+            search_bg: scheme.surface_container_lowest,
+            search_border: scheme.outline_variant,
+            card_bg: if scheme.is_dark {
+                scheme.surface_container_high
+            } else {
+                scheme.surface_bright
+            },
+            back_btn_bg: scheme.surface_container_highest,
+            accent: scheme.primary,
+            on_accent: scheme.on_primary,
+            switch_on_track: scheme.primary,
+            switch_on_thumb: scheme.on_primary,
+            switch_on_icon: scheme.primary,
+            switch_off_track: scheme.surface_container_highest,
+            switch_off_outline: scheme.outline,
+            switch_off_thumb: scheme.outline,
+            switch_off_icon: scheme.surface_container_highest,
+            text_primary: scheme.on_surface,
+            text_secondary: scheme.on_surface_variant,
+            divider: scheme.outline_variant,
         }
     }
 }
@@ -572,6 +575,10 @@ enum ControlKind {
     CycleBackTap2x,
     ToggleFlipToShhh,
     TogglePocketGuard,
+    ToggleDt2w,
+    ToggleSt2w,
+    ToggleSofod,
+    ToggleHtsr,
     ExportToml,
     ImportToml,
 }
@@ -882,6 +889,38 @@ const SEARCH_INDEX: &[SearchDescriptor] = &[
         kind: ControlKind::ImportToml,
         action: HitAction::SettingsImportToml,
     },
+    SearchDescriptor {
+        domain: SettingsDomain::DisplayAudioMotion,
+        title: "Double tap to wake (DT2W)",
+        keywords: "dt2w double tap wake touch display myron",
+        extended: false,
+        kind: ControlKind::ToggleDt2w,
+        action: HitAction::ToggleDt2w,
+    },
+    SearchDescriptor {
+        domain: SettingsDomain::DisplayAudioMotion,
+        title: "Single tap to wake (ST2W)",
+        keywords: "st2w single tap wake touch display myron",
+        extended: false,
+        kind: ControlKind::ToggleSt2w,
+        action: HitAction::ToggleSt2w,
+    },
+    SearchDescriptor {
+        domain: SettingsDomain::DisplayAudioMotion,
+        title: "High touch sampling rate (HTSR)",
+        keywords: "htsr touch sampling gaming latency myron",
+        extended: false,
+        kind: ControlKind::ToggleHtsr,
+        action: HitAction::ToggleHtsr,
+    },
+    SearchDescriptor {
+        domain: SettingsDomain::SecurityModesSystem,
+        title: "Screen-off fingerprint unlock (SOFOD)",
+        keywords: "sofod udfps fingerprint screen off unlock myron",
+        extended: false,
+        kind: ControlKind::ToggleSofod,
+        action: HitAction::ToggleSofod,
+    },
 ];
 
 fn is_control_supported(kind: ControlKind, state: &SystemState) -> bool {
@@ -901,6 +940,10 @@ fn is_control_supported(kind: ControlKind, state: &SystemState) -> bool {
         ControlKind::CycleBackTap2x => c.back_tap,
         ControlKind::ToggleFlipToShhh => c.flip_to_shhh,
         ControlKind::TogglePocketGuard => c.pocket_guard,
+        ControlKind::ToggleDt2w
+        | ControlKind::ToggleSt2w
+        | ControlKind::ToggleSofod
+        | ControlKind::ToggleHtsr => c.xiaomi_touch,
         _ => true,
     }
 }
@@ -1058,7 +1101,7 @@ pub fn render_settings(
     metrics: &LayoutMetrics,
     config: &ShellConfig,
     state: &SystemState,
-    settings: &SettingsState,
+    settings: &mut SettingsState,
     viewport: &AppViewportState,
     _chapter_name: &str,
     scheme: &M3ColorScheme,
@@ -1070,8 +1113,8 @@ pub fn render_settings(
     // Fill entire viewport (including under status bar & gestural nav bar)
     canvas.fill_rect(vp, sp.bg);
 
-    let top_inset = 41.14;
-    let bot_inset = 24.0;
+    let top_inset = metrics.status_bar.map(|r| r.y + r.h).unwrap_or(41.14);
+    let bot_inset = metrics.nav_bar.h.max(24.0);
     let body = Rect::new(
         vp.x,
         vp.y + top_inset,
@@ -1080,8 +1123,8 @@ pub fn render_settings(
     );
     let modified = collect_modified_entries(config, state);
 
-    // Live-Action Search view
-    if !settings.search_query.trim().is_empty() {
+    // Live-Action Search view (activates on focus OR non-empty query)
+    if settings.search_focused || !settings.search_query.trim().is_empty() {
         render_search_results(canvas, body, state, settings, &sp, hits);
         draw_gestural_home_pill(canvas, vp, sp.is_dark, 0.0);
         return;
@@ -1153,40 +1196,56 @@ fn render_search_results(
     canvas: &mut Canvas,
     area: Rect,
     state: &SystemState,
-    settings: &SettingsState,
+    settings: &mut SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) {
     let pad = 16.0;
     let content_w = (area.w - pad * 2.0).max(200.0);
 
-    // Search header bar with Clear button
-    let bar = Rect::new(area.x + pad, area.y + 10.0, content_w, 52.0);
-    canvas.fill_rounded_rect(bar, [26.0; 4], sp.search_bg);
-    canvas.stroke_rounded_rect(bar, [26.0; 4], 1.0, sp.search_border);
+    // AOSP 17 Search Pill (`72dp` height, `40dp` radius, `20sp` text) + Back/Clear controls
+    let bar = Rect::new(area.x + pad, area.y + 8.0, content_w, 72.0);
+    canvas.fill_rounded_rect(bar, [40.0; 4], sp.search_bg);
+    canvas.stroke_rounded_rect(bar, [40.0; 4], 1.0, sp.accent);
+    let back_r = Rect::new(bar.x + 12.0, bar.y + 16.0, 40.0, 40.0);
     draw_icon(
         canvas,
-        CarbonIcon::Search,
-        bar.x + 18.0,
-        bar.y + 17.0,
-        18.0,
+        CarbonIcon::ArrowLeft,
+        back_r.x + 12.0,
+        back_r.y + 12.0,
+        16.0,
         sp.text_primary,
     );
+    hits.push(HitRegion {
+        rect: back_r,
+        action: HitAction::SettingsClearSearch,
+    });
+
+    let q_trim = settings.search_query.trim();
+    let label = if q_trim.is_empty() {
+        "Search Settings"
+    } else {
+        settings.search_query.as_str()
+    };
     canvas.draw_text(
-        Rect::new(bar.x + 48.0, bar.y + 16.0, bar.w - 96.0, 22.0),
-        settings.search_query.as_str(),
+        Rect::new(bar.x + 56.0, bar.y + 22.0, (bar.w - 116.0).max(80.0), 28.0),
+        label,
         FontFace::PlexSansRegular,
-        15.0,
-        sp.text_primary,
+        20.0,
+        if q_trim.is_empty() {
+            sp.text_secondary
+        } else {
+            sp.text_primary
+        },
         TextAlign::Left,
     );
-    let clear_r = Rect::new(bar.x + bar.w - 46.0, bar.y + 8.0, 36.0, 36.0);
+    let clear_r = Rect::new(bar.x + bar.w - 52.0, bar.y + 16.0, 40.0, 40.0);
     draw_icon(
         canvas,
         CarbonIcon::Close,
-        clear_r.x + 9.0,
-        clear_r.y + 9.0,
-        18.0,
+        clear_r.x + 10.0,
+        clear_r.y + 10.0,
+        20.0,
         sp.text_secondary,
     );
     hits.push(HitRegion {
@@ -1194,8 +1253,20 @@ fn render_search_results(
         action: HitAction::SettingsClearSearch,
     });
 
-    let matches: Vec<&SearchDescriptor> = {
-        let q = settings.search_query.trim().to_ascii_lowercase();
+    let list_clip = Rect::new(
+        area.x,
+        bar.y + bar.h + 10.0,
+        area.w,
+        (area.y + area.h - (bar.y + bar.h + 10.0)).max(60.0),
+    );
+    let q = q_trim.to_ascii_lowercase();
+    let matches: Vec<&SearchDescriptor> = if q.is_empty() {
+        SEARCH_INDEX
+            .iter()
+            .filter(|d| is_control_supported(d.kind, state) && !d.extended)
+            .take(8)
+            .collect()
+    } else {
         let terms: Vec<&str> = q.split_whitespace().collect();
         SEARCH_INDEX
             .iter()
@@ -1217,10 +1288,10 @@ fn render_search_results(
             .collect()
     };
 
-    let mut y = bar.y + bar.h + 16.0;
     if matches.is_empty() {
+        settings.search_max_scroll = 0.0;
         canvas.draw_text(
-            Rect::new(area.x + pad, y, content_w, 28.0),
+            Rect::new(area.x + pad, list_clip.y + 24.0, content_w, 28.0),
             "No matching settings",
             FontFace::PlexSansRegular,
             15.0,
@@ -1230,26 +1301,40 @@ fn render_search_results(
         return;
     }
 
+    canvas.push_clip(list_clip);
+    let start_y = list_clip.y + 4.0 - settings.search_scroll_offset;
+    let mut y = start_y;
     let total = matches.len();
     for (i, d) in matches.iter().enumerate() {
-        let r = Rect::new(area.x + pad, y, content_w, 66.0);
+        let r = Rect::new(area.x + pad, y, content_w, 72.0);
         let radii = group_corner_radii(i, total);
+        // Clicking a slider search hit opens its target category instead of setting value from click X.
+        let hit_action = match d.kind {
+            ControlKind::Brightness | ControlKind::NoniusKelvin => {
+                HitAction::SettingsSelectCategory(SettingsCategory::DisplayTouch)
+            }
+            ControlKind::Volume => {
+                HitAction::SettingsSelectCategory(SettingsCategory::SoundVibration)
+            }
+            _ => d.action,
+        };
         draw_setting_row(
             canvas,
             r,
+            list_clip,
             radii,
             d.title,
             Some(d.domain.label()),
             sp,
             None,
-            d.action,
+            hit_action,
             hits,
         );
-        y += 68.0;
-        if y + 66.0 > area.y + area.h {
-            break;
-        }
+        y += 74.0;
     }
+    let total_h = (y - start_y) + 16.0;
+    settings.search_max_scroll = (total_h - list_clip.h).max(0.0);
+    canvas.pop_clip();
 }
 
 fn render_modified_diff(
@@ -1261,7 +1346,14 @@ fn render_modified_diff(
 ) {
     let pad = 16.0;
     let content_w = (area.w - pad * 2.0).max(200.0);
-    let mut y = draw_subpage_header(canvas, area, "Modified settings", true, sp, hits);
+    let header_bottom = draw_subpage_header(canvas, area, "Modified settings", true, sp, hits);
+    let clip = Rect::new(
+        area.x,
+        header_bottom,
+        area.w,
+        (area.y + area.h - header_bottom).max(60.0),
+    );
+    let mut y = header_bottom + 8.0;
 
     if modified.is_empty() {
         canvas.draw_text(
@@ -1275,14 +1367,16 @@ fn render_modified_diff(
         return;
     }
 
+    canvas.push_clip(clip);
     let total = modified.len();
     for (i, m) in modified.iter().enumerate() {
-        let r = Rect::new(area.x + pad, y, content_w, 68.0);
+        let r = Rect::new(area.x + pad, y, content_w, 72.0);
         let radii = group_corner_radii(i, total);
         let summary = format!("{} → {}", m.default_val, m.current_val);
         draw_setting_row(
             canvas,
             r,
+            clip,
             radii,
             m.label,
             Some(summary.as_str()),
@@ -1291,11 +1385,12 @@ fn render_modified_diff(
             HitAction::SettingsResetKey(m.key),
             hits,
         );
-        y += 70.0;
-        if y + 68.0 > area.y + area.h - 60.0 {
+        y += 74.0;
+        if y + 72.0 > area.y + area.h - 60.0 {
             break;
         }
     }
+    canvas.pop_clip();
 
     let reset_r = Rect::new(area.x + pad, y + 12.0, content_w, 48.0);
     canvas.fill_rounded_rect(reset_r, [24.0; 4], sp.accent);

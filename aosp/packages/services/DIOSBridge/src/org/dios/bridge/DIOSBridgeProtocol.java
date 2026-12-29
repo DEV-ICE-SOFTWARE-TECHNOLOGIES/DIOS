@@ -122,6 +122,8 @@ public final class DIOSBridgeProtocol {
         public int ramTotalMb;
         public int refreshHz = 60;
         public boolean zramEnabled;
+        public boolean camKillSwitch;
+        public boolean micKillSwitch;
     }
 
     public static final class HwCapabilitiesRecord {
@@ -503,6 +505,7 @@ public final class DIOSBridgeProtocol {
             case "CloseRecentApp":
             case "VerifyPin":
             case "DialNumber":
+            case "OpenSystemSettings":
             case "SimulateIncomingCall":
             case "SendDtmf":
             case "ImeCommitText":
@@ -1036,6 +1039,8 @@ public final class DIOSBridgeProtocol {
                 .append(",\"ram_total_mb\":").append(Math.max(0, t.ramTotalMb))
                 .append(",\"refresh_hz\":").append(Math.max(1, t.refreshHz))
                 .append(",\"zram_enabled\":").append(t.zramEnabled)
+                .append(",\"cam_kill_switch\":").append(t.camKillSwitch)
+                .append(",\"mic_kill_switch\":").append(t.micKillSwitch)
                 .append('}');
     }
 

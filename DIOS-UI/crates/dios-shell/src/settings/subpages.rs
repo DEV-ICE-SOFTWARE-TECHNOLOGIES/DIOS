@@ -6,8 +6,8 @@ use dios_tokens::Rect;
 use dios_widgets::Canvas;
 
 use super::widgets::{
-    GROUP_GAP_DP, draw_section_header, draw_setting_row, draw_setting_row_animated,
-    draw_slider_row, draw_subpage_header, group_corner_radii,
+    GROUP_GAP_DP, draw_collapsing_subpage_header, draw_section_header, draw_setting_row,
+    draw_setting_row_animated, draw_slider_row, group_corner_radii,
 };
 use super::{SettingsCategory, SettingsPalette, SettingsState};
 use crate::ShellConfig;
@@ -41,6 +41,7 @@ fn render_group(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     settings: &SettingsState,
     rows: &[RowSpec<'_>],
     sp: &SettingsPalette,
@@ -49,10 +50,10 @@ fn render_group(
     let total = rows.len();
     for (idx, row) in rows.iter().enumerate() {
         let radii = group_corner_radii(idx, total);
+        // AOSP 17 M3E: `minHeight = 72dp` for BOTH 1-line & 2-line rows, `96dp` for SliderPreference (fits 44dp thumb).
         let h = match row {
-            RowSpec::Slider { .. } => 78.0,
-            RowSpec::Plain { summary: None, .. } | RowSpec::Switch { summary: None, .. } => 60.0,
-            _ => 72.0,
+            RowSpec::Slider { .. } => 96.0,
+            RowSpec::Plain { .. } | RowSpec::Switch { .. } => 72.0,
         };
         let rect = Rect::new(x, y, w, h);
         match row {
@@ -64,6 +65,7 @@ fn render_group(
                 draw_setting_row(
                     canvas,
                     rect,
+                    clip,
                     radii,
                     title,
                     summary.as_deref(),
@@ -82,11 +84,13 @@ fn render_group(
                 draw_setting_row_animated(
                     canvas,
                     rect,
+                    clip,
                     radii,
                     title,
                     summary.as_deref(),
                     sp,
                     Some(settings.switch_progress(title, *checked)),
+                    None,
                     *action,
                     hits,
                 );
@@ -100,6 +104,7 @@ fn render_group(
                 draw_slider_row(
                     canvas,
                     rect,
+                    clip,
                     radii,
                     title,
                     value_label,
@@ -112,7 +117,7 @@ fn render_group(
         }
         y += h + GROUP_GAP_DP;
     }
-    y + 14.0
+    y + 12.0
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -121,7 +126,7 @@ pub fn render_subpage(
     area: Rect,
     config: &ShellConfig,
     state: &SystemState,
-    settings: &SettingsState,
+    settings: &mut SettingsState,
     viewport: &AppViewportState,
     sp: &SettingsPalette,
     show_back: bool,
@@ -131,8 +136,15 @@ pub fn render_subpage(
     let x = area.x + pad;
     let w = (area.w - pad * 2.0).max(200.0);
 
-    let header_bottom =
-        draw_subpage_header(canvas, area, settings.category.title(), show_back, sp, hits);
+    let header_bottom = draw_collapsing_subpage_header(
+        canvas,
+        area,
+        settings.category.title(),
+        show_back,
+        settings.subpage_scroll_offset,
+        sp,
+        hits,
+    );
 
     let scroll_area = Rect::new(
         area.x,
@@ -141,55 +153,102 @@ pub fn render_subpage(
         (area.y + area.h - header_bottom).max(100.0),
     );
     canvas.push_clip(scroll_area);
-    let mut y = header_bottom + 4.0 - settings.scroll_offset;
+    let start_y = header_bottom + 4.0 - settings.subpage_scroll_offset;
+    let mut y = start_y;
 
     match settings.category {
         SettingsCategory::DisplayTouch => {
-            y = render_display_touch(canvas, x, y, w, config, state, settings, sp, hits);
+            y = render_display_touch(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                config,
+                state,
+                settings,
+                sp,
+                hits,
+            );
         }
         SettingsCategory::NetworkInternet => {
-            y = render_network(canvas, x, y, w, state, settings, sp, hits);
+            y = render_network(canvas, x, y, w, scroll_area, state, settings, sp, hits);
         }
         SettingsCategory::ConnectedDevices => {
-            y = render_connected_devices(canvas, x, y, w, state, settings, sp, hits);
+            y = render_connected_devices(canvas, x, y, w, scroll_area, state, settings, sp, hits);
         }
         SettingsCategory::Apps => {
-            y = render_apps(canvas, x, y, w, state, settings, viewport, sp, hits);
+            y = render_apps(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                state,
+                settings,
+                viewport,
+                sp,
+                hits,
+            );
         }
         SettingsCategory::Notifications => {
-            y = render_notifications(canvas, x, y, w, state, settings, sp, hits);
+            y = render_notifications(canvas, x, y, w, scroll_area, state, settings, sp, hits);
         }
         SettingsCategory::SoundVibration => {
-            y = render_sound(canvas, x, y, w, config, state, settings, sp, hits);
+            y = render_sound(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                config,
+                state,
+                settings,
+                sp,
+                hits,
+            );
         }
         SettingsCategory::Modes => {
-            y = render_modes(canvas, x, y, w, state, settings, sp, hits);
+            y = render_modes(canvas, x, y, w, scroll_area, state, settings, sp, hits);
         }
         SettingsCategory::WallpaperStyle => {
-            y = render_wallpaper_style(canvas, x, y, w, config, settings, sp, hits);
+            y = render_wallpaper_style(canvas, x, y, w, scroll_area, config, settings, sp, hits);
         }
         SettingsCategory::Battery => {
-            y = render_battery(canvas, x, y, w, state, settings, sp, hits);
+            y = render_battery(canvas, x, y, w, scroll_area, state, settings, sp, hits);
         }
         SettingsCategory::SecurityPrivacy => {
-            y = render_security(canvas, x, y, w, state, settings, sp, hits);
+            y = render_security(canvas, x, y, w, scroll_area, state, settings, sp, hits);
         }
         SettingsCategory::System => {
-            y = render_system(canvas, x, y, w, config, state, settings, sp, hits);
+            y = render_system(
+                canvas,
+                x,
+                y,
+                w,
+                scroll_area,
+                config,
+                state,
+                settings,
+                sp,
+                hits,
+            );
         }
     }
 
-    let _ = y;
+    let content_h = (y - start_y) + 24.0;
+    settings.subpage_max_scroll = (content_h - scroll_area.h).max(0.0);
     canvas.pop_clip();
 }
 
-/// 1:1 `11_settings_sub.png` — Display & touch + capability-gated `diosd-hw` section.
+/// 1:1 `11_settings_sub.png` — Display & touch + capability-gated `aurad` & `myron` touch controls.
 #[allow(clippy::too_many_arguments)]
 fn render_display_touch(
     canvas: &mut Canvas,
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     config: &ShellConfig,
     state: &SystemState,
     settings: &SettingsState,
@@ -221,7 +280,7 @@ fn render_display_touch(
             action: HitAction::ToggleEnhancedHdrBrightness,
         });
     }
-    y = render_group(canvas, x, y, w, settings, &br_rows, sp, hits);
+    y = render_group(canvas, x, y, w, clip, settings, &br_rows, sp, hits);
 
     // Lock display
     y = draw_section_header(canvas, x, y, w, "Lock display", sp);
@@ -229,7 +288,7 @@ fn render_display_touch(
         RowSpec::Plain {
             title: "Lock screen",
             summary: Some("Show all notification content".to_string()),
-            action: HitAction::LockDevice,
+            action: HitAction::OpenSystemSettings("android.settings.DISPLAY_SETTINGS"),
         },
         RowSpec::Switch {
             title: "Always-on display",
@@ -246,7 +305,33 @@ fn render_display_touch(
             action: HitAction::CycleScreenTimeout,
         },
     ];
-    y = render_group(canvas, x, y, w, settings, &lock_rows, sp, hits);
+    y = render_group(canvas, x, y, w, clip, settings, &lock_rows, sp, hits);
+
+    // `myron` / Xiaomi touch hardware controls (strictly gated on `hw_caps.xiaomi_touch`).
+    if state.hw_caps.xiaomi_touch {
+        y = draw_section_header(canvas, x, y, w, "Touch hardware (myron)", sp);
+        let touch_rows = [
+            RowSpec::Switch {
+                title: "Double tap to wake (DT2W)",
+                summary: Some("Wake screen with a double tap".to_string()),
+                checked: state.touch_hw.dt2w,
+                action: HitAction::ToggleDt2w,
+            },
+            RowSpec::Switch {
+                title: "Single tap to wake (ST2W)",
+                summary: Some("Wake AOD with a single tap".to_string()),
+                checked: state.touch_hw.st2w,
+                action: HitAction::ToggleSt2w,
+            },
+            RowSpec::Switch {
+                title: "High touch sampling rate (HTSR)",
+                summary: Some("Lower touch latency for gaming".to_string()),
+                checked: state.touch_hw.htsr,
+                action: HitAction::ToggleHtsr,
+            },
+        ];
+        y = render_group(canvas, x, y, w, clip, settings, &touch_rows, sp, hits);
+    }
 
     // Appearance
     y = draw_section_header(canvas, x, y, w, "Appearance", sp);
@@ -264,7 +349,7 @@ fn render_display_touch(
         RowSpec::Plain {
             title: "Display size & text",
             summary: Some("Font size, display size, bold text, outline text".to_string()),
-            action: HitAction::NoOp,
+            action: HitAction::OpenSystemSettings("android.settings.DISPLAY_SETTINGS"),
         },
         RowSpec::Plain {
             title: "Navigation mode",
@@ -283,9 +368,9 @@ fn render_display_touch(
             action: HitAction::ToggleMotion,
         },
     ];
-    y = render_group(canvas, x, y, w, settings, &app_rows, sp, hits);
+    y = render_group(canvas, x, y, w, clip, settings, &app_rows, sp, hits);
 
-    // Capability-gated `diosd-hw` hardware calibration controls (hidden if unsupported)
+    // Capability-gated `aurad` hardware calibration controls (hidden if unsupported)
     let mut hw_rows = Vec::new();
     hw_rows.push(RowSpec::Switch {
         title: "Extra dim",
@@ -327,13 +412,16 @@ fn render_display_touch(
             action: HitAction::CycleDisplayColorProfile,
         });
     }
-    hw_rows.push(RowSpec::Plain {
+    let kelvin_frac =
+        ((state.display_pro.kelvin.saturating_sub(2700)) as f32 / 6300.0).clamp(0.0, 1.0);
+    hw_rows.push(RowSpec::Slider {
         title: "Whitepoint Kelvin",
-        summary: Some(format!("{} K", state.display_pro.kelvin)),
+        value_label: format!("{} K", state.display_pro.kelvin),
+        fraction: kelvin_frac,
         action: HitAction::SetDisplayKelvin,
     });
-    y = draw_section_header(canvas, x, y, w, "Display hardware (diosd-hw)", sp);
-    render_group(canvas, x, y, w, settings, &hw_rows, sp, hits)
+    y = draw_section_header(canvas, x, y, w, "Display hardware (aurad)", sp);
+    render_group(canvas, x, y, w, clip, settings, &hw_rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -342,6 +430,7 @@ fn render_network(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     state: &SystemState,
     settings: &SettingsState,
     sp: &SettingsPalette,
@@ -399,10 +488,10 @@ fn render_network(
         RowSpec::Plain {
             title: "Private DNS",
             summary: Some(state.network.private_dns.clone()),
-            action: HitAction::NoOp,
+            action: HitAction::OpenSystemSettings("android.settings.WIRELESS_SETTINGS"),
         },
     ];
-    render_group(canvas, x, y, w, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -411,6 +500,7 @@ fn render_connected_devices(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     state: &SystemState,
     settings: &SettingsState,
     sp: &SettingsPalette,
@@ -445,10 +535,10 @@ fn render_connected_devices(
             } else {
                 "Saved".to_string()
             }),
-            action: HitAction::NoOp,
+            action: HitAction::OpenSystemSettings("android.settings.BLUETOOTH_SETTINGS"),
         });
     }
-    render_group(canvas, x, y, w, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -457,6 +547,7 @@ fn render_apps(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     state: &SystemState,
     settings: &SettingsState,
     viewport: &AppViewportState,
@@ -484,7 +575,7 @@ fn render_apps(
             action: HitAction::ViewportToggleMonoFocus,
         },
     ];
-    render_group(canvas, x, y, w, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -493,6 +584,7 @@ fn render_notifications(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     state: &SystemState,
     settings: &SettingsState,
     sp: &SettingsPalette,
@@ -516,7 +608,7 @@ fn render_notifications(
     ];
     if state.hw_caps.dimmed_led_pulse {
         rows.push(RowSpec::Switch {
-            title: "Dimmed LED pulse (diosd-hw)",
+            title: "Dimmed LED pulse (aurad)",
             summary: Some(format!(
                 "{}% intensity",
                 state.sensors_hw.notif_led_strength_pct
@@ -525,7 +617,7 @@ fn render_notifications(
             action: HitAction::ToggleNotifLedPulse,
         });
     }
-    render_group(canvas, x, y, w, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -534,6 +626,7 @@ fn render_sound(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     config: &ShellConfig,
     state: &SystemState,
     settings: &SettingsState,
@@ -571,7 +664,7 @@ fn render_sound(
             action: HitAction::VolumeMixerDrag(3),
         },
     ];
-    y = render_group(canvas, x, y, w, settings, &vol_rows, sp, hits);
+    y = render_group(canvas, x, y, w, clip, settings, &vol_rows, sp, hits);
 
     y = draw_section_header(canvas, x, y, w, "Audio & haptics", sp);
     let mut rows = vec![
@@ -621,7 +714,7 @@ fn render_sound(
         summary: Some(state.audio_pro.bt_codec.label().to_string()),
         action: HitAction::CycleBtCodec,
     });
-    render_group(canvas, x, y, w, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -630,6 +723,7 @@ fn render_modes(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     state: &SystemState,
     settings: &SettingsState,
     sp: &SettingsPalette,
@@ -649,7 +743,7 @@ fn render_modes(
             action: HitAction::CycleDeviceMode,
         },
     ];
-    render_group(canvas, x, y, w, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -658,6 +752,7 @@ fn render_wallpaper_style(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     config: &ShellConfig,
     settings: &SettingsState,
     sp: &SettingsPalette,
@@ -682,7 +777,7 @@ fn render_wallpaper_style(
             action: HitAction::NextChapter,
         },
     ];
-    render_group(canvas, x, y, w, settings, &rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -691,6 +786,7 @@ fn render_battery(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     state: &SystemState,
     settings: &SettingsState,
     sp: &SettingsPalette,
@@ -713,9 +809,9 @@ fn render_battery(
             action: HitAction::ToggleBatterySaver,
         },
     ];
-    y = render_group(canvas, x, y, w, settings, &core_rows, sp, hits);
+    y = render_group(canvas, x, y, w, clip, settings, &core_rows, sp, hits);
 
-    // Strictly capability-gated `diosd-hw` charging controls
+    // Strictly capability-gated `aurad` charging controls
     let mut hw_rows = Vec::new();
     if state.hw_caps.charge_limit {
         hw_rows.push(RowSpec::Plain {
@@ -749,8 +845,8 @@ fn render_battery(
             summary: Some(state.power_hw.perf_profile.label().to_string()),
             action: HitAction::CyclePerfProfile,
         });
-        y = draw_section_header(canvas, x, y, w, "Battery hardware (diosd-hw)", sp);
-        y = render_group(canvas, x, y, w, settings, &hw_rows, sp, hits);
+        y = draw_section_header(canvas, x, y, w, "Battery hardware (aurad)", sp);
+        y = render_group(canvas, x, y, w, clip, settings, &hw_rows, sp, hits);
     }
     y
 }
@@ -761,17 +857,18 @@ fn render_security(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     state: &SystemState,
     settings: &SettingsState,
     sp: &SettingsPalette,
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Device unlock & privacy", sp);
-    let rows = [
+    let mut rows = vec![
         RowSpec::Plain {
             title: "Device unlock",
             summary: Some(format!("Credential: {:?}", state.keyguard.credential_type)),
-            action: HitAction::LockDevice,
+            action: HitAction::OpenSystemSettings("android.settings.SECURITY_SETTINGS"),
         },
         RowSpec::Switch {
             title: "Location",
@@ -792,7 +889,15 @@ fn render_security(
             action: HitAction::ToggleMicKillSwitch,
         },
     ];
-    render_group(canvas, x, y, w, settings, &rows, sp, hits)
+    if state.hw_caps.xiaomi_touch {
+        rows.push(RowSpec::Switch {
+            title: "Screen-off fingerprint unlock (SOFOD)",
+            summary: Some("Unlock with fingerprint while screen is off".to_string()),
+            checked: state.touch_hw.sofod,
+            action: HitAction::ToggleSofod,
+        });
+    }
+    render_group(canvas, x, y, w, clip, settings, &rows, sp, hits)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -801,6 +906,7 @@ fn render_system(
     x: f32,
     mut y: f32,
     w: f32,
+    clip: Rect,
     config: &ShellConfig,
     state: &SystemState,
     settings: &SettingsState,
@@ -818,9 +924,14 @@ fn render_system(
             action: HitAction::ToggleNavMode,
         },
         RowSpec::Plain {
-            title: "Build number",
+            title: "Storage",
+            summary: Some("Internal storage & cleanup".to_string()),
+            action: HitAction::OpenSystemSettings("android.settings.INTERNAL_STORAGE_SETTINGS"),
+        },
+        RowSpec::Plain {
+            title: "About phone",
             summary: Some(state.build_label.clone()),
-            action: HitAction::NoOp,
+            action: HitAction::OpenSystemSettings("android.settings.DEVICE_INFO_SETTINGS"),
         },
     ];
     if state.hw_caps.back_tap {
@@ -846,7 +957,7 @@ fn render_system(
             action: HitAction::TogglePocketGuard,
         });
     }
-    y = render_group(canvas, x, y, w, settings, &rows, sp, hits);
+    y = render_group(canvas, x, y, w, clip, settings, &rows, sp, hits);
 
     y = draw_section_header(canvas, x, y, w, "Backup (dios-config.toml)", sp);
     let toml_rows = [
@@ -866,5 +977,5 @@ fn render_system(
             action: HitAction::SettingsToggleModified,
         },
     ];
-    render_group(canvas, x, y, w, settings, &toml_rows, sp, hits)
+    render_group(canvas, x, y, w, clip, settings, &toml_rows, sp, hits)
 }

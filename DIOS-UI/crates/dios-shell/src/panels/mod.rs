@@ -73,6 +73,9 @@ pub struct PanelsState {
     pub notif_overscroll: Spring1D,
     pub notif_icon_textures: HashMap<String, TextureId>,
     pub inline_expand: Option<InlineExpand>,
+    pub inline_expand_spring: Spring1D,
+    pub last_inline_expand: Option<InlineExpand>,
+    pub notif_history_spring: Spring1D,
     pub nonius_micro_gear: Option<HitAction>,
     pub dragging_shade: bool,
     pub show_history: bool,
@@ -114,6 +117,15 @@ impl Default for PanelsState {
             notif_overscroll: Spring1D::settled(0.0, M3Spring::StandardSpatialDefault.params()),
             notif_icon_textures: HashMap::new(),
             inline_expand: None,
+            inline_expand_spring: Spring1D::settled(
+                0.0,
+                M3Spring::ExpressiveSpatialDefault.params(),
+            ),
+            last_inline_expand: None,
+            notif_history_spring: Spring1D::settled(
+                0.0,
+                M3Spring::ExpressiveSpatialDefault.params(),
+            ),
             nonius_micro_gear: None,
             dragging_shade: false,
             show_history: false,
@@ -401,6 +413,34 @@ impl PanelsState {
         for id in settled_swipes {
             self.swipe_offsets.remove(&id);
         }
+
+        if let Some(exp) = self.inline_expand {
+            self.last_inline_expand = Some(exp);
+        }
+        let exp_target = if self.inline_expand.is_some() {
+            1.0
+        } else {
+            0.0
+        };
+        self.inline_expand_spring.params = M3Spring::ExpressiveSpatialDefault.resolve(mode);
+        self.inline_expand_spring.set_target(exp_target);
+        if mode == MotionMode::Reduced {
+            self.inline_expand_spring.snap(exp_target);
+        } else {
+            self.inline_expand_spring.step_with_mode(dt_sec, mode);
+        }
+        if self.inline_expand.is_none() && self.inline_expand_spring.value <= 0.01 {
+            self.last_inline_expand = None;
+        }
+
+        let hist_target = if self.show_history { 1.0 } else { 0.0 };
+        self.notif_history_spring.params = M3Spring::ExpressiveSpatialDefault.resolve(mode);
+        self.notif_history_spring.set_target(hist_target);
+        if mode == MotionMode::Reduced {
+            self.notif_history_spring.snap(hist_target);
+        } else {
+            self.notif_history_spring.step_with_mode(dt_sec, mode);
+        }
     }
 
     pub fn is_visible(&self) -> bool {
@@ -412,6 +452,8 @@ impl PanelsState {
             || !self.shade_spring.is_settled()
             || !self.qs_page_spring.is_settled()
             || !self.brightness_icon_flip_spring.is_settled()
+            || !self.inline_expand_spring.is_settled()
+            || !self.notif_history_spring.is_settled()
             || !self.notif_overscroll.is_settled()
             || self.notif_scroll_vel.abs() > 1.0
             || self.tile_morph_springs.iter().any(|s| !s.is_settled())
@@ -425,6 +467,14 @@ impl PanelsState {
         self.open_spring
             .snap(self.shade_spring.value.clamp(0.0, 1.0));
         self.qs_page_spring.snap(self.qs_page as f32);
+        self.inline_expand_spring
+            .snap(if self.inline_expand.is_some() {
+                1.0
+            } else {
+                0.0
+            });
+        self.notif_history_spring
+            .snap(if self.show_history { 1.0 } else { 0.0 });
         let br = self
             .display_brightness_override
             .unwrap_or(state.brightness)
@@ -447,12 +497,25 @@ impl PanelsState {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct HudState {
     pub title: String,
     pub value_label: String,
     pub progress: Option<f32>,
     pub ttl_sec: f32,
+    pub open_spring: Spring1D,
+}
+
+impl Default for HudState {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            value_label: String::new(),
+            progress: None,
+            ttl_sec: 0.0,
+            open_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialFast.params()),
+        }
+    }
 }
 
 impl HudState {
@@ -466,16 +529,36 @@ impl HudState {
         self.value_label = value_label.into();
         self.progress = progress;
         self.ttl_sec = 2.2;
+        self.open_spring.set_target(1.0);
     }
 
     pub fn tick(&mut self, dt_sec: f32) {
+        self.tick_with_mode(dt_sec, MotionMode::Expressive);
+    }
+
+    pub fn tick_with_mode(&mut self, dt_sec: f32, mode: MotionMode) {
         if self.ttl_sec > 0.0 {
             self.ttl_sec = (self.ttl_sec - dt_sec.max(0.0)).max(0.0);
+            if self.ttl_sec <= 0.0 {
+                self.open_spring.set_target(0.0);
+            }
+        }
+        self.open_spring.params = M3Spring::ExpressiveSpatialFast.resolve(mode);
+        let target = if self.ttl_sec > 0.0 { 1.0 } else { 0.0 };
+        self.open_spring.set_target(target);
+        if mode == MotionMode::Reduced {
+            self.open_spring.snap(target);
+        } else {
+            self.open_spring.step_with_mode(dt_sec, mode);
         }
     }
 
     pub fn is_visible(&self) -> bool {
-        self.ttl_sec > 0.0
+        self.ttl_sec > 0.0 || self.open_spring.value > 0.02
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        !self.open_spring.is_settled()
     }
 }
 
@@ -869,14 +952,20 @@ pub fn render_hud(canvas: &mut Canvas, pal: &Palette, metrics: &LayoutMetrics, h
     if !hud.is_visible() {
         return;
     }
+    let t =
+        if hud.ttl_sec > 0.0 && hud.open_spring.value <= 0.001 && hud.open_spring.target <= 0.001 {
+            1.0
+        } else {
+            hud.open_spring.value.clamp(0.0, 1.0)
+        };
     let w = 260.0_f32.min(metrics.content_area.w - 32.0);
     let h = 44.0;
     let x = metrics.content_area.x + (metrics.content_area.w - w) * 0.5;
-    let y = metrics.content_area.y + 12.0;
+    let y = metrics.content_area.y + 12.0 - (1.0 - t) * 28.0;
     let rect = Rect::new(x, y, w, h);
 
-    canvas.fill_rounded_rect(rect, [22.0; 4], pal.background.with_alpha(238));
-    canvas.stroke_rounded_rect(rect, [22.0; 4], 1.0, pal.divider);
+    canvas.fill_rounded_rect(rect, [22.0; 4], pal.background.with_alpha_f32(0.93 * t));
+    canvas.stroke_rounded_rect(rect, [22.0; 4], 1.0, pal.divider.with_alpha_f32(t));
     let _ = ACCENT_RAIL_W;
     CarbonTag::new(
         Rect::new(rect.x + 12.0, rect.y + 10.0, 96.0, 24.0),
@@ -889,7 +978,7 @@ pub fn render_hud(canvas: &mut Canvas, pal: &Palette, metrics: &LayoutMetrics, h
         &hud.value_label,
         FontFace::PlexMonoRegular,
         TypeScale::MONO_TELEMETRY,
-        pal.text_primary,
+        pal.text_primary.with_alpha_f32(t),
         TextAlign::Right,
     );
     if let Some(p) = hud.progress {

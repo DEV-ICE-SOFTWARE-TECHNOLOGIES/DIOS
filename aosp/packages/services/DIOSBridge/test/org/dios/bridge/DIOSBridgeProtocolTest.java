@@ -382,6 +382,17 @@ public final class DIOSBridgeProtocolTest {
         assertTrue(sync.contains("\"occluded\":true"), "keyguard occluded");
         assertTrue(sync.contains("\"udfps_center_y_bp\":7500"), "udfps_center_y_bp");
         assertTrue(sync.contains("\"udfps_ultrasonic\":true"), "udfps_ultrasonic");
+
+        DIOSBridgeProtocol.ParsedCommand openSettings =
+                DIOSBridgeProtocol.parseCommand("{\"OpenSystemSettings\":\"android.settings.DISPLAY_SETTINGS\"}");
+        assertTrue("OpenSystemSettings".equals(openSettings.name)
+                && "android.settings.DISPLAY_SETTINGS".equals(openSettings.strArg), "OpenSystemSettings");
+        assertTrue("ToggleCamKillSwitch".equals(DIOSBridgeProtocol.parseCommand("\"ToggleCamKillSwitch\"").name),
+                "ToggleCamKillSwitch");
+        assertTrue("ToggleMicKillSwitch".equals(DIOSBridgeProtocol.parseCommand("\"ToggleMicKillSwitch\"").name),
+                "ToggleMicKillSwitch");
+        assertTrue(sync.contains("\"cam_kill_switch\":false"), "cam_kill_switch");
+        assertTrue(sync.contains("\"mic_kill_switch\":false"), "mic_kill_switch");
     }
 
     private static void assertTrue(boolean cond, String msg) {

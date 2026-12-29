@@ -202,6 +202,10 @@ public class DIOSPlatformHooks {
         return false;
     }
 
+    public boolean setSensorPrivacy(Context ctx, boolean isCamera, boolean blocked) {
+        return false;
+    }
+
     public float getBrightness(Context ctx) {
         try {
             DisplayManager dm = ctx.getSystemService(DisplayManager.class);

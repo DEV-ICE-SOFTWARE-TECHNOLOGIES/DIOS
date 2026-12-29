@@ -39,6 +39,13 @@ impl Default for MockBackend {
 }
 
 impl MockBackend {
+    pub fn with_state(state: SystemState) -> Self {
+        Self {
+            state,
+            ..Self::new()
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             sim_clock: 0.0,
@@ -1370,7 +1377,8 @@ impl SystemBackend for MockBackend {
             }
             BridgeCommand::PowerOff
             | BridgeCommand::Reboot
-            | BridgeCommand::OpenEmergencyDialer => {}
+            | BridgeCommand::OpenEmergencyDialer
+            | BridgeCommand::OpenSystemSettings(_) => {}
             BridgeCommand::ShareScreenshot(_) | BridgeCommand::EditScreenshot(_) => {}
             BridgeCommand::DeleteScreenshot(path) => {
                 if self

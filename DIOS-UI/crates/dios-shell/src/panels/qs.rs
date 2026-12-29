@@ -250,34 +250,50 @@ pub(crate) fn render_expanded_qs(
 
     let mut next_y = strip_y + 56.0;
 
-    // 4. Optional inline torch level drawer (preserves task11 precision test & touch tuning)
-    if panels.inline_expand == Some(InlineExpand::Torch) {
-        let dr = Rect::new(x, next_y, w, 56.0);
-        canvas.fill_rounded_rect(dr, [24.0; 4], sp.card_bg);
-        canvas.draw_text(
-            Rect::new(dr.x + 18.0, dr.y + 8.0, 120.0, 16.0),
-            format!("Torch {}%", (state.torch_level * 100.0).round() as u32),
-            FontFace::PlexSansMedium,
-            12.0,
-            sp.text_primary,
-            TextAlign::Left,
-        );
-        let track = Rect::new(dr.x + 18.0, dr.y + 30.0, dr.w - 36.0, 14.0);
-        canvas.fill_pill(track, sp.slider_track);
-        canvas.fill_pill(
-            Rect::new(
-                track.x,
-                track.y,
-                (track.w * state.torch_level.clamp(0.05, 1.0)).max(14.0),
-                track.h,
-            ),
-            sp.slider_fill,
-        );
-        hits.push(HitRegion {
-            rect: Rect::new(dr.x + 12.0, dr.y + 20.0, dr.w - 24.0, 32.0),
-            action: HitAction::SetTorchLevel,
-        });
-        next_y += 68.0;
+    // 4. Optional inline torch level drawer (spring-animated height & alpha)
+    let exp_t = if panels.inline_expand == Some(InlineExpand::Torch)
+        && panels.inline_expand_spring.value <= 0.001
+        && panels.inline_expand_spring.target <= 0.001
+    {
+        1.0
+    } else if panels.inline_expand == Some(InlineExpand::Torch)
+        || panels.last_inline_expand == Some(InlineExpand::Torch)
+    {
+        panels.inline_expand_spring.value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if exp_t > 0.02 {
+        let dr = Rect::new(x, next_y, w, 56.0 * exp_t);
+        canvas.fill_rounded_rect(dr, [24.0; 4], sp.card_bg.with_alpha_f32(exp_t));
+        if exp_t > 0.4 {
+            canvas.draw_text(
+                Rect::new(dr.x + 18.0, dr.y + 8.0, 120.0, 16.0),
+                format!("Torch {}%", (state.torch_level * 100.0).round() as u32),
+                FontFace::PlexSansMedium,
+                12.0,
+                sp.text_primary.with_alpha_f32(exp_t),
+                TextAlign::Left,
+            );
+            let track = Rect::new(dr.x + 18.0, dr.y + 30.0, dr.w - 36.0, 14.0);
+            canvas.fill_pill(track, sp.slider_track.with_alpha_f32(exp_t));
+            canvas.fill_pill(
+                Rect::new(
+                    track.x,
+                    track.y,
+                    (track.w * state.torch_level.clamp(0.05, 1.0)).max(14.0),
+                    track.h,
+                ),
+                sp.slider_fill.with_alpha_f32(exp_t),
+            );
+            if panels.inline_expand == Some(InlineExpand::Torch) {
+                hits.push(HitRegion {
+                    rect: Rect::new(dr.x + 12.0, dr.y + 20.0, dr.w - 24.0, 32.0),
+                    action: HitAction::SetTorchLevel,
+                });
+            }
+        }
+        next_y += 68.0 * exp_t;
     }
 
     // 5. Compact Media Player slot (only rendered when an active MediaSession exists)
@@ -286,11 +302,11 @@ pub(crate) fn render_expanded_qs(
         render_media_card(canvas, media_rect, state, scheme, sp, hits);
     }
 
-    // 6. Footer Actions (Settings + accented Power button, fade on 0.90..1.0)
+    // 6. Footer Actions (AOSP 17 `shade_dimens.xml`: 40dp buttons, 20dp icons)
     if footer_alpha > 0.01 {
         let sp_f = sp.with_alpha_mul(footer_alpha);
         let footer_y = vp.y + (vp.h - 75.8).max(next_y + 10.0) + y_shift;
-        let btn_sz = 44.0;
+        let btn_sz = 40.0;
         let power_x = vp.x + vp.w - side - btn_sz;
         let settings_x = power_x - 10.0 - btn_sz;
 
@@ -304,9 +320,9 @@ pub(crate) fn render_expanded_qs(
         draw_icon(
             canvas,
             CarbonIcon::Gear,
-            settings_rect.x + 11.0,
-            settings_rect.y + 11.0,
-            22.0,
+            settings_rect.x + 10.0,
+            settings_rect.y + 10.0,
+            20.0,
             sp_f.text_primary,
         );
         hits.push(HitRegion {
@@ -324,9 +340,9 @@ pub(crate) fn render_expanded_qs(
         draw_icon(
             canvas,
             CarbonIcon::Power,
-            power_rect.x + 11.0,
-            power_rect.y + 11.0,
-            22.0,
+            power_rect.x + 10.0,
+            power_rect.y + 10.0,
+            20.0,
             sp_f.power_btn_fg,
         );
         hits.push(HitRegion {
@@ -659,8 +675,13 @@ fn render_large_tile(
     let radius = panels.tile_corner_radius(spec.morph_idx);
     let icon_sz = QsGeometry::TILE_LARGE_ICON_DP;
 
-    // AOSP 17 `Tile.kt:544-565`: active dual-target tiles keep `surfaceEffect1` on the card
-    // and paint ONLY the `56×56dp` icon box `primary` (morphing radius `28dp <-> 16dp`).
+    // AOSP 17 `Tile.kt:544-565`: interpolate colors continuously with `tile_morph_springs`
+    // (`animateColorAsState` parity) while keeping `surfaceEffect1` on active dual-target cards.
+    let morph = panels
+        .tile_morph_springs
+        .get(spec.morph_idx)
+        .map(|s| s.value.clamp(0.0, 1.0))
+        .unwrap_or(if spec.active { 1.0 } else { 0.0 });
     let (bg, icon_fg, label_fg, sub_fg) = if spec.unavailable {
         (
             sp.tile_unavailable_bg,
@@ -669,34 +690,19 @@ fn render_large_tile(
             sp.tile_unavailable_fg,
         )
     } else if spec.dual_target {
-        if spec.active {
-            (
-                sp.dual_target_active_bg,
-                sp.tile_active_fg,
-                sp.text_primary,
-                sp.text_secondary,
-            )
-        } else {
-            (
-                sp.tile_inactive_bg,
-                sp.text_primary,
-                sp.text_primary,
-                sp.text_secondary,
-            )
-        }
-    } else if spec.active {
         (
-            sp.tile_active_bg,
-            sp.tile_active_fg,
-            sp.tile_active_fg,
-            sp.tile_active_fg.with_alpha(205),
+            sp.tile_inactive_bg.lerp(sp.dual_target_active_bg, morph),
+            sp.text_primary.lerp(sp.tile_active_fg, morph),
+            sp.text_primary,
+            sp.text_secondary,
         )
     } else {
         (
-            sp.tile_inactive_bg,
-            sp.text_primary,
-            sp.text_primary,
-            sp.text_secondary,
+            sp.tile_inactive_bg.lerp(sp.tile_active_bg, morph),
+            sp.text_primary.lerp(sp.tile_active_fg, morph),
+            sp.text_primary.lerp(sp.tile_active_fg, morph),
+            sp.text_secondary
+                .lerp(sp.tile_active_fg.with_alpha(205), morph),
         )
     };
 
@@ -709,10 +715,8 @@ fn render_large_tile(
         let box_r = panels.tile_icon_corner_radius(spec.morph_idx);
         let box_bg = if spec.unavailable {
             sp.tile_unavailable_bg
-        } else if spec.active {
-            sp.tile_active_bg
         } else {
-            sp.tile_circle_bg
+            sp.tile_circle_bg.lerp(sp.tile_active_bg, morph)
         };
         canvas.fill_rounded_rect(Rect::new(box_x, box_y, box_d, box_d), [box_r; 4], box_bg);
         hits.push(HitRegion {
@@ -767,8 +771,8 @@ fn render_large_tile(
         );
         canvas.draw_text(
             Rect::new(text_x, rect.y + 38.0, text_w, 17.0),
-            truncate_to_width(sub, FontFace::PlexSansRegular, 12.0, text_w),
-            FontFace::PlexSansRegular,
+            truncate_to_width(sub, FontFace::PlexSansMedium, 12.0, text_w),
+            FontFace::PlexSansMedium,
             12.0,
             sub_fg,
             TextAlign::Left,

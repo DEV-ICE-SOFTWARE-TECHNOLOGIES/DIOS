@@ -706,6 +706,34 @@ fn run_headless_render_dir(out_dir: &Path, width: u32, height: u32, theme: Theme
         shell.settings.compact_detail_open = open_sub;
         render_to_png(filename, &mut renderer, &mut shell, &mut backend);
     }
+    // P7.3 `myron` Touch UI renders (gated on `hw_caps.xiaomi_touch = true`)
+    for (filename, cat) in [
+        (
+            "p5_settings_myron_touch_dark.png",
+            SettingsCategory::DisplayTouch,
+        ),
+        (
+            "p5_settings_security_myron_dark.png",
+            SettingsCategory::SecurityPrivacy,
+        ),
+    ] {
+        let mut backend = MockBackend::pixel17_settings_reference(true);
+        backend.send(dios_ipc::BridgeCommand::RequestStateSync);
+        let mut state = backend.state().clone();
+        state.hw_caps.xiaomi_touch = true;
+        state.touch_hw.dt2w = true;
+        state.touch_hw.st2w = false;
+        state.touch_hw.sofod = true;
+        state.touch_hw.htsr = true;
+        let mut myron_backend = MockBackend::with_state(state);
+        let mut shell = DiosShell::default();
+        shell.config.theme = ThemeId::Gray100;
+        shell.set_logical_size(logical_w, logical_h);
+        shell.screen = ShellScreen::Settings;
+        shell.settings.select_category(cat);
+        shell.settings.compact_detail_open = true;
+        render_to_png(filename, &mut renderer, &mut shell, &mut myron_backend);
+    }
 
     for (filename, is_dark) in [
         ("p0_showcase_dark.png", true),

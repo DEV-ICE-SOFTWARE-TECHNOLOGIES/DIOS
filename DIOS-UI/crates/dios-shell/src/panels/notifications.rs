@@ -55,10 +55,20 @@ pub(crate) fn render_shade_notifications(
         (scroll_bottom - (bounds.y + 8.0)).max(60.0),
     );
 
+    let hist_t = if panels.show_history
+        && panels.notif_history_spring.value <= 0.001
+        && panels.notif_history_spring.target <= 0.001
+    {
+        1.0
+    } else {
+        panels.notif_history_spring.value.clamp(0.0, 1.0)
+    };
     if state.notifications.is_empty() {
         render_empty_shade(canvas, scroll_area, sp);
-    } else if panels.show_history {
-        render_history_notice(canvas, card_x, scroll_area.y + 18.0, card_w, sp, hits);
+    } else if panels.show_history || hist_t > 0.02 {
+        let hist_y = scroll_area.y + 18.0 + (1.0 - hist_t) * 24.0;
+        let sp_h = sp.with_alpha_mul(hist_t);
+        render_history_notice(canvas, card_x, hist_y, card_w, &sp_h, hits);
     } else {
         canvas.push_clip(scroll_area);
         let mut y = scroll_area.y + 8.0 - panels.notif_scroll_y + panels.notif_overscroll.value;

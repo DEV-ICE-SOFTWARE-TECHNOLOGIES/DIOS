@@ -1,7 +1,8 @@
 //! Magnetische DIOS-Kante (Magnetic Edge Shelf): holds pinned text, screenshots,
 //! or file tags on the right screen edge across app switches so they can be dropped into inputs.
 
-use dios_tokens::{FontFace, HAIRLINE_WIDTH, Palette, Rect, TypeScale};
+use dios_motion::{M3Spring, Spring1D};
+use dios_tokens::{FontFace, HAIRLINE_WIDTH, MotionMode, Palette, Rect, TypeScale};
 use dios_widgets::{ButtonVariant, Canvas, CarbonButton, TextAlign};
 
 use crate::layouts::LayoutMetrics;
@@ -17,6 +18,7 @@ pub struct MagneticClipItem {
 pub struct MagneticEdgeState {
     pub expanded: bool,
     pub items: Vec<MagneticClipItem>,
+    pub open_spring: Spring1D,
 }
 
 impl Default for MagneticEdgeState {
@@ -33,11 +35,26 @@ impl Default for MagneticEdgeState {
                     payload: "screenshot_2155.png".to_string(),
                 },
             ],
+            open_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialFast.params()),
         }
     }
 }
 
 impl MagneticEdgeState {
+    pub fn tick(&mut self, dt_sec: f32, mode: MotionMode) {
+        let target = if self.expanded { 1.0 } else { 0.0 };
+        self.open_spring.params = M3Spring::ExpressiveSpatialFast.resolve(mode);
+        self.open_spring.set_target(target);
+        if mode == MotionMode::Reduced {
+            self.open_spring.snap(target);
+        } else {
+            self.open_spring.step_with_mode(dt_sec, mode);
+        }
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        !self.open_spring.is_settled()
+    }
     pub fn pin(&mut self, tag: impl Into<String>, payload: impl Into<String>) {
         if self.items.len() >= 4 {
             self.items.pop();
@@ -109,18 +126,25 @@ pub fn render_magnetic_edge(
         action: HitAction::ToggleMagneticEdge,
     });
 
-    if !edge.expanded {
+    let t = if edge.expanded && edge.open_spring.value <= 0.001 && edge.open_spring.target <= 0.001
+    {
+        1.0
+    } else {
+        edge.open_spring.value.clamp(0.0, 1.1)
+    };
+    if !edge.expanded && t <= 0.02 {
         return;
     }
 
     let shelf_w = 200.0_f32.min(area.w - 36.0);
     let shelf_h = (68.0 + edge.items.len() as f32 * 44.0).clamp(112.0, 250.0);
-    let shelf_x = tab_rect.x - shelf_w - 4.0;
+    let shelf_x = tab_rect.x - shelf_w - 4.0 + (1.0 - t) * (shelf_w + 16.0);
     let shelf_y = (tab_y - 24.0).clamp(area.y + 8.0, area.y + area.h - shelf_h - 8.0);
     let shelf = Rect::new(shelf_x, shelf_y, shelf_w, shelf_h);
+    let alpha = t.clamp(0.0, 1.0);
 
-    canvas.fill_rect(shelf, pal.background);
-    canvas.stroke_rect(shelf, HAIRLINE_WIDTH, pal.divider);
+    canvas.fill_rect(shelf, pal.background.with_alpha_f32(alpha));
+    canvas.stroke_rect(shelf, HAIRLINE_WIDTH, pal.divider.with_alpha_f32(alpha));
     hits.push(HitRegion {
         rect: shelf,
         action: HitAction::NoOp,

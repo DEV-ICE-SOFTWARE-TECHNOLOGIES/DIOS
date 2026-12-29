@@ -194,6 +194,21 @@ public final class DIOSCommandExecutor {
                 }
             }
             case "OpenEmergencyDialer" -> openEmergencyDialer();
+            case "OpenSystemSettings" -> {
+                if (cmd.strArg != null && cmd.strArg.startsWith("android.settings.")) {
+                    openSettingsPanel(cmd.strArg);
+                }
+            }
+            case "ToggleCamKillSwitch" -> {
+                boolean next = !collector.camKillSwitch;
+                collector.camKillSwitch = next;
+                sonicExecutor.execute(() -> DIOSPlatformHooks.get().setSensorPrivacy(context, true, next));
+            }
+            case "ToggleMicKillSwitch" -> {
+                boolean next = !collector.micKillSwitch;
+                collector.micKillSwitch = next;
+                sonicExecutor.execute(() -> DIOSPlatformHooks.get().setSensorPrivacy(context, false, next));
+            }
             case "SetNfc" -> {
                 if (!DIOSPlatformHooks.get().setNfcEnabled(context, cmd.boolArg)) {
                     openSettingsPanel(Settings.ACTION_NFC_SETTINGS);

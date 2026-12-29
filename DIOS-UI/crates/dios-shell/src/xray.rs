@@ -2,7 +2,7 @@
 //! display gamut/Hz, RAM/ZRAM, and hard CAM/MIC/GPS privacy kill-switches.
 
 use dios_ipc::SystemState;
-use dios_motion::{Spring1D, SpringParams};
+use dios_motion::{M3Spring, Spring1D};
 use dios_tokens::{FontFace, GRID_UNIT, HAIRLINE_WIDTH, MotionMode, Palette, Rect, TypeScale};
 use dios_widgets::{
     ButtonVariant, Canvas, CarbonButton, CarbonListRow, CarbonTag, TagVariant, TextAlign,
@@ -21,7 +21,7 @@ impl Default for XrayState {
     fn default() -> Self {
         Self {
             open: false,
-            spring: Spring1D::settled(0.0, SpringParams::PRODUCTIVE),
+            spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
         }
     }
 }

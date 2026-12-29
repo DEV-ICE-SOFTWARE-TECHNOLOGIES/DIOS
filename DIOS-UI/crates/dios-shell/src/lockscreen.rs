@@ -36,10 +36,13 @@ pub struct LockscreenState {
     pub bouncer_mode: CredentialType,
     pub emergency_notice: bool,
     pub auth_pending: bool,
+    pub show_password: bool,
     pub bouncer_spring: Spring1D,
     pub doze_spring: Spring1D,
     pub clock_large_spring: Spring1D,
     pub unlock_spring: Spring1D,
+    pub lock_enter_spring: Spring1D,
+    pub pin_error_shake_spring: Spring1D,
     clock_morph_initialized: bool,
     doze_initialized: bool,
 }
@@ -57,10 +60,16 @@ impl Default for LockscreenState {
             bouncer_mode: CredentialType::Pin,
             emergency_notice: false,
             auth_pending: false,
+            show_password: false,
             bouncer_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
             doze_spring: Spring1D::settled(0.0, M3Spring::StandardSpatialDefault.params()),
             clock_large_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
             unlock_spring: Spring1D::settled(0.0, M3Spring::StandardSpatialSlow.params()),
+            lock_enter_spring: Spring1D::settled(1.0, M3Spring::StandardSpatialDefault.params()),
+            pin_error_shake_spring: Spring1D::settled(
+                0.0,
+                M3Spring::ExpressiveSpatialFast.params(),
+            ),
             clock_morph_initialized: false,
             doze_initialized: false,
         }
@@ -146,6 +155,28 @@ impl LockscreenState {
         }
 
         self.unlock_spring.step_with_mode(dt_sec, mode);
+        self.lock_enter_spring.step_with_mode(dt_sec, mode);
+        self.pin_error_shake_spring.step_with_mode(dt_sec, mode);
+    }
+
+    pub fn trigger_lock_enter(&mut self, mode: MotionMode) {
+        if mode == MotionMode::Reduced {
+            self.lock_enter_spring.snap(1.0);
+        } else {
+            self.lock_enter_spring.params = M3Spring::StandardSpatialDefault.resolve(mode);
+            self.lock_enter_spring.snap(0.0);
+            self.lock_enter_spring.set_target(1.0);
+        }
+    }
+
+    pub fn trigger_pin_error_shake(&mut self, mode: MotionMode) {
+        if mode == MotionMode::Reduced {
+            self.pin_error_shake_spring.snap(0.0);
+        } else {
+            self.pin_error_shake_spring.params = M3Spring::ExpressiveSpatialFast.resolve(mode);
+            self.pin_error_shake_spring.snap(1.0);
+            self.pin_error_shake_spring.set_target(0.0);
+        }
     }
 
     pub fn has_active_animations(&self) -> bool {
@@ -153,6 +184,8 @@ impl LockscreenState {
             || !self.doze_spring.is_settled()
             || !self.clock_large_spring.is_settled()
             || !self.unlock_spring.is_settled()
+            || !self.lock_enter_spring.is_settled()
+            || !self.pin_error_shake_spring.is_settled()
     }
 
     pub fn prev_page(&mut self) {
@@ -323,10 +356,13 @@ fn render_lockscreen_inner(
     };
     canvas.fill_rect(vp, scrim);
 
-    // 2. Shade-coupled opacity & parallax shift
-    let ls_alpha = ((1.0 - shade_fraction * 1.6) * fade_mul).clamp(0.0, 1.0);
-    let y_shift = -shade_fraction.clamp(0.0, 1.0) * 18.0 + upper_extra_shift;
-    let notif_shift = -shade_fraction.clamp(0.0, 1.0) * 18.0 + notif_extra_shift;
+    // 2. Shade-coupled opacity & parallax shift (plus lock-enter glide spring)
+    let enter_t = ls.lock_enter_spring.value.clamp(0.0, 1.0);
+    let ls_alpha = ((1.0 - shade_fraction * 1.6) * fade_mul * enter_t).clamp(0.0, 1.0);
+    let y_shift =
+        -shade_fraction.clamp(0.0, 1.0) * 18.0 + upper_extra_shift + (1.0 - enter_t) * 20.0;
+    let notif_shift =
+        -shade_fraction.clamp(0.0, 1.0) * 18.0 + notif_extra_shift + (1.0 - enter_t) * 20.0;
 
     if ls_alpha <= 0.01 {
         return;
@@ -423,7 +459,7 @@ fn render_lockscreen_inner(
     if large_t > 0.01 {
         let clock_w = vp.w - 56.0;
         let large_sz = if vp.h >= 800.0 {
-            196.0
+            M3TypeScale::LOCKSCREEN_LARGE_CLOCK_DP
         } else if vp.h >= 700.0 {
             170.0
         } else {
@@ -434,7 +470,12 @@ fn render_lockscreen_inner(
         let l_col = clock_color.with_alpha_f32(large_t);
         let l_date = date_color.with_alpha_f32(large_t);
         let l_sh = clock_shadow.with_alpha_f32(large_t);
-        let base_y = clock_top + y_shift + (1.0 - large_t) * 18.0;
+        // Vertically center the 2-line clock block between top area and UDFPS ring.
+        let udfps_top_est = vp.y + vp.h * 0.756 - 48.0;
+        let clock_block_h = 48.0 + line_step + large_sz * 0.85;
+        let centered_top = (clock_top + (udfps_top_est - clock_top - clock_block_h) * 0.5)
+            .clamp(clock_top, clock_top + 110.0);
+        let base_y = centered_top + y_shift + (1.0 - large_t) * 18.0;
 
         canvas.draw_text(
             Rect::new(clock_x, base_y + 1.0, clock_w, 26.0),
@@ -622,11 +663,12 @@ fn render_lockscreen_inner(
         icon_fg
     };
     let torch_rect = Rect::new(vp.x + side, shortcut_y, shortcut_sz, shortcut_sz);
-    canvas.fill_circle(
-        torch_rect.x + shortcut_sz * 0.5,
-        torch_rect.y + shortcut_sz * 0.5,
-        shortcut_sz * 0.5,
+    canvas.backdrop_blur_layered(
+        torch_rect,
+        [shortcut_sz * 0.5; 4],
+        BlurTokens::VOLUME_DIALOG_DP * ls_alpha,
         torch_bg,
+        Rgba::from_rgba(0, 0, 0, 0),
     );
     draw_icon(
         canvas,
@@ -647,11 +689,12 @@ fn render_lockscreen_inner(
         shortcut_sz,
         shortcut_sz,
     );
-    canvas.fill_circle(
-        cam_rect.x + shortcut_sz * 0.5,
-        cam_rect.y + shortcut_sz * 0.5,
-        shortcut_sz * 0.5,
+    canvas.backdrop_blur_layered(
+        cam_rect,
+        [shortcut_sz * 0.5; 4],
+        BlurTokens::VOLUME_DIALOG_DP * ls_alpha,
         circle_bg,
+        Rgba::from_rgba(0, 0, 0, 0),
     );
     draw_icon(
         canvas,
@@ -1368,19 +1411,25 @@ fn render_pin_bouncer(
         }
     }
 
-    // 3×4 circular M3E keypad (`72dp` circles)
+    // 3×4 circular M3E keypad (AOSP 17 `PinBouncer.kt`: up to `84dp` circles, `32sp` digits)
     let keys = [
         ['1', '2', '3'],
         ['4', '5', '6'],
         ['7', '8', '9'],
         ['B', '0', 'K'],
     ];
-    let key_sz = 72.0;
-    let h_gap = 22.0;
-    let v_gap = 16.0;
+    let avail_h = (vp.h - 94.0 - (body_top + 66.0) - 36.0).max(240.0);
+    let max_by_h = (avail_h - 48.0) / 4.0;
+    let key_sz = 84.0_f32
+        .min((vp.w - 64.0) / 3.0)
+        .min(max_by_h)
+        .clamp(64.0, 84.0);
+    let h_gap = ((vp.w - 48.0 - key_sz * 3.0) * 0.5).clamp(12.0, 22.0);
+    let v_gap = 14.0;
     let grid_w = key_sz * 3.0 + h_gap * 2.0;
     let grid_x = vp.x + (vp.w - grid_w) * 0.5;
-    let grid_y = body_top + 66.0;
+    let grid_y = body_top + 56.0;
+    let shake_amp = ls.pin_error_shake_spring.value;
 
     let key_bg = if scheme.is_dark {
         Rgba::from_rgba(48, 38, 28, 224).with_alpha_f32(alpha)
@@ -1394,9 +1443,15 @@ fn render_pin_bouncer(
     let back_fg = scheme.on_secondary_container.with_alpha_f32(alpha);
 
     for (r, row) in keys.iter().enumerate() {
+        let row_phase = (shake_amp * std::f32::consts::TAU * 2.0 + r as f32 * 0.55).sin();
+        let row_dx = if shake_amp.abs() > 0.01 {
+            row_phase * 14.0 * shake_amp
+        } else {
+            0.0
+        };
         for (c, ch) in row.iter().enumerate() {
             let kr = Rect::new(
-                grid_x + c as f32 * (key_sz + h_gap),
+                grid_x + row_dx + c as f32 * (key_sz + h_gap),
                 grid_y + r as f32 * (key_sz + v_gap),
                 key_sz,
                 key_sz,
@@ -1444,7 +1499,7 @@ fn render_pin_bouncer(
                         kr,
                         d.to_string(),
                         FontFace::PlexSansRegular,
-                        28.0,
+                        32.0,
                         key_fg,
                         TextAlign::Center,
                     );
@@ -1482,7 +1537,7 @@ fn render_pattern_bouncer(
         (ox + (idx % 3) as f32 * cell, oy + (idx / 3) as f32 * cell)
     };
 
-    // Draw connecting segments for selected pattern nodes
+    // Draw AOSP 17 `PatternBouncer.kt` wide translucent 28dp trail + crisp inner stroke
     for pair in ls.pattern_nodes.windows(2) {
         let (x0, y0) = node_pos(pair[0]);
         let (x1, y1) = node_pos(pair[1]);
@@ -1491,8 +1546,16 @@ fn render_pattern_bouncer(
             y0,
             x1,
             y1,
-            5.0,
-            scheme.primary.with_alpha_f32(alpha * 0.85),
+            28.0,
+            scheme.primary.with_alpha_f32(alpha * 0.22),
+        );
+        canvas.stroke_line(
+            x0,
+            y0,
+            x1,
+            y1,
+            6.0,
+            scheme.primary.with_alpha_f32(alpha * 0.90),
         );
     }
 
@@ -1559,8 +1622,8 @@ fn render_password_bouncer(
     hits: &mut Vec<HitRegion>,
 ) {
     let alpha = (if locked_out { 0.42 } else { 1.0 }) * content_a;
-    // AOSP `keyguard_pin_field_width = 292dp`, `keyguard_pin_field_height = 56dp`
-    let field_w = (vp.w - 64.0).min(292.0);
+    // AOSP 17 `PasswordBouncer.kt`: `276dp` width, `28dp` radius, reveal-toggle icon inside field
+    let field_w = (vp.w - 64.0).min(276.0);
     let field_r = Rect::new(
         vp.x + (vp.w - field_w) * 0.5,
         body_top + 72.0,
@@ -1583,19 +1646,45 @@ fn render_password_bouncer(
         }
         .with_alpha_f32(alpha),
     );
-    let masked = if ls.pin_buffer.is_empty() {
+    let display_text = if ls.pin_buffer.is_empty() {
         "Password".to_string()
+    } else if ls.show_password {
+        ls.pin_buffer.clone()
     } else {
         "•".repeat(ls.pin_buffer.len())
     };
     canvas.draw_text(
-        field_r.inset(12.0),
-        masked,
+        Rect::new(
+            field_r.x + 18.0,
+            field_r.y + 12.0,
+            (field_r.w - 64.0).max(80.0),
+            32.0,
+        ),
+        display_text,
         FontFace::PlexSansMedium,
         18.0,
         scheme.on_surface.with_alpha_f32(alpha),
         TextAlign::Center,
     );
+    let eye_r = Rect::new(field_r.x + field_r.w - 44.0, field_r.y + 8.0, 40.0, 40.0);
+    draw_icon(
+        canvas,
+        if ls.show_password {
+            CarbonIcon::Shield
+        } else {
+            CarbonIcon::Lock
+        },
+        eye_r.x + 10.0,
+        eye_r.y + 10.0,
+        20.0,
+        scheme.on_surface_variant.with_alpha_f32(alpha),
+    );
+    if !locked_out {
+        hits.push(HitRegion {
+            rect: eye_r,
+            action: HitAction::TogglePasswordReveal,
+        });
+    }
 
     let ok_r = Rect::new(vp.x + (vp.w - 168.0) * 0.5, field_r.y + 84.0, 168.0, 48.0);
     canvas.fill_pill(ok_r, scheme.primary_container.with_alpha_f32(alpha));

@@ -103,6 +103,8 @@ public final class DIOSStateCollector {
     public volatile boolean vpnActive;
     public volatile String privateDns = "AUTO";
     public volatile boolean quickShareEnabled;
+    public volatile boolean camKillSwitch;
+    public volatile boolean micKillSwitch;
     public volatile boolean liveCaptionEnabled;
     public volatile DIOSBridgeProtocol.ScreenshotRecord lastScreenshot;
     private long nextScreenshotId = 1L;
@@ -253,6 +255,8 @@ public final class DIOSStateCollector {
         s.telemetry.ramTotalMb = memMb[1];
         s.telemetry.refreshHz = readRefreshHz();
         s.telemetry.zramEnabled = readZramEnabled();
+        s.telemetry.camKillSwitch = camKillSwitch;
+        s.telemetry.micKillSwitch = micKillSwitch;
 
         collectHwCapabilitiesAndProState(s);
         collectPixel17P1State(s);

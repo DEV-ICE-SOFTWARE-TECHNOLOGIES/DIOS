@@ -502,7 +502,7 @@ pub fn render_volume_overlay(
         });
 
         let sheet_w = 379.4_f32.min(vp.w - 32.0);
-        let sheet_h = 444.0;
+        let sheet_h = 488.0_f32.min(vp.h - 72.0);
         let sheet_x = vp.x + (vp.w - sheet_w) * 0.5;
         let sheet_y = vp.y + vp.h - 24.0 - 16.0 - sheet_h + (1.0 - mixer_t) * 60.0;
         let sheet_rect = Rect::new(sheet_x, sheet_y, sheet_w, sheet_h);
@@ -623,10 +623,10 @@ pub fn render_volume_overlay(
                 TextAlign::Right,
             );
 
-            // AOSP 17 `VolumeDialogSliderViewBinder.kt:232-238`: 32dp track, 3×40dp thumb, 6dp gap, 24dp icon
-            let tr = Rect::new(sheet_x + 24.0, sy + 22.0, sheet_w - 48.0, 32.0);
+            // AOSP 17 `VolumeSlider.kt:244-250`: 40dp track, 4×52dp thumb, 6dp gap, 24dp icon
+            let tr = Rect::new(sheet_x + 24.0, sy + 24.0, sheet_w - 48.0, 40.0);
             let v = value.clamp(0.0, 1.0);
-            let thumb_w = 3.0;
+            let thumb_w = 4.0;
             let gap = VOLUME_TRACK_GAP_DP;
             let usable = (tr.w - thumb_w - gap * 2.0).max(16.0);
             let fill_w = usable * v;
@@ -646,8 +646,8 @@ pub fn render_volume_overlay(
                 );
             }
             canvas.fill_rounded_rect(
-                Rect::new(tr.x + fill_w + gap, tr.y - 4.0, thumb_w, 40.0),
-                [1.5; 4],
+                Rect::new(tr.x + fill_w + gap, tr.y - 6.0, thumb_w, 52.0),
+                [2.0; 4],
                 op.accent.with_alpha_f32(mixer_t),
             );
             if unfill_w >= 2.0 {
@@ -671,7 +671,7 @@ pub fn render_volume_overlay(
                 canvas,
                 icon,
                 tr.x + 8.0,
-                tr.y + 4.0,
+                tr.y + 8.0,
                 24.0,
                 icon_col.with_alpha_f32(mixer_t),
             );
@@ -679,7 +679,7 @@ pub fn render_volume_overlay(
                 rect: Rect::new(tr.x, tr.y - 6.0, tr.w, tr.h + 12.0),
                 action: HitAction::VolumeMixerDrag(idx),
             });
-            sy += 65.0;
+            sy += 72.0;
         }
 
         // Bottom row: Live Caption toggle pill + Done pill

@@ -1,6 +1,7 @@
 //! DIOSIME: Responsive IBM Carbon virtual keyboard (Portrait, Landscape & Split-Tablet).
 
-use dios_tokens::{FontFace, HAIRLINE_WIDTH, Palette, Rect, TypeScale, ViewportPreset};
+use dios_motion::{M3Spring, Spring1D};
+use dios_tokens::{FontFace, HAIRLINE_WIDTH, MotionMode, Palette, Rect, TypeScale, ViewportPreset};
 use dios_widgets::{ButtonVariant, Canvas, CarbonButton, TextAlign};
 
 use crate::layouts::LayoutMetrics;
@@ -20,6 +21,7 @@ pub struct ImeState {
     pub layer: ImeLayer,
     pub split_tablet: bool,
     pub clipboard: Vec<String>,
+    pub open_spring: Spring1D,
 }
 
 impl Default for ImeState {
@@ -29,11 +31,26 @@ impl Default for ImeState {
             layer: ImeLayer::AlphaLower,
             split_tablet: true,
             clipboard: vec!["DIOS-LAB-6E".to_string(), "1234".to_string()],
+            open_spring: Spring1D::settled(0.0, M3Spring::StandardSpatialFast.params()),
         }
     }
 }
 
 impl ImeState {
+    pub fn tick(&mut self, dt_sec: f32, mode: MotionMode) {
+        let target = if self.visible { 1.0 } else { 0.0 };
+        self.open_spring.params = M3Spring::StandardSpatialFast.resolve(mode);
+        self.open_spring.set_target(target);
+        if mode == MotionMode::Reduced {
+            self.open_spring.snap(target);
+        } else {
+            self.open_spring.step_with_mode(dt_sec, mode);
+        }
+    }
+
+    pub fn has_active_animations(&self) -> bool {
+        !self.open_spring.is_settled()
+    }
     pub fn height_for_viewport(&self, vp: ViewportPreset) -> f32 {
         if !self.visible {
             return 0.0;
@@ -73,12 +90,21 @@ pub fn render_dios_ime(
     ime: &ImeState,
     hits: &mut Vec<HitRegion>,
 ) {
-    if !ime.visible {
+    let t = if ime.visible && ime.open_spring.value <= 0.001 && ime.open_spring.target <= 0.001 {
+        1.0
+    } else {
+        ime.open_spring.value.clamp(0.0, 1.0)
+    };
+    if !ime.visible && t <= 0.02 {
         return;
     }
-    let ime_h = ime.height_for_viewport(vp);
+    let ime_h = match vp {
+        ViewportPreset::PhonePortrait => 228.0,
+        ViewportPreset::PhoneLandscape => 156.0,
+        ViewportPreset::Tablet => 220.0,
+    };
     let area = metrics.content_area;
-    let ime_rect = Rect::new(area.x, area.y + area.h - ime_h, area.w, ime_h);
+    let ime_rect = Rect::new(area.x, area.y + area.h - ime_h * t, area.w, ime_h);
 
     canvas.fill_rect(ime_rect, pal.shell_header);
     canvas.stroke_line(

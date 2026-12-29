@@ -249,7 +249,7 @@ impl M3ERadii {
     pub const NOTIF_OUTER: f32 = 28.0;
     pub const NOTIF_INNER: f32 = 4.0;
     pub const NOTIF_SCRIM: f32 = 32.0;
-    pub const SETTINGS_GROUP_OUTER: f32 = 24.0;
+    pub const SETTINGS_GROUP_OUTER: f32 = 20.0;
     pub const SETTINGS_GROUP_INNER: f32 = 4.0;
     pub const VOLUME_PILL: f32 = 30.0;
     pub const VOLUME_SQUARE: f32 = 12.0;

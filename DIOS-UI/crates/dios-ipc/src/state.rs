@@ -986,6 +986,7 @@ pub enum BridgeCommand {
     PowerOff,
     Reboot,
     OpenEmergencyDialer,
+    OpenSystemSettings(String),
     ShareScreenshot(String),
     EditScreenshot(String),
     DeleteScreenshot(String),

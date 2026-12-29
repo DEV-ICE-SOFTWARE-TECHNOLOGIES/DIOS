@@ -1,10 +1,10 @@
-//! Stock Android 17 Settings Homepage (clean OS baseline without setup/account dummy cards).
+//! Stock Android 17 Settings Homepage (clean M3E Expressive baseline).
 
 use dios_ipc::SystemState;
-use dios_tokens::{FontFace, M3TypeScale, Rect, truncate_to_width};
+use dios_tokens::{FontFace, Rect, truncate_to_width};
 use dios_widgets::{Canvas, CarbonIcon, TextAlign, draw_icon};
 
-use super::widgets::{GROUP_GAP_DP, group_corner_radii};
+use super::widgets::{GROUP_GAP_DP, group_corner_radii, push_clipped_hit};
 use super::{SettingsCategory, SettingsPalette, SettingsState};
 use crate::ShellConfig;
 use crate::{HitAction, HitRegion};
@@ -15,7 +15,7 @@ pub fn render_homepage(
     area: Rect,
     config: &ShellConfig,
     state: &SystemState,
-    settings: &SettingsState,
+    settings: &mut SettingsState,
     sp: &SettingsPalette,
     highlight_selected: bool,
     hits: &mut Vec<HitRegion>,
@@ -24,40 +24,38 @@ pub fn render_homepage(
     let content_w = (area.w - pad * 2.0).max(200.0);
 
     canvas.push_clip(area);
-    let mut y = area.y + 8.0
-        - if highlight_selected {
-            0.0
-        } else {
-            settings.scroll_offset
-        };
+    let scroll = if highlight_selected {
+        0.0
+    } else {
+        settings.homepage_scroll_offset
+    };
+    let start_y = area.y + 8.0 - scroll;
+    let mut y = start_y;
 
-    // 1. Search pill (`Search Settings`, 56dp height, 28dp radius, 20sp label)
-    let search_r = Rect::new(area.x + pad, y, content_w, 56.0);
-    canvas.fill_rounded_rect(search_r, [28.0; 4], sp.search_bg);
-    canvas.stroke_rounded_rect(search_r, [28.0; 4], 1.0, sp.search_border);
+    // 1. AOSP 17 Search Pill (`72dp` height, `40dp` radius, `24dp` icon, `20sp` label)
+    let search_r = Rect::new(area.x + pad, y, content_w, 72.0);
+    canvas.fill_rounded_rect(search_r, [40.0; 4], sp.search_bg);
+    canvas.stroke_rounded_rect(search_r, [40.0; 4], 1.0, sp.search_border);
     draw_icon(
         canvas,
         CarbonIcon::Search,
-        search_r.x + 18.0,
-        search_r.y + 18.0,
-        20.0,
-        sp.text_primary,
+        search_r.x + 24.0,
+        search_r.y + 24.0,
+        24.0,
+        sp.text_secondary,
     );
     canvas.draw_text(
-        Rect::new(search_r.x + 52.0, search_r.y + 15.0, content_w - 72.0, 26.0),
+        Rect::new(search_r.x + 56.0, search_r.y + 22.0, content_w - 80.0, 28.0),
         "Search Settings",
         FontFace::PlexSansRegular,
-        M3TypeScale::SETTINGS_SEARCH_BAR_SP,
+        20.0,
         sp.text_secondary,
         TextAlign::Left,
     );
-    hits.push(HitRegion {
-        rect: search_r,
-        action: HitAction::SettingsFocusSearch,
-    });
-    y += 56.0 + 16.0;
+    push_clipped_hit(hits, search_r, area, HitAction::SettingsFocusSearch);
+    y += 72.0 + 16.0;
 
-    // 2. Real system category groups (`24/4/2dp`, colorful 40dp circular badges)
+    // 2. Real system category groups (`20/4/2dp`, colorful 40dp circular badges)
     let groups: &[&[SettingsCategory]] = &[
         &[
             SettingsCategory::NetworkInternet,
@@ -101,31 +99,30 @@ pub fn render_homepage(
             let text_x = ic_r.x + ic_r.w + 12.0;
             let text_mid = r.y + row_h * 0.5;
             canvas.draw_text(
-                Rect::new(text_x, text_mid - 20.0, text_w, 22.0),
-                truncate_to_width(cat.title(), FontFace::PlexSansRegular, 16.0, text_w),
-                FontFace::PlexSansRegular,
+                Rect::new(text_x, text_mid - 21.0, text_w, 22.0),
+                truncate_to_width(cat.title(), FontFace::PlexSansMedium, 16.0, text_w),
+                FontFace::PlexSansMedium,
                 16.0,
                 sp.text_primary,
                 TextAlign::Left,
             );
             let sub = cat.subtitle(state, config);
             canvas.draw_text(
-                Rect::new(text_x, text_mid + 3.0, text_w, 18.0),
-                truncate_to_width(&sub, FontFace::PlexSansRegular, 13.0, text_w),
+                Rect::new(text_x, text_mid + 2.0, text_w, 20.0),
+                truncate_to_width(&sub, FontFace::PlexSansRegular, 14.0, text_w),
                 FontFace::PlexSansRegular,
-                13.0,
+                14.0,
                 sp.text_secondary,
                 TextAlign::Left,
             );
 
-            hits.push(HitRegion {
-                rect: r,
-                action: HitAction::SettingsSelectCategory(cat),
-            });
+            push_clipped_hit(hits, r, area, HitAction::SettingsSelectCategory(cat));
             y += row_h + GROUP_GAP_DP;
         }
         y += 12.0;
     }
 
+    let total_h = (y - start_y) + 16.0;
+    settings.homepage_max_scroll = (total_h - area.h).max(0.0);
     canvas.pop_clip();
 }

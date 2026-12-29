@@ -258,6 +258,27 @@ public final class DIOSPlatformController extends DIOSPlatformHooks {
     }
 
     @Override
+    public boolean setSensorPrivacy(Context ctx, boolean isCamera, boolean blocked) {
+        try {
+            android.hardware.SensorPrivacyManager spm =
+                    ctx.getSystemService(android.hardware.SensorPrivacyManager.class);
+            if (spm != null) {
+                int sensor = isCamera
+                        ? android.hardware.SensorPrivacyManager.Sensors.CAMERA
+                        : android.hardware.SensorPrivacyManager.Sensors.MICROPHONE;
+                spm.setSensorPrivacy(
+                        android.hardware.SensorPrivacyManager.Sources.QS_TILE,
+                        sensor,
+                        blocked);
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "setSensorPrivacy failed (isCamera=" + isCamera + ", blocked=" + blocked + ")", t);
+        }
+        return false;
+    }
+
+    @Override
     public boolean shutdownDevice(Context ctx) {
         try {
             android.os.PowerManager pm = ctx.getSystemService(android.os.PowerManager.class);
