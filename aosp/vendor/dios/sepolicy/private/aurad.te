@@ -6,7 +6,7 @@
 # Never mark aurad permissive and never grant access to untrusted_app.
 #
 
-type aurad, domain, coredomain;
+type aurad, domain, coredomain, mlstrustedsubject;
 type aurad_exec, system_file_type, exec_type, file_type;
 type aurad_socket, file_type, coredomain_socket, mlstrustedobject;
 type aura_metadata_file, file_type;
