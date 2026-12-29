@@ -118,7 +118,7 @@ impl OverlayHostState {
             present_mode: wgpu::PresentMode::AutoVsync,
             alpha_mode,
             view_formats: vec![],
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: 1,
         };
         surface.configure(&device, &config);
 
@@ -162,8 +162,9 @@ impl OverlayHostState {
     }
 
     fn render_frame(&mut self, dt_sec: f32) -> i32 {
-        let dt = dt_sec.clamp(0.001, 0.05);
-        self.runtime.shell.fps = self.runtime.shell.fps * 0.9 + (1.0 / dt) * 0.1;
+        let dt = dt_sec.clamp(0.001, 0.5);
+        let fps_dt = dt.clamp(0.001, 0.05);
+        self.runtime.shell.fps = self.runtime.shell.fps * 0.9 + (1.0 / fps_dt) * 0.1;
         self.runtime.shell.tick(dt, &mut self.runtime.backend);
         self.runtime.forward_sonic_events();
         if let Some(vis) = self.runtime.backend.take_ime_visibility_change() {
@@ -232,6 +233,12 @@ impl OverlayHostState {
         if self.runtime.shell.has_active_animations() || self.runtime.backend.had_events_last_tick()
         {
             flags |= 8;
+        }
+        if composite.bouncer_active {
+            flags |= 16;
+        }
+        if composite.needs_soft_ime {
+            flags |= 32;
         }
         flags
     }
@@ -355,6 +362,33 @@ pub extern "C" fn Java_org_dios_bridge_DIOSOverlaySurfaceHost_nativeDispatchTouc
         2 => state.runtime.on_touch_move(x, y),     // ACTION_MOVE
         1 | 3 | 6 => state.runtime.on_touch_up(x, y), // ACTION_UP / ACTION_CANCEL / ACTION_POINTER_UP
         _ => {}
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_org_dios_bridge_DIOSOverlaySurfaceHost_nativeDispatchKey(
+    _env: *mut c_void,
+    _thiz: *mut c_void,
+    handle: i64,
+    key_code: i32,
+    unicode_char: i32,
+) {
+    if handle == 0 {
+        return;
+    }
+    let state = unsafe { &mut *(handle as *mut OverlayHostState) };
+    match key_code {
+        4 => state.runtime.on_back_pressed(), // KEYCODE_BACK
+        67 => state.runtime.on_backspace(),   // KEYCODE_DEL
+        66 => state.runtime.on_enter(),       // KEYCODE_ENTER
+        _ => {
+            if unicode_char > 0
+                && let Some(ch) = char::from_u32(unicode_char as u32)
+                && !ch.is_control()
+            {
+                state.runtime.on_key_char(ch);
+            }
+        }
     }
 }
 

@@ -123,23 +123,26 @@ pub fn draw_m3e_switch_animated(canvas: &mut Canvas, x: f32, y: f32, t: f32, sp:
     let thumb_col = sp.switch_off_thumb.lerp(sp.switch_on_thumb, t);
     canvas.fill_rounded_rect(Rect::new(tx, ty, thumb_sz, thumb_sz), [12.0; 4], thumb_col);
 
-    // Cross-fade × -> ✓ glyph inside gliding thumb
+    // Cross-fade AOSP Close (×) -> Checkmark (✓) vector icons inside gliding thumb
+    let isz = 16.0;
     if t < 0.98 {
-        let off_icon = sp.switch_off_icon.with_alpha_f32(1.0 - t);
-        canvas.stroke_line(tx + 8.2, ty + 8.2, tx + 15.8, ty + 15.8, 1.8, off_icon);
-        canvas.stroke_line(tx + 15.8, ty + 8.2, tx + 8.2, ty + 15.8, 1.8, off_icon);
+        draw_icon(
+            canvas,
+            CarbonIcon::Close,
+            tx + (thumb_sz - isz) * 0.5,
+            ty + (thumb_sz - isz) * 0.5,
+            isz,
+            sp.switch_off_icon.with_alpha_f32(1.0 - t),
+        );
     }
     if t > 0.02 {
-        let on_icon = sp.switch_on_icon.with_alpha_f32(t);
-        canvas.stroke_polyline(
-            &[
-                (tx + 6.5, ty + 12.2),
-                (tx + 10.4, ty + 16.0),
-                (tx + 17.6, ty + 8.5),
-            ],
-            false,
-            2.0,
-            on_icon,
+        draw_icon(
+            canvas,
+            CarbonIcon::Checkmark,
+            tx + (thumb_sz - isz) * 0.5,
+            ty + (thumb_sz - isz) * 0.5,
+            isz,
+            sp.switch_on_icon.with_alpha_f32(t),
         );
     }
 }

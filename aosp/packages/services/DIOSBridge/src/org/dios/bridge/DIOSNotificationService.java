@@ -177,6 +177,13 @@ public final class DIOSNotificationService extends NotificationListenerService {
         Notification n = sbn.getNotification();
         if (n != null) {
             rec.category = n.category;
+            rec.visibility = n.visibility;
+            if (n.publicVersion != null && n.publicVersion.extras != null) {
+                CharSequence pubTitle = n.publicVersion.extras.getCharSequence(Notification.EXTRA_TITLE);
+                CharSequence pubBody = n.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT);
+                rec.publicTitle = pubTitle != null ? pubTitle.toString() : null;
+                rec.publicBody = pubBody != null ? pubBody.toString() : null;
+            }
         }
         if (n != null && n.extras != null) {
             CharSequence title = n.extras.getCharSequence(Notification.EXTRA_TITLE);

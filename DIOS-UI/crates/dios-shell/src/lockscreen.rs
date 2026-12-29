@@ -35,6 +35,7 @@ pub struct LockscreenState {
     pub pattern_nodes: Vec<u8>,
     pub bouncer_mode: CredentialType,
     pub emergency_notice: bool,
+    pub auth_pending: bool,
     pub bouncer_spring: Spring1D,
     pub doze_spring: Spring1D,
     pub clock_large_spring: Spring1D,
@@ -55,6 +56,7 @@ impl Default for LockscreenState {
             pattern_nodes: Vec::new(),
             bouncer_mode: CredentialType::Pin,
             emergency_notice: false,
+            auth_pending: false,
             bouncer_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
             doze_spring: Spring1D::settled(0.0, M3Spring::StandardSpatialDefault.params()),
             clock_large_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
@@ -547,14 +549,26 @@ fn render_lockscreen_inner(
         render_lockscreen_media_chip(canvas, media_rect, state, scheme, ls_alpha, hits);
     }
 
-    // 6. Centered UDFPS / Lock Circle (`[448,1680][628,1860]` @ 420dpi -> cy=674.3dp, d=68.6dp)
-    let udfps_d = 68.6;
-    let udfps_r = udfps_d * 0.5;
-    let udfps_cx = vp.x + vp.w * 0.5;
-    let udfps_max_y = (vp.y + vp.h - 120.0).max(vp.y + 180.0);
-    let udfps_min_y = (vp.y + 240.0).min(udfps_max_y);
-    let udfps_cy =
-        vp.y + (vp.h * 0.756).clamp(udfps_min_y - vp.y, udfps_max_y - vp.y) + y_shift * 0.25;
+    // 6. Centered UDFPS / Lock Circle (real `SensorLocationInternal` geometry when reported)
+    let (udfps_cx, udfps_cy, udfps_r) =
+        if let Some((cx_n, cy_n, r_dp)) = state.keyguard.udfps_geometry() {
+            let r = r_dp.clamp(22.0, 48.0);
+            (
+                vp.x + vp.w * cx_n.clamp(0.15, 0.85),
+                vp.y + vp.h * cy_n.clamp(0.25, 0.92) + y_shift * 0.25,
+                r,
+            )
+        } else {
+            let r = 68.6 * 0.5;
+            let max_y = (vp.y + vp.h - 120.0).max(vp.y + 180.0);
+            let min_y = (vp.y + 240.0).min(max_y);
+            (
+                vp.x + vp.w * 0.5,
+                vp.y + (vp.h * 0.756).clamp(min_y - vp.y, max_y - vp.y) + y_shift * 0.25,
+                r,
+            )
+        };
+    let udfps_d = udfps_r * 2.0;
     let circle_bg = if is_dark {
         Rgba::from_rgba(38, 29, 21, 228).with_alpha_f32(ls_alpha)
     } else {

@@ -2,17 +2,22 @@
 
 use crate::state::{
     AppEntry, AppVolumeEntry, AudioProState, AudioState, BatteryState, BridgeCommand, BtAudioCodec,
-    BtDeviceEntry, CallLogEntry, CallPhase, CallState, ContactEntry, CredentialType, DeviceMode,
-    DisplayProState, FolderEntry, HomescreenItem, HomescreenItemKind, HwCapabilities,
-    KeyguardState, LauncherSnapshot, MediaSessionState, NetworkState, NotificationItem,
-    NotificationSilo, PowerHardwareState, RecentTaskInfo, RingerMode, ScreenshotRecord,
-    SensorHardwareState, SystemState, TelemetrySnapshot, TouchHardwareState, WifiNetworkEntry,
+    BtDeviceEntry, CallLogEntry, CallPhase, CallState, ContactEntry, CredentialAuthResult,
+    CredentialType, DeviceMode, DisplayProState, FolderEntry, HomescreenItem, HomescreenItemKind,
+    HwCapabilities, KeyguardState, LauncherSnapshot, MediaSessionState, NetworkState,
+    NotificationItem, NotificationSilo, PowerHardwareState, RecentTaskInfo, RingerMode,
+    ScreenshotRecord, SensorHardwareState, SystemState, TelemetrySnapshot, TouchHardwareState,
+    WifiNetworkEntry,
 };
 
 pub trait SystemBackend {
     fn state(&self) -> &SystemState;
     fn send(&mut self, cmd: BridgeCommand);
     fn tick(&mut self, dt_sec: f32);
+    /// Consumes the latest asynchronous credential/biometric auth result, if any.
+    fn take_credential_result(&mut self) -> Option<CredentialAuthResult> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -24,6 +29,7 @@ pub struct MockBackend {
     mock_pin: String,
     mock_pattern: String,
     mock_password: String,
+    pending_credential_result: Option<CredentialAuthResult>,
 }
 
 impl Default for MockBackend {
@@ -41,6 +47,7 @@ impl MockBackend {
             mock_pin: "1234".to_string(),
             mock_pattern: "12369".to_string(),
             mock_password: "dios17".to_string(),
+            pending_credential_result: None,
             state: SystemState {
                 time_label: "2:01".to_string(),
                 date_label: "Fri, Dec 25".to_string(),
@@ -55,6 +62,7 @@ impl MockBackend {
                     emergency_only: false,
                     media_on_lockscreen: true,
                     dozing: false,
+                    ..KeyguardState::default()
                 },
                 brightness: 0.42,
                 flashlight: false,
@@ -124,6 +132,10 @@ impl MockBackend {
                     ringer_mode: RingerMode::Normal,
                     live_caption_enabled: false,
                     volume_overlay_seq: 0,
+                    media_max_steps: 25,
+                    call_max_steps: 7,
+                    ring_max_steps: 7,
+                    alarm_max_steps: 7,
                 },
                 notifications: vec![
                     NotificationItem {
@@ -559,6 +571,10 @@ impl MockBackend {
             ringer_mode: RingerMode::Vibrate,
             live_caption_enabled: false,
             volume_overlay_seq: 0,
+            media_max_steps: 25,
+            call_max_steps: 7,
+            ring_max_steps: 7,
+            alarm_max_steps: 7,
         };
         backend
     }
@@ -621,6 +637,7 @@ impl MockBackend {
             emergency_only: fbe_locked,
             media_on_lockscreen: include_media,
             dozing: false,
+            ..KeyguardState::default()
         };
         backend.state.notifications = if fbe_locked {
             Vec::new()
@@ -972,6 +989,11 @@ impl MockBackend {
 
     fn verify_credential(&mut self, credential_type: CredentialType, secret: &str) {
         if self.state.keyguard.is_locked_out() {
+            self.pending_credential_result = Some(CredentialAuthResult {
+                matched: false,
+                lockout_until_ms: self.state.keyguard.lockout_until_ms,
+                failed_attempts: self.state.keyguard.failed_attempts,
+            });
             return;
         }
         let matched = match credential_type {
@@ -995,12 +1017,21 @@ impl MockBackend {
                 self.lockout_accum_ms = 0.0;
             }
         }
+        self.pending_credential_result = Some(CredentialAuthResult {
+            matched,
+            lockout_until_ms: self.state.keyguard.lockout_until_ms,
+            failed_attempts: self.state.keyguard.failed_attempts,
+        });
     }
 }
 
 impl SystemBackend for MockBackend {
     fn state(&self) -> &SystemState {
         &self.state
+    }
+
+    fn take_credential_result(&mut self) -> Option<CredentialAuthResult> {
+        self.pending_credential_result.take()
     }
 
     fn send(&mut self, cmd: BridgeCommand) {
@@ -1058,8 +1089,8 @@ impl SystemBackend for MockBackend {
             BridgeCommand::SetDnd(on) => {
                 self.state.dnd_enabled = on;
             }
-            BridgeCommand::SetBrightness(v) => {
-                self.state.brightness = v.clamp(0.05, 1.0);
+            BridgeCommand::SetBrightness(v) | BridgeCommand::SetTemporaryBrightness(v) => {
+                self.state.brightness = v.clamp(0.02, 1.0);
             }
             BridgeCommand::SetMediaVolume(v) => {
                 self.state.audio.media_volume = v.clamp(0.0, 1.0);
@@ -1410,8 +1441,23 @@ impl SystemBackend for MockBackend {
                     self.state.locked = false;
                     self.state.keyguard.locked = false;
                     self.state.keyguard.failed_attempts = 0;
+                    self.pending_credential_result = Some(CredentialAuthResult {
+                        matched: true,
+                        lockout_until_ms: 0,
+                        failed_attempts: 0,
+                    });
+                } else {
+                    self.pending_credential_result = Some(CredentialAuthResult {
+                        matched: false,
+                        lockout_until_ms: self.state.keyguard.lockout_until_ms,
+                        failed_attempts: self.state.keyguard.failed_attempts,
+                    });
                 }
             }
+            BridgeCommand::WakeFromAod => {
+                self.state.keyguard.dozing = false;
+            }
+            BridgeCommand::UdfpsPointerDown | BridgeCommand::UdfpsPointerUp => {}
             BridgeCommand::DismissKeyguard => {
                 if self.state.keyguard.credential_type == CredentialType::None {
                     self.state.locked = false;

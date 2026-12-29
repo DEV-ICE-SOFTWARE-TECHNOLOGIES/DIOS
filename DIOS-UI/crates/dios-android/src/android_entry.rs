@@ -39,102 +39,135 @@ pub fn android_main(app: AndroidApp) {
     let mut gpu: Option<GpuState> = None;
     let mut resumed = false;
     let mut running = true;
+    let mut needs_frame = true;
     let mut last_frame = Instant::now();
 
     while running {
-        let timeout = if resumed && gpu.is_some() {
+        let timeout = if resumed && gpu.is_some() && needs_frame {
             Some(std::time::Duration::from_millis(0))
+        } else if resumed && gpu.is_some() {
+            Some(std::time::Duration::from_millis(25))
         } else {
             Some(std::time::Duration::from_millis(50))
         };
 
+        let mut woke_for_event = false;
         app.poll_events(timeout, |event| match event {
-            PollEvent::Main(main_ev) => match main_ev {
-                MainEvent::Resume { .. } => {
-                    resumed = true;
-                    runtime
-                        .backend
-                        .send(dios_ipc::BridgeCommand::SetShellForeground(true));
-                }
-                MainEvent::Pause => {
-                    resumed = false;
-                    runtime
-                        .backend
-                        .send(dios_ipc::BridgeCommand::SetShellForeground(false));
-                }
-                MainEvent::InitWindow { .. } => {
-                    if let Some(window) = app.native_window() {
-                        let width = window.width().max(1) as u32;
-                        let height = window.height().max(1) as u32;
-                        let fallback_dpi =
-                            (Ibm2xGrid::dp_for_resolution(width, height) * 160.0).round() as u32;
-                        let density = app.config().density().unwrap_or(fallback_dpi);
-                        runtime.update_surface_metrics(width, height, density);
+            PollEvent::Main(main_ev) => {
+                woke_for_event = true;
+                match main_ev {
+                    MainEvent::Resume { .. } => {
+                        resumed = true;
+                        last_frame = Instant::now();
+                        runtime
+                            .backend
+                            .send(dios_ipc::BridgeCommand::SetShellForeground(true));
+                    }
+                    MainEvent::Pause => {
+                        resumed = false;
+                        runtime
+                            .backend
+                            .send(dios_ipc::BridgeCommand::SetShellForeground(false));
+                    }
+                    MainEvent::InitWindow { .. } => {
+                        if let Some(window) = app.native_window() {
+                            let width = window.width().max(1) as u32;
+                            let height = window.height().max(1) as u32;
+                            let fallback_dpi = (Ibm2xGrid::dp_for_resolution(width, height) * 160.0)
+                                .round() as u32;
+                            let density = app.config().density().unwrap_or(fallback_dpi);
+                            runtime.update_surface_metrics(width, height, density);
 
-                        match init_gpu(window.ptr().cast(), width, height) {
-                            Ok(mut state) => {
-                                state.renderer.set_scale_factor(runtime.density_scale);
-                                state.renderer.set_target_size(width, height);
-                                state.asset_sync.sync(
-                                    &state.device,
-                                    &state.queue,
-                                    &mut state.renderer,
-                                    &mut runtime.shell,
-                                    runtime.backend.state(),
-                                );
-                                gpu = Some(state);
-                                info!("wgpu surface initialized ({width}x{height} @ {density}dpi)");
-                            }
-                            Err(err) => {
-                                error!("Failed to initialize wgpu surface: {err}");
-                                gpu = None;
+                            match init_gpu(window.ptr().cast(), width, height) {
+                                Ok(mut state) => {
+                                    state.renderer.set_scale_factor(runtime.density_scale);
+                                    state.renderer.set_target_size(width, height);
+                                    state.asset_sync.sync(
+                                        &state.device,
+                                        &state.queue,
+                                        &mut state.renderer,
+                                        &mut runtime.shell,
+                                        runtime.backend.state(),
+                                    );
+                                    gpu = Some(state);
+                                    last_frame = Instant::now();
+                                    info!(
+                                        "wgpu surface initialized ({width}x{height} @ {density}dpi)"
+                                    );
+                                }
+                                Err(err) => {
+                                    error!("Failed to initialize wgpu surface: {err}");
+                                    gpu = None;
+                                }
                             }
                         }
                     }
-                }
-                MainEvent::TerminateWindow { .. } => {
-                    // Drop Surface BEFORE NativeWindow is released by Android.
-                    gpu = None;
-                }
-                MainEvent::WindowResized { .. } | MainEvent::ConfigChanged { .. } => {
-                    if let Some(window) = app.native_window() {
-                        let width = window.width().max(1) as u32;
-                        let height = window.height().max(1) as u32;
-                        let fallback_dpi =
-                            (Ibm2xGrid::dp_for_resolution(width, height) * 160.0).round() as u32;
-                        let density = app.config().density().unwrap_or(fallback_dpi);
-                        runtime.update_surface_metrics(width, height, density);
-                        if let Some(g) = &mut gpu {
-                            g.config.width = width;
-                            g.config.height = height;
-                            g.surface.configure(&g.device, &g.config);
-                            g.renderer.set_scale_factor(runtime.density_scale);
-                            g.renderer.set_target_size(width, height);
+                    MainEvent::TerminateWindow { .. } => {
+                        // Drop Surface BEFORE NativeWindow is released by Android.
+                        gpu = None;
+                    }
+                    MainEvent::WindowResized { .. } | MainEvent::ConfigChanged { .. } => {
+                        if let Some(window) = app.native_window() {
+                            let width = window.width().max(1) as u32;
+                            let height = window.height().max(1) as u32;
+                            let fallback_dpi = (Ibm2xGrid::dp_for_resolution(width, height) * 160.0)
+                                .round() as u32;
+                            let density = app.config().density().unwrap_or(fallback_dpi);
+                            runtime.update_surface_metrics(width, height, density);
+                            if let Some(g) = &mut gpu {
+                                g.config.width = width;
+                                g.config.height = height;
+                                g.surface.configure(&g.device, &g.config);
+                                g.renderer.set_scale_factor(runtime.density_scale);
+                                g.renderer.set_target_size(width, height);
+                            }
                         }
                     }
+                    MainEvent::Destroy => {
+                        runtime
+                            .backend
+                            .send(dios_ipc::BridgeCommand::SetShellForeground(false));
+                        gpu = None;
+                        running = false;
+                    }
+                    _ => {}
                 }
-                MainEvent::Destroy => {
-                    runtime
-                        .backend
-                        .send(dios_ipc::BridgeCommand::SetShellForeground(false));
-                    gpu = None;
-                    running = false;
-                }
-                _ => {}
-            },
-            PollEvent::Wake => {}
+            }
+            PollEvent::Wake => {
+                woke_for_event = true;
+            }
             _ => {}
         });
 
         // Drain Android touch and key events
         if let Ok(mut iter) = app.input_events_iter() {
-            while iter.next(|event| handle_input_event(event, &mut runtime)) {}
+            while iter.next(|event| {
+                woke_for_event = true;
+                handle_input_event(event, &mut runtime)
+            }) {}
         }
 
-        // Render frame
+        // Render frame when active, animating, or woken by input/IPC events
         if resumed && let Some(g) = &mut gpu {
+            let had_ipc_events = runtime.backend.had_events_last_tick();
+            if woke_for_event && !needs_frame {
+                // Reset frame clock on wake from idle so `dt` never jumps to 50ms.
+                last_frame = Instant::now();
+            }
+            if !needs_frame && !woke_for_event && !runtime.shell.has_active_animations() {
+                runtime.backend.tick(0.025);
+                if !runtime.backend.had_events_last_tick() && !had_ipc_events {
+                    continue;
+                }
+                last_frame = Instant::now();
+            }
             let now = Instant::now();
-            let dt = (now - last_frame).as_secs_f32().clamp(0.001, 0.05);
+            let raw_dt = (now - last_frame).as_secs_f32();
+            let dt = if !needs_frame {
+                (1.0 / 120.0_f32).clamp(0.001, 0.05)
+            } else {
+                raw_dt.clamp(0.001, 0.05)
+            };
             last_frame = now;
             runtime.shell.fps = runtime.shell.fps * 0.9 + (1.0 / dt) * 0.1;
             runtime.tick_socket_and_render(dt);
@@ -176,6 +209,8 @@ pub fn android_main(app: AndroidApp) {
                     warn!("wgpu surface acquire returned Other");
                 }
             }
+            needs_frame =
+                runtime.shell.has_active_animations() || runtime.backend.had_events_last_tick();
         }
     }
 }
@@ -295,7 +330,7 @@ fn init_gpu(
         present_mode: wgpu::PresentMode::AutoVsync,
         alpha_mode,
         view_formats: vec![],
-        desired_maximum_frame_latency: 2,
+        desired_maximum_frame_latency: 1,
     };
     surface.configure(&device, &config);
 

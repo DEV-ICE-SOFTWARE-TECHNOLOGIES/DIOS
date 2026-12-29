@@ -16,6 +16,7 @@ public final class DIOSBridgeProtocolTest {
         testParseBridgeCommands();
         testEncodeBridgeEvents();
         testAuradProtocolV2EnvelopeAndParsing();
+        testP72KeyguardAndSliderProtocol();
 
         if (args.length == 2 && "--emit-state-frame".equals(args[0])) {
             byte[] frame = DIOSBridgeProtocol.encodeFrame(
@@ -349,6 +350,38 @@ public final class DIOSBridgeProtocolTest {
 
         String errResp = "{\"protocol_version\":2,\"request_id\":42,\"payload\":{\"status\":\"err\",\"code\":\"EACCES\",\"message\":\"denied\",\"recoverable\":false}}";
         assertTrue(DIOSBridgeProtocol.extractAuradOkData(errResp) == null, "aurad err must return null");
+    }
+
+    private static void testP72KeyguardAndSliderProtocol() throws IOException {
+        DIOSBridgeProtocol.ParsedCommand tempBr =
+                DIOSBridgeProtocol.parseCommand("{\"SetTemporaryBrightness\":0.55}");
+        assertTrue("SetTemporaryBrightness".equals(tempBr.name)
+                && Math.abs(tempBr.numberArg - 0.55) < 1e-6, "SetTemporaryBrightness");
+        assertTrue("WakeFromAod".equals(DIOSBridgeProtocol.parseCommand("\"WakeFromAod\"").name), "WakeFromAod");
+        assertTrue("UdfpsPointerDown".equals(DIOSBridgeProtocol.parseCommand("\"UdfpsPointerDown\"").name), "UdfpsPointerDown");
+        assertTrue("UdfpsPointerUp".equals(DIOSBridgeProtocol.parseCommand("\"UdfpsPointerUp\"").name), "UdfpsPointerUp");
+
+        String credEvt = DIOSBridgeProtocol.encodeCredentialResultEvent(false, 15000L, 5);
+        assertTrue(credEvt.contains("\"CredentialResult\""), "CredentialResult tag");
+        assertTrue(credEvt.contains("\"matched\":false"), "CredentialResult matched");
+        assertTrue(credEvt.contains("\"lockout_until_ms\":15000"), "CredentialResult lockout");
+        assertTrue(credEvt.contains("\"failed_attempts\":5"), "CredentialResult failed");
+
+        DIOSBridgeProtocol.StateSnapshot s = sampleState();
+        s.mediaMaxSteps = 25;
+        s.callMaxSteps = 7;
+        s.ringMaxSteps = 7;
+        s.alarmMaxSteps = 7;
+        s.keyguard.occluded = true;
+        s.keyguard.udfpsCenterXBp = 5000;
+        s.keyguard.udfpsCenterYBp = 7500;
+        s.keyguard.udfpsRadiusX100Dp = 3400;
+        s.keyguard.udfpsUltrasonic = true;
+        String sync = DIOSBridgeProtocol.encodeStateSyncEvent(s);
+        assertTrue(sync.contains("\"media_max_steps\":25"), "media_max_steps");
+        assertTrue(sync.contains("\"occluded\":true"), "keyguard occluded");
+        assertTrue(sync.contains("\"udfps_center_y_bp\":7500"), "udfps_center_y_bp");
+        assertTrue(sync.contains("\"udfps_ultrasonic\":true"), "udfps_ultrasonic");
     }
 
     private static void assertTrue(boolean cond, String msg) {

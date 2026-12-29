@@ -30,6 +30,8 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Executes inbound {@code BridgeCommand}s against real Android system APIs
@@ -41,16 +43,83 @@ public final class DIOSCommandExecutor {
     private final Context context;
     private final DIOSStateCollector collector;
     private final ExecutorService sonicExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService sliderExecutor = Executors.newSingleThreadExecutor();
+    private final AtomicBoolean sliderFlushScheduled = new AtomicBoolean(false);
+    private final AtomicReference<Float> pendingTempBrightness = new AtomicReference<>(null);
+    private final AtomicReference<Float> pendingCommitBrightness = new AtomicReference<>(null);
+    private final AtomicReference<Float> pendingMediaVol = new AtomicReference<>(null);
+    private final AtomicReference<Float> pendingRingVol = new AtomicReference<>(null);
+    private final AtomicReference<Float> pendingNotifVol = new AtomicReference<>(null);
+    private final AtomicReference<Float> pendingAlarmVol = new AtomicReference<>(null);
+    private final AtomicReference<Float> pendingCallVol = new AtomicReference<>(null);
 
     public DIOSCommandExecutor(Context context, DIOSStateCollector collector) {
         this.context = context.getApplicationContext();
         this.collector = collector;
     }
 
+    private void enqueueSliderFlush(DIOSBridgeHub hub) {
+        if (!sliderFlushScheduled.compareAndSet(false, true)) {
+            return;
+        }
+        sliderExecutor.execute(() -> {
+            try {
+                while (true) {
+                    Float tempBr = pendingTempBrightness.getAndSet(null);
+                    Float commitBr = pendingCommitBrightness.getAndSet(null);
+                    Float mVol = pendingMediaVol.getAndSet(null);
+                    Float rVol = pendingRingVol.getAndSet(null);
+                    Float nVol = pendingNotifVol.getAndSet(null);
+                    Float aVol = pendingAlarmVol.getAndSet(null);
+                    Float cVol = pendingCallVol.getAndSet(null);
+                    if (tempBr == null && commitBr == null && mVol == null && rVol == null
+                            && nVol == null && aVol == null && cVol == null) {
+                        break;
+                    }
+                    if (tempBr != null && commitBr == null) {
+                        DIOSPlatformHooks.get().setTemporaryBrightness(context, tempBr);
+                    }
+                    if (commitBr != null) {
+                        setBrightness(commitBr);
+                    }
+                    if (mVol != null) {
+                        hub.suppressVolumeBroadcastForSlider(800L);
+                        setStreamVolume(AudioManager.STREAM_MUSIC, mVol);
+                    }
+                    if (rVol != null) {
+                        hub.suppressVolumeBroadcastForSlider(800L);
+                        setStreamVolume(AudioManager.STREAM_RING, rVol);
+                    }
+                    if (nVol != null) {
+                        hub.suppressVolumeBroadcastForSlider(800L);
+                        setStreamVolume(AudioManager.STREAM_NOTIFICATION, nVol);
+                    }
+                    if (aVol != null) {
+                        hub.suppressVolumeBroadcastForSlider(800L);
+                        setStreamVolume(AudioManager.STREAM_ALARM, aVol);
+                    }
+                    if (cVol != null) {
+                        hub.suppressVolumeBroadcastForSlider(800L);
+                        setStreamVolume(AudioManager.STREAM_VOICE_CALL, cVol);
+                    }
+                }
+            } finally {
+                sliderFlushScheduled.set(false);
+                if (pendingTempBrightness.get() != null || pendingCommitBrightness.get() != null
+                        || pendingMediaVol.get() != null || pendingRingVol.get() != null
+                        || pendingNotifVol.get() != null || pendingAlarmVol.get() != null
+                        || pendingCallVol.get() != null) {
+                    enqueueSliderFlush(hub);
+                }
+            }
+        });
+    }
+
     public void execute(DIOSBridgeProtocol.ParsedCommand cmd, DIOSBridgeHub hub) {
         switch (cmd.name) {
             case "TriggerSonic",
                     "SetBrightness",
+                    "SetTemporaryBrightness",
                     "SetMediaVolume",
                     "SetRingVolume",
                     "SetNotificationVolume",
@@ -83,13 +152,35 @@ public final class DIOSCommandExecutor {
             case "SetTorchLevel" -> setTorchLevel((float) cmd.numberArg);
             case "SetAutoRotate" -> setAutoRotate(cmd.boolArg);
             case "SetDnd" -> setDnd(cmd.boolArg);
-            case "SetBrightness" -> setBrightness((float) cmd.numberArg);
-            case "SetMediaVolume" -> setStreamVolume(AudioManager.STREAM_MUSIC, (float) cmd.numberArg);
-            case "SetRingVolume" -> setStreamVolume(AudioManager.STREAM_RING, (float) cmd.numberArg);
-            case "SetNotificationVolume" ->
-                    setStreamVolume(AudioManager.STREAM_NOTIFICATION, (float) cmd.numberArg);
-            case "SetAlarmVolume" -> setStreamVolume(AudioManager.STREAM_ALARM, (float) cmd.numberArg);
-            case "SetCallVolume" -> setStreamVolume(AudioManager.STREAM_VOICE_CALL, (float) cmd.numberArg);
+            case "SetTemporaryBrightness" -> {
+                pendingTempBrightness.set((float) cmd.numberArg);
+                enqueueSliderFlush(hub);
+            }
+            case "SetBrightness" -> {
+                pendingTempBrightness.set(null);
+                pendingCommitBrightness.set((float) cmd.numberArg);
+                enqueueSliderFlush(hub);
+            }
+            case "SetMediaVolume" -> {
+                pendingMediaVol.set((float) cmd.numberArg);
+                enqueueSliderFlush(hub);
+            }
+            case "SetRingVolume" -> {
+                pendingRingVol.set((float) cmd.numberArg);
+                enqueueSliderFlush(hub);
+            }
+            case "SetNotificationVolume" -> {
+                pendingNotifVol.set((float) cmd.numberArg);
+                enqueueSliderFlush(hub);
+            }
+            case "SetAlarmVolume" -> {
+                pendingAlarmVol.set((float) cmd.numberArg);
+                enqueueSliderFlush(hub);
+            }
+            case "SetCallVolume" -> {
+                pendingCallVol.set((float) cmd.numberArg);
+                enqueueSliderFlush(hub);
+            }
             case "SetRingerMode" -> setRingerMode(cmd.strArg);
             case "SetLiveCaption" -> collector.liveCaptionEnabled = cmd.boolArg;
             case "PowerOff" -> {
@@ -448,6 +539,9 @@ public final class DIOSCommandExecutor {
             case "RequestBiometricPrompt", "TriggerBiometric", "UnlockWithBiometric" ->
                     hub.requestBiometricUnlock();
             case "DismissKeyguard", "Unlock" -> hub.dismissKeyguard();
+            case "WakeFromAod" -> hub.wakeFromAod();
+            case "UdfpsPointerDown" -> hub.onUdfpsPointerDown();
+            case "UdfpsPointerUp" -> hub.onUdfpsPointerUp();
             case "NotifyKeyguardShown" -> hub.notifyKeyguardShown(cmd.boolArg);
             case "SetShellForeground" -> hub.setShellForeground(cmd.boolArg);
             case "Lock", "LockDevice" -> hub.requestLock();
@@ -457,14 +551,23 @@ public final class DIOSCommandExecutor {
         switch (cmd.name) {
             case "TriggerSonic",
                     "SetBrightness",
+                    "SetTemporaryBrightness",
                     "SetMediaVolume",
                     "SetRingVolume",
                     "SetNotificationVolume",
                     "SetAlarmVolume",
                     "SetCallVolume",
                     "SetTorchLevel",
-                    "SetAppVolume" -> {
-                // High-frequency live controls rely on optimistic local drag state;
+                    "SetAppVolume",
+                    "UdfpsPointerDown",
+                    "UdfpsPointerUp",
+                    "VerifyCredential",
+                    "VerifyPin",
+                    "UnlockWithPin",
+                    "RequestBiometricPrompt",
+                    "TriggerBiometric",
+                    "UnlockWithBiometric" -> {
+                // High-frequency live controls and async auth commands emit targeted events;
                 // skip synchronous full StateCollector.collect() ping-pong.
             }
             default -> hub.pushStateSync();

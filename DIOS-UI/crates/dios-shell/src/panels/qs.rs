@@ -844,54 +844,67 @@ fn render_m3e_brightness_slider(
 
     let total_gap = thumb_w + gap * 2.0;
     let usable = (rect.w - total_gap).max(20.0);
-    let fill_w = (usable * v).clamp(16.0, usable - 16.0);
+    let fill_w = (usable * v).clamp(0.0, usable);
     let thumb_x = rect.x + fill_w + gap;
     let track_x = thumb_x + thumb_w + gap;
-    let track_w = (rect.x + rect.w - track_x).max(16.0);
+    let track_w = (rect.x + rect.w - track_x).max(0.0);
 
     // Left active fill track (12dp outer, 2dp inner)
-    canvas.fill_rounded_rect(
-        Rect::new(rect.x, track_y, fill_w, track_h),
-        [outer_r, inner_r, inner_r, outer_r],
-        sp.slider_fill,
-    );
+    if fill_w > 0.5 {
+        canvas.fill_rounded_rect(
+            Rect::new(rect.x, track_y, fill_w, track_h),
+            [outer_r, inner_r, inner_r, outer_r],
+            sp.slider_fill,
+        );
+    }
     // Vertical M3E thumb bar (4×52dp)
     canvas.fill_pill(
         Rect::new(thumb_x, thumb_y, thumb_w, thumb_h),
         sp.slider_fill,
     );
     // Right inactive track (2dp inner, 12dp outer)
-    canvas.fill_rounded_rect(
-        Rect::new(track_x, track_y, track_w, track_h),
-        [inner_r, outer_r, outer_r, inner_r],
-        sp.slider_track,
-    );
+    if track_w > 0.5 {
+        canvas.fill_rounded_rect(
+            Rect::new(track_x, track_y, track_w, track_h),
+            [inner_r, outer_r, outer_r, inner_r],
+            sp.slider_track,
+        );
+    }
 
-    // 28dp BrightnessAuto icon flips smoothly between active fill end and inactive track start
+    // 3-tier brightness icon placed at `inactiveTrackEnd` when space permits,
+    // otherwise inside `activeTrackEnd`.
     let isz = QsGeometry::BRIGHTNESS_ICON_DP;
     let icon_pad = 6.0;
     let icon_y = track_y + (track_h - isz) * 0.5;
-    let want_inside = if fill_w >= 40.0 { 1.0 } else { 0.0 };
+    let icon = if v <= 0.20 {
+        CarbonIcon::BrightnessLow
+    } else if v >= 0.80 {
+        CarbonIcon::BrightnessFull
+    } else {
+        CarbonIcon::BrightnessAuto
+    };
+    let prefer_inactive = track_w >= isz + 12.0;
+    let want_inside = if prefer_inactive { 0.0 } else { 1.0 };
     let flip_t = if (panels.brightness_icon_flip_spring.target - want_inside).abs() > 0.01 {
         want_inside
     } else {
         panels.brightness_icon_flip_spring.value.clamp(0.0, 1.0)
     };
-    if flip_t > 0.02 && fill_w >= 34.0 {
+    if flip_t > 0.02 && fill_w >= isz + icon_pad {
         draw_icon(
             canvas,
-            CarbonIcon::BrightnessAuto,
+            icon,
             rect.x + fill_w - isz - icon_pad,
             icon_y,
             isz,
             sp.tile_active_fg.with_alpha_f32(flip_t),
         );
     }
-    if 1.0 - flip_t > 0.02 {
+    if 1.0 - flip_t > 0.02 && track_w >= isz + icon_pad {
         draw_icon(
             canvas,
-            CarbonIcon::BrightnessAuto,
-            track_x + icon_pad,
+            icon,
+            rect.x + rect.w - isz - icon_pad,
             icon_y,
             isz,
             sp.text_primary.with_alpha_f32(1.0 - flip_t),

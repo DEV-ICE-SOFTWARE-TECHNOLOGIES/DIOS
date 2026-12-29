@@ -45,6 +45,9 @@ public final class DIOSBridgeService extends Service {
             if (Intent.ACTION_USER_UNLOCKED.equals(action)) {
                 broadcastExecutor.execute(() -> hub.onUserUnlocked());
             } else if ("android.media.VOLUME_CHANGED_ACTION".equals(action)) {
+                if (hub.isVolumeBroadcastSuppressed()) {
+                    return;
+                }
                 int cur = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", -1);
                 int prev = intent.getIntExtra("android.media.EXTRA_PREV_VOLUME_STREAM_VALUE", -1);
                 if (cur >= 0 && prev >= 0 && cur != prev) {

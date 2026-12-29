@@ -196,10 +196,44 @@ public final class DIOSStateCollector {
         collectAudio(s);
         collectApps(s);
 
-        // FBE guard: never expose CE-only contacts, call log, notifications, or media while locked.
+        // FBE guard + Lockscreen notification redaction (VISIBILITY_SECRET / VISIBILITY_PRIVATE).
         if (s.keyguard.storageUnlocked) {
             collectContactsAndCalls(s);
-            s.notifications.addAll(notifications);
+            if (s.keyguard.locked && !"None".equals(s.keyguard.credentialType)) {
+                boolean showOnLock = android.provider.Settings.Secure.getInt(
+                        context.getContentResolver(),
+                        "lock_screen_show_notifications",
+                        1) != 0;
+                boolean allowPrivate = android.provider.Settings.Secure.getInt(
+                        context.getContentResolver(),
+                        "lock_screen_allow_private_notifications",
+                        1) != 0;
+                if (showOnLock) {
+                    for (DIOSBridgeProtocol.NotificationRecord raw : notifications) {
+                        if (raw.visibility == android.app.Notification.VISIBILITY_SECRET) {
+                            continue;
+                        }
+                        if (!allowPrivate && raw.visibility == android.app.Notification.VISIBILITY_PRIVATE) {
+                            DIOSBridgeProtocol.NotificationRecord redacted = new DIOSBridgeProtocol.NotificationRecord();
+                            redacted.id = raw.id;
+                            redacted.appName = raw.appName;
+                            redacted.title = raw.publicTitle != null ? raw.publicTitle : raw.appName;
+                            redacted.body = raw.publicBody != null ? raw.publicBody : "Sensitive notification content hidden";
+                            redacted.timestamp = raw.timestamp;
+                            redacted.silo = raw.silo;
+                            redacted.groupKey = raw.groupKey;
+                            redacted.ongoing = raw.ongoing;
+                            redacted.category = raw.category;
+                            redacted.visibility = raw.visibility;
+                            s.notifications.add(redacted);
+                        } else {
+                            s.notifications.add(raw);
+                        }
+                    }
+                }
+            } else {
+                s.notifications.addAll(notifications);
+            }
         }
         s.recentApps.addAll(recentApps);
         collectLauncherMetadata(s, recentApps);
@@ -498,18 +532,22 @@ public final class DIOSStateCollector {
                 int maxMusic = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
                 int curMusic = am.getStreamVolume(AudioManager.STREAM_MUSIC);
                 s.mediaVolume = curMusic / (float) maxMusic;
+                s.mediaMaxSteps = maxMusic;
                 int maxCall = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL));
                 int curCall = am.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
                 s.callVolume = curCall / (float) maxCall;
+                s.callMaxSteps = maxCall;
                 int maxRing = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_RING));
                 int curRing = am.getStreamVolume(AudioManager.STREAM_RING);
                 s.ringVolume = curRing / (float) maxRing;
+                s.ringMaxSteps = maxRing;
                 int maxNotif = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_NOTIFICATION));
                 int curNotif = am.getStreamVolume(AudioManager.STREAM_NOTIFICATION);
                 s.notificationVolume = curNotif / (float) maxNotif;
                 int maxAlarm = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_ALARM));
                 int curAlarm = am.getStreamVolume(AudioManager.STREAM_ALARM);
                 s.alarmVolume = curAlarm / (float) maxAlarm;
+                s.alarmMaxSteps = maxAlarm;
                 s.ringerMode = switch (am.getRingerMode()) {
                     case AudioManager.RINGER_MODE_VIBRATE -> "Vibrate";
                     case AudioManager.RINGER_MODE_SILENT -> "Silent";

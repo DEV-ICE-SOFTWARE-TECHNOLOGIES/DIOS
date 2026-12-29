@@ -637,23 +637,13 @@ fn render_weather_widget(
         );
         canvas.fill_rounded_rect(pill, [pill_h * 0.5; 4], scheme.primary);
         let content_x = pill.x + (pill.w - 72.0) * 0.5;
-        let r_cx = content_x + 7.0;
-        let r_cy = pill.y + pill.h * 0.5;
-        let r_rad = 6.2;
-        canvas.stroke_circle(r_cx, r_cy, r_rad, 1.7, scheme.on_primary);
-        // Clean open gap + arrowhead matching Material 3 Refresh icon
-        canvas.fill_rect(
-            Rect::new(r_cx + 1.5, r_cy - r_rad - 2.0, r_rad + 2.0, r_rad + 1.0),
-            scheme.primary,
-        );
-        canvas.stroke_polyline(
-            &[
-                (r_cx + 1.5, r_cy - r_rad - 1.5),
-                (r_cx + 5.2, r_cy - 1.2),
-                (r_cx + 1.0, r_cy - 1.2),
-            ],
-            false,
-            1.6,
+        let r_sz = 16.0;
+        draw_icon(
+            canvas,
+            CarbonIcon::Refresh,
+            content_x,
+            pill.y + (pill.h - r_sz) * 0.5,
+            r_sz,
             scheme.on_primary,
         );
         canvas.draw_text(

@@ -71,6 +71,9 @@ pub enum CarbonIcon {
     History,
     NotifSettings,
     BrightnessAuto,
+    BrightnessLow,
+    BrightnessFull,
+    ChargingBolt,
     ChevronUp,
     BluetoothOff,
     MobileData,
@@ -890,6 +893,23 @@ pub fn draw_icon(canvas: &mut Canvas, icon: CarbonIcon, x: f32, y: f32, size: f3
             canvas.stroke_circle(tx(12.0), ty(12.0), 8.6 * s, sw, color);
             canvas.fill_circle(tx(12.0), ty(7.8), 1.2 * s, color);
             line(canvas, 12.0, 11.2, 12.0, 16.6);
+        }
+        CarbonIcon::ChargingBolt => {
+            poly(
+                canvas,
+                &[
+                    (13.0, 3.0),
+                    (6.5, 13.0),
+                    (11.8, 13.0),
+                    (10.5, 21.0),
+                    (17.5, 11.0),
+                    (12.2, 11.0),
+                ],
+                true,
+            );
+        }
+        CarbonIcon::BrightnessLow | CarbonIcon::BrightnessFull => {
+            canvas.stroke_circle(tx(12.0), ty(12.0), 5.0 * s, sw, color);
         }
     }
 }

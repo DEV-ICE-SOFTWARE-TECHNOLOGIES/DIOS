@@ -625,4 +625,49 @@ mod tests {
         let p3 = parse_svg_path("M4,12a8,8 0 1116,0 8,8 0 11-16,0Z");
         assert!(p3.is_some());
     }
+
+    #[test]
+    fn shield_differs_from_lock_and_all_p72_icons_indexed() {
+        let lock_idx = vector_icon_index(CarbonIcon::Lock).expect("Lock indexed");
+        let shield_idx = vector_icon_index(CarbonIcon::Shield).expect("Shield indexed");
+        assert_ne!(
+            AOSP_VECTOR_ICONS[lock_idx].1.paths[0].d, AOSP_VECTOR_ICONS[shield_idx].1.paths[0].d,
+            "Shield must not duplicate Lock padlock pathData"
+        );
+        for icon in [
+            CarbonIcon::Fingerprint,
+            CarbonIcon::Camera,
+            CarbonIcon::ChargingBolt,
+            CarbonIcon::BrightnessLow,
+            CarbonIcon::BrightnessFull,
+            CarbonIcon::BluetoothOff,
+            CarbonIcon::MobileData,
+            CarbonIcon::Nfc,
+            CarbonIcon::Usb,
+            CarbonIcon::Play,
+            CarbonIcon::Pause,
+            CarbonIcon::SkipNext,
+            CarbonIcon::SkipPrev,
+            CarbonIcon::QuickShare,
+            CarbonIcon::Moon,
+            CarbonIcon::Trash,
+            CarbonIcon::Share,
+            CarbonIcon::History,
+            CarbonIcon::NotifSettings,
+            CarbonIcon::EditGrid,
+            CarbonIcon::Display,
+            CarbonIcon::ChevronUp,
+            CarbonIcon::Checkmark,
+            CarbonIcon::CaptureMore,
+            CarbonIcon::Mic,
+            CarbonIcon::LocationOff,
+            CarbonIcon::Recents,
+            CarbonIcon::TextSelect,
+        ] {
+            assert!(
+                vector_icon_index(icon).is_some(),
+                "expected {icon:?} in AOSP vector atlas"
+            );
+        }
+    }
 }

@@ -218,6 +218,20 @@ public class DIOSPlatformHooks {
         return -1.0f;
     }
 
+    public boolean setTemporaryBrightness(Context ctx, float value) {
+        try {
+            DisplayManager dm = ctx.getSystemService(DisplayManager.class);
+            if (dm != null) {
+                DisplayManager.class
+                        .getMethod("setTemporaryBrightness", int.class, float.class)
+                        .invoke(dm, Display.DEFAULT_DISPLAY, Math.max(0.02f, Math.min(1.0f, value)));
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
     public boolean setBrightness(Context ctx, float value) {
         try {
             int raw = Math.max(8, Math.min(255, Math.round(value * 255.0f)));

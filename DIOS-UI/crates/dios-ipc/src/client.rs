@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use crate::backend::SystemBackend;
 use crate::protocol::{IpcError, MAX_FRAME_BYTES, decode_frame, encode_frame};
-use crate::state::{BridgeCommand, BridgeEvent, SystemState};
+use crate::state::{BridgeCommand, BridgeEvent, CredentialAuthResult, SystemState};
 
 /// Default Linux/Android abstract Unix socket name hosted by `DIOSBridgeServer`.
 pub const DEFAULT_ABSTRACT_SOCKET: &str = "dios_bridge_v1";
@@ -70,6 +70,7 @@ pub struct SocketBackend {
     state: SystemState,
     connected: Arc<AtomicBool>,
     pending_ime_visibility: Option<bool>,
+    pending_credential_result: Option<CredentialAuthResult>,
     had_events_last_tick: bool,
     cmd_tx: mpsc::Sender<BridgeCommand>,
     event_rx: mpsc::Receiver<BridgeEvent>,
@@ -112,6 +113,7 @@ impl SocketBackend {
             state: SystemState::offline_default(),
             connected,
             pending_ime_visibility: None,
+            pending_credential_result: None,
             had_events_last_tick: false,
             cmd_tx,
             event_rx,
@@ -155,12 +157,27 @@ impl SocketBackend {
             BridgeCommand::SetDnd(on) => {
                 self.state.dnd_enabled = *on;
             }
-            BridgeCommand::SetBrightness(v) => {
+            BridgeCommand::SetBrightness(v) | BridgeCommand::SetTemporaryBrightness(v) => {
                 self.state.brightness = v.clamp(0.02, 1.0);
             }
             BridgeCommand::SetMediaVolume(v) => {
                 self.state.audio.media_volume = v.clamp(0.0, 1.0);
                 self.state.audio.muted = self.state.audio.media_volume <= 0.001;
+            }
+            BridgeCommand::SetCallVolume(v) => {
+                self.state.audio.call_volume = v.clamp(0.0, 1.0);
+            }
+            BridgeCommand::SetRingVolume(v) => {
+                self.state.audio.ring_volume = v.clamp(0.0, 1.0);
+            }
+            BridgeCommand::SetAlarmVolume(v) => {
+                self.state.audio.alarm_volume = v.clamp(0.0, 1.0);
+            }
+            BridgeCommand::SetTorchLevel(v) => {
+                self.state.torch_level = v.clamp(0.01, 1.0);
+            }
+            BridgeCommand::WakeFromAod => {
+                self.state.keyguard.dozing = false;
             }
             BridgeCommand::DismissNotification(id) => {
                 self.state.notifications.retain(|n| n.id != *id);
@@ -192,7 +209,16 @@ impl SystemBackend for SocketBackend {
         let _ = self.cmd_tx.send(cmd);
     }
 
-    fn tick(&mut self, _dt_sec: f32) {
+    fn take_credential_result(&mut self) -> Option<CredentialAuthResult> {
+        self.pending_credential_result.take()
+    }
+
+    fn tick(&mut self, dt_sec: f32) {
+        if self.state.keyguard.lockout_until_ms > 0 {
+            let dec_ms = (dt_sec.max(0.0) * 1000.0).round() as u64;
+            self.state.keyguard.lockout_until_ms =
+                self.state.keyguard.lockout_until_ms.saturating_sub(dec_ms);
+        }
         let mut received = false;
         while let Ok(event) = self.event_rx.try_recv() {
             received = true;
@@ -212,6 +238,15 @@ impl SystemBackend for SocketBackend {
                 }
                 BridgeEvent::ImeVisibilityChanged(visible) => {
                     self.pending_ime_visibility = Some(visible);
+                }
+                BridgeEvent::CredentialResult(res) => {
+                    self.state.keyguard.lockout_until_ms = res.lockout_until_ms;
+                    self.state.keyguard.failed_attempts = res.failed_attempts;
+                    if res.matched {
+                        self.state.locked = false;
+                        self.state.keyguard.locked = false;
+                    }
+                    self.pending_credential_result = Some(res);
                 }
             }
         }
@@ -285,6 +320,7 @@ fn pump_connection(
 ) {
     let mut rx_buf: Vec<u8> = Vec::with_capacity(8192);
     let mut scratch = [0u8; 4096];
+    let mut idle_loops: u32 = 0;
 
     while !shutdown.load(Ordering::Relaxed) {
         let mut did_work = false;
@@ -330,8 +366,12 @@ fn pump_connection(
             }
         }
 
-        if !did_work {
-            thread::sleep(Duration::from_millis(4));
+        if did_work {
+            idle_loops = 0;
+        } else {
+            idle_loops = idle_loops.saturating_add(1);
+            let sleep_ms = if idle_loops <= 20 { 1 } else { 4 };
+            thread::sleep(Duration::from_millis(sleep_ms));
         }
     }
 }

@@ -121,7 +121,6 @@ impl VolumeOverlayState {
         self.dragging_stream.is_some()
             || !self.open_spring.is_settled()
             || !self.mixer_spring.is_settled()
-            || (self.visible && !self.mixer_open && self.ttl_sec > 0.0)
     }
 
     pub fn tick(&mut self, dt_sec: f32, mode: MotionMode) {
@@ -238,7 +237,7 @@ impl ScreenshotHudState {
     }
 
     pub fn has_active_animations(&self) -> bool {
-        !self.open_spring.is_settled() || (self.visible && self.ttl_sec > 0.0)
+        !self.open_spring.is_settled()
     }
 
     pub fn tick(&mut self, dt_sec: f32, mode: MotionMode) {

@@ -105,6 +105,21 @@ public final class DIOSPlatformController extends DIOSPlatformHooks {
     }
 
     @Override
+    public boolean setTemporaryBrightness(Context ctx, float value) {
+        float clamped = Math.max(0.02f, Math.min(1.0f, value));
+        try {
+            DisplayManager dm = ctx.getSystemService(DisplayManager.class);
+            if (dm != null) {
+                dm.setTemporaryBrightness(Display.DEFAULT_DISPLAY, clamped);
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.d(TAG, "setTemporaryBrightness failed: " + t.getMessage());
+        }
+        return false;
+    }
+
+    @Override
     public boolean setBrightness(Context ctx, float value) {
         float clamped = Math.max(0.02f, Math.min(1.0f, value));
         try {

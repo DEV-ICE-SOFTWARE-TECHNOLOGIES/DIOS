@@ -87,6 +87,14 @@ fn default_alarm_volume() -> f32 {
     0.80
 }
 
+fn default_media_max_steps() -> u32 {
+    15
+}
+
+fn default_stream_max_steps() -> u32 {
+    7
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioState {
     pub media_volume: f32,
@@ -104,6 +112,14 @@ pub struct AudioState {
     pub live_caption_enabled: bool,
     #[serde(default)]
     pub volume_overlay_seq: u64,
+    #[serde(default = "default_media_max_steps")]
+    pub media_max_steps: u32,
+    #[serde(default = "default_stream_max_steps")]
+    pub call_max_steps: u32,
+    #[serde(default = "default_stream_max_steps")]
+    pub ring_max_steps: u32,
+    #[serde(default = "default_stream_max_steps")]
+    pub alarm_max_steps: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -692,6 +708,13 @@ pub enum CredentialType {
     Password,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CredentialAuthResult {
+    pub matched: bool,
+    pub lockout_until_ms: u64,
+    pub failed_attempts: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KeyguardState {
@@ -706,6 +729,15 @@ pub struct KeyguardState {
     pub emergency_only: bool,
     pub media_on_lockscreen: bool,
     pub dozing: bool,
+    pub occluded: bool,
+    /// Normalized UDFPS sensor center X scaled by 10000 (`0` = fallback).
+    pub udfps_center_x_bp: u32,
+    /// Normalized UDFPS sensor center Y scaled by 10000 (`0` = fallback).
+    pub udfps_center_y_bp: u32,
+    /// Sensor radius in dp scaled by 100 (`0` = fallback).
+    pub udfps_radius_x100_dp: u32,
+    /// True for ultrasonic UDFPS (e.g. `myron`), false for optical (e.g. `cheetah`).
+    pub udfps_ultrasonic: bool,
 }
 
 impl Default for KeyguardState {
@@ -720,6 +752,27 @@ impl Default for KeyguardState {
             emergency_only: false,
             media_on_lockscreen: true,
             dozing: false,
+            occluded: false,
+            udfps_center_x_bp: 0,
+            udfps_center_y_bp: 0,
+            udfps_radius_x100_dp: 0,
+            udfps_ultrasonic: false,
+        }
+    }
+}
+
+impl KeyguardState {
+    /// Returns `(center_x_norm, center_y_norm, radius_dp)` if hardware UDFPS coordinates are known.
+    pub fn udfps_geometry(&self) -> Option<(f32, f32, f32)> {
+        if self.udfps_center_x_bp > 0 && self.udfps_center_y_bp > 0 && self.udfps_radius_x100_dp > 0
+        {
+            Some((
+                self.udfps_center_x_bp as f32 / 10_000.0,
+                self.udfps_center_y_bp as f32 / 10_000.0,
+                self.udfps_radius_x100_dp as f32 / 100.0,
+            ))
+        } else {
+            None
         }
     }
 }
@@ -848,6 +901,10 @@ impl SystemState {
                 ringer_mode: RingerMode::Normal,
                 live_caption_enabled: false,
                 volume_overlay_seq: 0,
+                media_max_steps: default_media_max_steps(),
+                call_max_steps: default_stream_max_steps(),
+                ring_max_steps: default_stream_max_steps(),
+                alarm_max_steps: default_stream_max_steps(),
             },
             notifications: Vec::new(),
             call: CallState {
@@ -918,6 +975,7 @@ pub enum BridgeCommand {
     SetAutoRotate(bool),
     SetDnd(bool),
     SetBrightness(f32),
+    SetTemporaryBrightness(f32),
     SetMediaVolume(f32),
     SetRingVolume(f32),
     SetNotificationVolume(f32),
@@ -1017,6 +1075,9 @@ pub enum BridgeCommand {
     SetShellForeground(bool),
     RequestBiometricPrompt,
     DismissKeyguard,
+    WakeFromAod,
+    UdfpsPointerDown,
+    UdfpsPointerUp,
     DialNumber(String),
     AcceptCall,
     EndCall,
@@ -1043,4 +1104,5 @@ pub enum BridgeEvent {
     TelemetryUpdate(TelemetrySnapshot),
     NotificationPosted(NotificationItem),
     ImeVisibilityChanged(bool),
+    CredentialResult(CredentialAuthResult),
 }

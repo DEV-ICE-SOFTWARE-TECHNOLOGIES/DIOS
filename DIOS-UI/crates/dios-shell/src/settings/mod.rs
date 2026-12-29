@@ -303,6 +303,8 @@ pub struct SettingsState {
     pub last_exported_toml: Option<String>,
     pub detail_spring: Spring1D,
     pub switch_springs: HashMap<&'static str, Spring1D>,
+    pub brightness_override: Option<f32>,
+    pub volume_overrides: [Option<f32>; 4],
     switches_initialized: bool,
 }
 
@@ -321,6 +323,8 @@ impl Default for SettingsState {
             last_exported_toml: None,
             detail_spring: Spring1D::settled(0.0, M3Spring::ExpressiveSpatialDefault.params()),
             switch_springs: HashMap::new(),
+            brightness_override: None,
+            volume_overrides: [None; 4],
             switches_initialized: false,
         }
     }

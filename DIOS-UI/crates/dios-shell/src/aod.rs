@@ -158,12 +158,24 @@ pub fn render_aod_with_alpha(
 
     // Centered UDFPS fingerprint ring (only when biometric is allowed: unlocked CE + no lockout)
     if state.keyguard.can_use_biometric() {
-        let udfps_d = 68.6;
-        let udfps_r = udfps_d * 0.5;
-        let udfps_cx = vp.x + vp.w * 0.5 + dx;
-        let udfps_max_y = (vp.y + vp.h - 108.0).max(vp.y + 180.0);
-        let udfps_min_y = (vp.y + 240.0).min(udfps_max_y);
-        let udfps_cy = vp.y + (vp.h * 0.756).clamp(udfps_min_y - vp.y, udfps_max_y - vp.y) + dy;
+        let (udfps_cx, udfps_cy, udfps_r) =
+            if let Some((cx_n, cy_n, r_dp)) = state.keyguard.udfps_geometry() {
+                (
+                    vp.x + vp.w * cx_n.clamp(0.15, 0.85) + dx,
+                    vp.y + vp.h * cy_n.clamp(0.25, 0.92) + dy,
+                    r_dp.clamp(22.0, 48.0),
+                )
+            } else {
+                let r = 68.6 * 0.5;
+                let max_y = (vp.y + vp.h - 108.0).max(vp.y + 180.0);
+                let min_y = (vp.y + 240.0).min(max_y);
+                (
+                    vp.x + vp.w * 0.5 + dx,
+                    vp.y + (vp.h * 0.756).clamp(min_y - vp.y, max_y - vp.y) + dy,
+                    r,
+                )
+            };
+        let udfps_d = udfps_r * 2.0;
         canvas.stroke_circle(
             udfps_cx,
             udfps_cy,

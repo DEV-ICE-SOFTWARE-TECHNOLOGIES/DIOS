@@ -197,12 +197,13 @@ fn render_display_touch(
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
     // Brightness
+    let eff_brightness = settings.brightness_override.unwrap_or(state.brightness);
     y = draw_section_header(canvas, x, y, w, "Brightness", sp);
     let mut br_rows = vec![
         RowSpec::Slider {
             title: "Brightness level",
-            value_label: format!("{}%", (state.brightness * 100.0).round() as u32),
-            fraction: state.brightness,
+            value_label: format!("{}%", (eff_brightness * 100.0).round() as u32),
+            fraction: eff_brightness,
             action: HitAction::SetBrightness,
         },
         RowSpec::Switch {
@@ -540,29 +541,33 @@ fn render_sound(
     hits: &mut Vec<HitRegion>,
 ) -> f32 {
     y = draw_section_header(canvas, x, y, w, "Volume", sp);
+    let media_v = settings.volume_overrides[0].unwrap_or(state.audio.media_volume);
+    let call_v = settings.volume_overrides[1].unwrap_or(state.audio.call_volume);
+    let ring_v = settings.volume_overrides[2].unwrap_or(state.audio.ring_volume);
+    let alarm_v = settings.volume_overrides[3].unwrap_or(state.audio.alarm_volume);
     let vol_rows = [
         RowSpec::Slider {
             title: "Media volume",
-            value_label: format!("{}%", (state.audio.media_volume * 100.0).round() as u32),
-            fraction: state.audio.media_volume,
+            value_label: format!("{}%", (media_v * 100.0).round() as u32),
+            fraction: media_v,
             action: HitAction::VolumeMixerDrag(0),
         },
         RowSpec::Slider {
             title: "Call volume",
-            value_label: format!("{}%", (state.audio.call_volume * 100.0).round() as u32),
-            fraction: state.audio.call_volume,
+            value_label: format!("{}%", (call_v * 100.0).round() as u32),
+            fraction: call_v,
             action: HitAction::VolumeMixerDrag(1),
         },
         RowSpec::Slider {
             title: "Ring volume",
-            value_label: format!("{}%", (state.audio.ring_volume * 100.0).round() as u32),
-            fraction: state.audio.ring_volume,
+            value_label: format!("{}%", (ring_v * 100.0).round() as u32),
+            fraction: ring_v,
             action: HitAction::VolumeMixerDrag(2),
         },
         RowSpec::Slider {
             title: "Alarm volume",
-            value_label: format!("{}%", (state.audio.alarm_volume * 100.0).round() as u32),
-            fraction: state.audio.alarm_volume,
+            value_label: format!("{}%", (alarm_v * 100.0).round() as u32),
+            fraction: alarm_v,
             action: HitAction::VolumeMixerDrag(3),
         },
     ];

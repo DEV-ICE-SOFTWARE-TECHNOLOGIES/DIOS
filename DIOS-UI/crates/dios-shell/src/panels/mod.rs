@@ -332,7 +332,7 @@ impl PanelsState {
                 .display_brightness_override
                 .unwrap_or(st.brightness)
                 .clamp(0.02, 1.0);
-            let flip_target = if br >= 0.18 { 1.0 } else { 0.0 };
+            let flip_target = if br > 0.85 { 1.0 } else { 0.0 };
             self.brightness_icon_flip_spring.set_target(flip_target);
             if mode == MotionMode::Reduced {
                 self.brightness_icon_flip_spring.snap(flip_target);
@@ -430,7 +430,7 @@ impl PanelsState {
             .unwrap_or(state.brightness)
             .clamp(0.02, 1.0);
         self.brightness_icon_flip_spring
-            .snap(if br >= 0.18 { 1.0 } else { 0.0 });
+            .snap(if br > 0.85 { 1.0 } else { 0.0 });
         let active_flags = qs::tile_active_flags(state);
         for (i, &is_on) in active_flags.iter().enumerate() {
             self.tile_morph_springs[i].snap(if is_on { 1.0 } else { 0.0 });

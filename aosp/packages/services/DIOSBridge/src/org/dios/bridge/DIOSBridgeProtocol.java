@@ -35,6 +35,9 @@ public final class DIOSBridgeProtocol {
         public String groupKey;
         public boolean ongoing;
         public String category;
+        public int visibility = 1;
+        public String publicTitle;
+        public String publicBody;
     }
 
     public static final class KeyguardRecord {
@@ -47,6 +50,11 @@ public final class DIOSBridgeProtocol {
         public boolean emergencyOnly;
         public boolean mediaOnLockscreen = true;
         public boolean dozing;
+        public boolean occluded;
+        public int udfpsCenterXBp;
+        public int udfpsCenterYBp;
+        public int udfpsRadiusX100Dp;
+        public boolean udfpsUltrasonic;
     }
 
     public static final class MediaRecord {
@@ -269,6 +277,10 @@ public final class DIOSBridgeProtocol {
         public String ringerMode = "Normal";
         public boolean liveCaptionEnabled;
         public long volumeOverlaySeq;
+        public int mediaMaxSteps = 15;
+        public int callMaxSteps = 7;
+        public int ringMaxSteps = 7;
+        public int alarmMaxSteps = 7;
 
         public final List<NotificationRecord> notifications = new ArrayList<>();
         public final CallSnapshot call = new CallSnapshot();
@@ -393,6 +405,14 @@ public final class DIOSBridgeProtocol {
         return "{\"ImeVisibilityChanged\":" + visible + "}";
     }
 
+    public static String encodeCredentialResultEvent(
+            boolean matched, long lockoutUntilMs, int failedAttempts) {
+        return "{\"CredentialResult\":{\"matched\":" + matched
+                + ",\"lockout_until_ms\":" + Math.max(0L, lockoutUntilMs)
+                + ",\"failed_attempts\":" + Math.max(0, failedAttempts)
+                + "}}";
+    }
+
     public static ParsedCommand parseCommand(String json) throws IOException {
         Object parsed = new JsonParser(json).parseValue();
         if (parsed instanceof String unitName) {
@@ -449,6 +469,7 @@ public final class DIOSBridgeProtocol {
                 cmd.boolArg = b;
                 break;
             case "SetBrightness":
+            case "SetTemporaryBrightness":
             case "SetMediaVolume":
             case "SetRingVolume":
             case "SetNotificationVolume":
@@ -667,6 +688,10 @@ public final class DIOSBridgeProtocol {
         appendJsonString(sb, s.ringerMode != null ? s.ringerMode : "Normal");
         sb.append(",\"live_caption_enabled\":").append(s.liveCaptionEnabled)
                 .append(",\"volume_overlay_seq\":").append(Math.max(0L, s.volumeOverlaySeq))
+                .append(",\"media_max_steps\":").append(Math.max(1, s.mediaMaxSteps))
+                .append(",\"call_max_steps\":").append(Math.max(1, s.callMaxSteps))
+                .append(",\"ring_max_steps\":").append(Math.max(1, s.ringMaxSteps))
+                .append(",\"alarm_max_steps\":").append(Math.max(1, s.alarmMaxSteps))
                 .append('}');
 
         sb.append(",\"notifications\":[");
@@ -881,6 +906,11 @@ public final class DIOSBridgeProtocol {
                 .append(",\"emergency_only\":").append(s.keyguard.emergencyOnly)
                 .append(",\"media_on_lockscreen\":").append(s.keyguard.mediaOnLockscreen)
                 .append(",\"dozing\":").append(s.keyguard.dozing)
+                .append(",\"occluded\":").append(s.keyguard.occluded)
+                .append(",\"udfps_center_x_bp\":").append(Math.max(0, s.keyguard.udfpsCenterXBp))
+                .append(",\"udfps_center_y_bp\":").append(Math.max(0, s.keyguard.udfpsCenterYBp))
+                .append(",\"udfps_radius_x100_dp\":").append(Math.max(0, s.keyguard.udfpsRadiusX100Dp))
+                .append(",\"udfps_ultrasonic\":").append(s.keyguard.udfpsUltrasonic)
                 .append('}');
         sb.append(",\"launcher\":{");
         sb.append("\"at_a_glance_subtitle\":");

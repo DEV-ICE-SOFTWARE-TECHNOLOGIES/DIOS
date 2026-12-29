@@ -22,7 +22,9 @@ use carbon_pie::{CarbonPieAction, CarbonPieState, render_carbon_pie};
 use config_toml::{export_dios_config_toml, import_dios_config_toml};
 use dialer::{DialerState, DialerTab, render_dialer, render_incall_overlay};
 use dios_ipc::{BridgeCommand, CallPhase, DeviceMode, NotificationSilo, SystemBackend};
-use dios_motion::{AuraBgState, TileDeconstructor, TouchPointerState, WireframeLaunchState};
+use dios_motion::{
+    AuraBgState, Spring1D, SpringParams, TileDeconstructor, TouchPointerState, WireframeLaunchState,
+};
 use dios_tokens::{M3ColorScheme, MonetPreset, MotionMode, Palette, Rect, ThemeId, ViewportPreset};
 use dios_widgets::Canvas;
 use edge_telemetry::render_edge_telemetry;
@@ -330,6 +332,8 @@ pub struct OverlayCompositeState {
     pub opaque_background: bool,
     pub interactive_fullscreen: bool,
     pub layers: OverlayLayerMask,
+    pub bouncer_active: bool,
+    pub needs_soft_ime: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -343,18 +347,41 @@ enum LauncherGesture {
     RecentsDismissY { idx: usize, start_y: f32 },
 }
 
-pub const SLIDER_IPC_LOCK_SEC: f32 = 0.25;
+pub const SLIDER_IPC_LOCK_SEC: f32 = 0.60;
 pub const SLIDER_SEND_INTERVAL_SEC: f32 = 1.0 / 30.0; // ~30 Hz outbound IPC throttle
 
-/// Optimistic local slider drag state with outbound throttling and post-release IPC lock
-/// so delayed `StateSync` / `VOLUME_CHANGED_ACTION` events never cause ping-pong jumps.
-#[derive(Debug, Clone, Copy, Default)]
+/// Optimistic local slider drag state with critically-damped visual spring,
+/// outbound throttling, and post-release IPC lock so delayed `StateSync` /
+/// `VOLUME_CHANGED_ACTION` events never cause ping-pong jumps.
+#[derive(Debug, Clone, Copy)]
 pub struct SliderDragOverride {
     pub active: bool,
     pub value: f32,
     pub lock_remaining_sec: f32,
     pub send_cooldown_sec: f32,
     pub last_sent: Option<f32>,
+    pub visual_spring: Spring1D,
+    pub pending_down_send: bool,
+}
+
+impl Default for SliderDragOverride {
+    fn default() -> Self {
+        Self {
+            active: false,
+            value: 0.0,
+            lock_remaining_sec: 0.0,
+            send_cooldown_sec: 0.0,
+            last_sent: None,
+            visual_spring: Spring1D::settled(
+                0.0,
+                SpringParams {
+                    stiffness: 1500.0,
+                    damping: 2.0 * 1500.0_f32.sqrt(),
+                },
+            ),
+            pending_down_send: false,
+        }
+    }
 }
 
 impl SliderDragOverride {
@@ -364,11 +391,22 @@ impl SliderDragOverride {
         self.lock_remaining_sec = SLIDER_IPC_LOCK_SEC;
         self.send_cooldown_sec = 0.0;
         self.last_sent = None;
+        self.visual_spring.snap(value);
+        self.pending_down_send = true;
     }
 
     pub fn update(&mut self, value: f32) {
+        self.update_with_mode(value, MotionMode::Expressive);
+    }
+
+    pub fn update_with_mode(&mut self, value: f32, mode: MotionMode) {
         self.value = value;
         self.lock_remaining_sec = SLIDER_IPC_LOCK_SEC;
+        if mode == MotionMode::Reduced {
+            self.visual_spring.snap(value);
+        } else {
+            self.visual_spring.set_target(value);
+        }
     }
 
     pub fn should_send(&mut self, min_delta: f32) -> bool {
@@ -380,6 +418,7 @@ impl SliderDragOverride {
         if should {
             self.send_cooldown_sec = SLIDER_SEND_INTERVAL_SEC;
             self.last_sent = Some(self.value);
+            self.pending_down_send = false;
         }
         should
     }
@@ -392,15 +431,26 @@ impl SliderDragOverride {
         if should {
             self.send_cooldown_sec = SLIDER_SEND_INTERVAL_SEC;
             self.last_sent = Some(self.value);
+            self.pending_down_send = false;
         }
         should
     }
 
     pub fn finish(&mut self, value: f32) {
+        self.finish_with_mode(value, MotionMode::Expressive);
+    }
+
+    pub fn finish_with_mode(&mut self, value: f32, mode: MotionMode) {
         self.value = value;
         self.active = false;
         self.lock_remaining_sec = SLIDER_IPC_LOCK_SEC;
         self.last_sent = Some(value);
+        if mode == MotionMode::Reduced {
+            self.visual_spring.snap(value);
+        } else {
+            self.visual_spring.set_target(value);
+        }
+        self.pending_down_send = false;
     }
 
     pub fn tick(&mut self, dt_sec: f32) {
@@ -409,18 +459,21 @@ impl SliderDragOverride {
         if !self.active && self.lock_remaining_sec > 0.0 {
             self.lock_remaining_sec = (self.lock_remaining_sec - dt).max(0.0);
         }
+        if self.active || self.lock_remaining_sec > 0.0 || !self.visual_spring.is_settled() {
+            self.visual_spring.step(dt);
+        }
     }
 
     pub fn active_override(&self) -> Option<f32> {
         if self.active || self.lock_remaining_sec > 0.0 {
-            Some(self.value)
+            Some(self.visual_spring.value.clamp(0.0, 1.0))
         } else {
             None
         }
     }
 
     pub fn is_animating(&self) -> bool {
-        self.active || self.lock_remaining_sec > 0.0
+        self.active || self.lock_remaining_sec > 0.0 || !self.visual_spring.is_settled()
     }
 }
 
@@ -544,6 +597,8 @@ impl DiosShell {
     /// Returns `true` while any spring, gesture, slider lock, or auto-dismiss timer needs frames.
     pub fn has_active_animations(&self) -> bool {
         self.panels.has_active_animations()
+            || self.panels.dragging_shade
+            || self.notif_drag_id.is_some()
             || self.volume_overlay.has_active_animations()
             || self.power_menu.has_active_animations()
             || self.screenshot_hud.has_active_animations()
@@ -552,7 +607,7 @@ impl DiosShell {
             || self.lockscreen.has_active_animations()
             || self.settings.has_active_animations()
             || self.xray.has_active_animations()
-            || self.hud.is_visible()
+            || self.wireframe.active
             || self.deconstructor.is_active()
             || self.brightness_drag.is_animating()
             || self.volume_drags.iter().any(|d| d.is_animating())
@@ -561,9 +616,13 @@ impl DiosShell {
     }
 
     fn sync_slider_overrides(&mut self) {
-        self.panels.display_brightness_override = self.brightness_drag.active_override();
+        let br = self.brightness_drag.active_override();
+        self.panels.display_brightness_override = br;
+        self.settings.brightness_override = br;
         for i in 0..4 {
-            self.volume_overlay.stream_value_overrides[i] = self.volume_drags[i].active_override();
+            let vo = self.volume_drags[i].active_override();
+            self.volume_overlay.stream_value_overrides[i] = vo;
+            self.settings.volume_overrides[i] = vo;
         }
     }
 
@@ -740,11 +799,23 @@ impl DiosShell {
         );
         self.torch_send_cooldown_sec = (self.torch_send_cooldown_sec - dt_sec.max(0.0)).max(0.0);
         self.brightness_drag.tick(dt_sec);
+        if self.brightness_drag.pending_down_send
+            && matches!(self.active_slider_drag, Some((HitAction::SetBrightness, _)))
+        {
+            let v = self.brightness_drag.value;
+            self.brightness_drag.pending_down_send = false;
+            self.brightness_drag.last_sent = Some(v);
+            self.brightness_drag.send_cooldown_sec = SLIDER_SEND_INTERVAL_SEC;
+            backend.send(BridgeCommand::SetTemporaryBrightness(v));
+        }
         for d in &mut self.volume_drags {
             d.tick(dt_sec);
         }
         self.sync_slider_overrides();
         backend.tick(dt_sec);
+        if let Some(res) = backend.take_credential_result() {
+            self.apply_credential_result(res);
+        }
         let vol_seq = backend.state().audio.volume_overlay_seq;
         match self.last_volume_overlay_seq {
             None => {
@@ -858,23 +929,12 @@ impl DiosShell {
         }
     }
 
-    fn submit_credential(&mut self, backend: &mut dyn SystemBackend) {
-        if backend.state().keyguard.is_locked_out() {
-            self.lockscreen.pin_buffer.clear();
-            self.lockscreen.pattern_nodes.clear();
-            self.lockscreen.pin_error = true;
-            self.sonic.emit(SonicCue::PinError);
-            return;
-        }
-        let cred_type = backend.state().keyguard.credential_type;
-        let secret = self.lockscreen.credential_secret(cred_type);
-        backend.send(BridgeCommand::VerifyCredential {
-            credential_type: cred_type,
-            secret,
-        });
-        if !backend.state().is_locked() {
+    fn apply_credential_result(&mut self, res: dios_ipc::CredentialAuthResult) {
+        self.lockscreen.auth_pending = false;
+        if res.matched {
             self.lockscreen.clear_credential();
             self.lockscreen.set_pin_open(false, self.config.motion_mode);
+            self.ime.visible = false;
             self.lockscreen.emergency_notice = false;
             self.lockscreen.trigger_unlock_fade(self.config.motion_mode);
             self.sonic.emit(SonicCue::LockscreenUnlock);
@@ -884,6 +944,28 @@ impl DiosShell {
             self.lockscreen.pattern_nodes.clear();
             self.lockscreen.pin_error = true;
             self.sonic.emit(SonicCue::PinError);
+        }
+    }
+
+    fn submit_credential(&mut self, backend: &mut dyn SystemBackend) {
+        if backend.state().keyguard.is_locked_out() {
+            self.lockscreen.pin_buffer.clear();
+            self.lockscreen.pattern_nodes.clear();
+            self.lockscreen.pin_error = true;
+            self.lockscreen.auth_pending = false;
+            self.sonic.emit(SonicCue::PinError);
+            return;
+        }
+        let cred_type = backend.state().keyguard.credential_type;
+        let secret = self.lockscreen.credential_secret(cred_type);
+        self.lockscreen.auth_pending = true;
+        backend.send(BridgeCommand::VerifyCredential {
+            credential_type: cred_type,
+            secret,
+        });
+        // Resolves synchronously for MockBackend, or asynchronously in `tick()` on Android IPC.
+        if let Some(res) = backend.take_credential_result() {
+            self.apply_credential_result(res);
         }
     }
 
@@ -1147,41 +1229,61 @@ impl DiosShell {
             LauncherGesture::None => {}
         }
         if let Some((act, rect)) = self.active_slider_drag {
+            self.settings_drag_prev_y = None;
+            let audio = &backend.state().audio;
             match act {
                 HitAction::SetBrightness => {
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0);
-                    self.brightness_drag.update(v);
-                    self.panels.display_brightness_override = Some(v);
+                    self.brightness_drag
+                        .update_with_mode(v, self.config.motion_mode);
+                    let visual = self.brightness_drag.active_override().unwrap_or(v);
+                    self.panels.display_brightness_override = Some(visual);
+                    self.settings.brightness_override = Some(visual);
                     if self.brightness_drag.should_send(0.012) {
-                        backend.send(BridgeCommand::SetBrightness(v));
+                        backend.send(BridgeCommand::SetTemporaryBrightness(v));
                     }
                 }
                 HitAction::SetVolume => {
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
-                    self.volume_drags[0].update(v);
-                    self.volume_overlay.stream_value_overrides[0] = Some(v);
-                    if self.volume_drags[0].should_send_volume_step(15.0) {
+                    let max_steps = audio.media_max_steps.max(1) as f32;
+                    self.volume_drags[0].update_with_mode(v, self.config.motion_mode);
+                    let visual = self.volume_drags[0].active_override().unwrap_or(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(visual);
+                    self.settings.volume_overrides[0] = Some(visual);
+                    if self.volume_drags[0].should_send_volume_step(max_steps) {
                         backend.send(BridgeCommand::SetMediaVolume(v));
                     }
                 }
                 HitAction::VolumeOverlayDrag => {
                     let v = (1.0 - (y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
+                    let max_steps = audio.media_max_steps.max(1) as f32;
                     self.volume_overlay.dragging_stream = Some(0);
                     self.volume_overlay.ttl_sec = 3.5;
-                    self.volume_drags[0].update(v);
-                    self.volume_overlay.stream_value_overrides[0] = Some(v);
-                    if self.volume_drags[0].should_send_volume_step(15.0) {
+                    self.volume_drags[0].update_with_mode(v, self.config.motion_mode);
+                    let visual = self.volume_drags[0].active_override().unwrap_or(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(visual);
+                    self.settings.volume_overrides[0] = Some(visual);
+                    if self.volume_drags[0].should_send_volume_step(max_steps) {
                         backend.send(BridgeCommand::SetMediaVolume(v));
                     }
                 }
                 HitAction::VolumeMixerDrag(stream_idx) => {
                     let idx = (stream_idx as usize).min(3);
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
+                    let max_steps = match stream_idx {
+                        0 => audio.media_max_steps,
+                        1 => audio.call_max_steps,
+                        2 => audio.ring_max_steps,
+                        _ => audio.alarm_max_steps,
+                    }
+                    .max(1) as f32;
                     self.volume_overlay.dragging_stream = Some(stream_idx);
                     self.volume_overlay.ttl_sec = 3.5;
-                    self.volume_drags[idx].update(v);
-                    self.volume_overlay.stream_value_overrides[idx] = Some(v);
-                    if self.volume_drags[idx].should_send_volume_step(15.0) {
+                    self.volume_drags[idx].update_with_mode(v, self.config.motion_mode);
+                    let visual = self.volume_drags[idx].active_override().unwrap_or(v);
+                    self.volume_overlay.stream_value_overrides[idx] = Some(visual);
+                    self.settings.volume_overrides[idx] = Some(visual);
+                    if self.volume_drags[idx].should_send_volume_step(max_steps) {
                         match stream_idx {
                             0 => backend.send(BridgeCommand::SetMediaVolume(v)),
                             1 => backend.send(BridgeCommand::SetCallVolume(v)),
@@ -1344,35 +1446,44 @@ impl DiosShell {
             self.pointer_down = Some((x, y, action));
             match action {
                 HitAction::SetBrightness => {
+                    self.settings_drag_prev_y = None;
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0);
                     self.brightness_drag.begin(v);
                     self.panels.display_brightness_override = Some(v);
+                    self.settings.brightness_override = Some(v);
                     self.active_slider_drag = Some((action, rect));
                 }
                 HitAction::SetVolume => {
+                    self.settings_drag_prev_y = None;
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
                     self.volume_drags[0].begin(v);
                     self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    self.settings.volume_overrides[0] = Some(v);
                     self.active_slider_drag = Some((action, rect));
                 }
                 HitAction::VolumeOverlayDrag => {
+                    self.settings_drag_prev_y = None;
                     let v = (1.0 - (y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
                     self.volume_overlay.dragging_stream = Some(0);
                     self.volume_overlay.ttl_sec = 3.5;
                     self.volume_drags[0].begin(v);
                     self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    self.settings.volume_overrides[0] = Some(v);
                     self.active_slider_drag = Some((action, rect));
                 }
                 HitAction::VolumeMixerDrag(stream_idx) => {
+                    self.settings_drag_prev_y = None;
                     let idx = (stream_idx as usize).min(3);
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
                     self.volume_overlay.dragging_stream = Some(stream_idx);
                     self.volume_overlay.ttl_sec = 3.5;
                     self.volume_drags[idx].begin(v);
                     self.volume_overlay.stream_value_overrides[idx] = Some(v);
+                    self.settings.volume_overrides[idx] = Some(v);
                     self.active_slider_drag = Some((action, rect));
                 }
                 HitAction::SetTorchLevel => {
+                    self.settings_drag_prev_y = None;
                     self.torch_send_cooldown_sec = 0.0;
                     self.active_slider_drag = Some((action, rect));
                 }
@@ -1392,28 +1503,37 @@ impl DiosShell {
             match act {
                 HitAction::SetBrightness => {
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.02, 1.0);
-                    self.brightness_drag.finish(v);
-                    self.panels.display_brightness_override = Some(v);
+                    self.brightness_drag
+                        .finish_with_mode(v, self.config.motion_mode);
+                    let visual = self.brightness_drag.active_override().unwrap_or(v);
+                    self.panels.display_brightness_override = Some(visual);
+                    self.settings.brightness_override = Some(visual);
                     backend.send(BridgeCommand::SetBrightness(v));
                 }
                 HitAction::SetVolume => {
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
-                    self.volume_drags[0].finish(v);
-                    self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    self.volume_drags[0].finish_with_mode(v, self.config.motion_mode);
+                    let visual = self.volume_drags[0].active_override().unwrap_or(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(visual);
+                    self.settings.volume_overrides[0] = Some(visual);
                     backend.send(BridgeCommand::SetMediaVolume(v));
                 }
                 HitAction::VolumeOverlayDrag => {
                     let v = (1.0 - (y - rect.y) / rect.h.max(1.0)).clamp(0.0, 1.0);
-                    self.volume_drags[0].finish(v);
-                    self.volume_overlay.stream_value_overrides[0] = Some(v);
+                    self.volume_drags[0].finish_with_mode(v, self.config.motion_mode);
+                    let visual = self.volume_drags[0].active_override().unwrap_or(v);
+                    self.volume_overlay.stream_value_overrides[0] = Some(visual);
+                    self.settings.volume_overrides[0] = Some(visual);
                     self.volume_overlay.ttl_sec = 3.5;
                     backend.send(BridgeCommand::SetMediaVolume(v));
                 }
                 HitAction::VolumeMixerDrag(stream_idx) => {
                     let idx = (stream_idx as usize).min(3);
                     let v = ((x - rect.x) / rect.w.max(1.0)).clamp(0.0, 1.0);
-                    self.volume_drags[idx].finish(v);
-                    self.volume_overlay.stream_value_overrides[idx] = Some(v);
+                    self.volume_drags[idx].finish_with_mode(v, self.config.motion_mode);
+                    let visual = self.volume_drags[idx].active_override().unwrap_or(v);
+                    self.volume_overlay.stream_value_overrides[idx] = Some(visual);
+                    self.settings.volume_overrides[idx] = Some(visual);
                     self.volume_overlay.ttl_sec = 3.5;
                     match stream_idx {
                         0 => backend.send(BridgeCommand::SetMediaVolume(v)),
@@ -1454,6 +1574,9 @@ impl DiosShell {
             } else {
                 self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
                 self.lockscreen.set_pin_open(true, self.config.motion_mode);
+                if self.lockscreen.bouncer_mode == dios_ipc::CredentialType::Password {
+                    self.ime.visible = true;
+                }
                 self.sonic.emit(SonicCue::PanelOpen);
             }
             return;
@@ -1617,12 +1740,12 @@ impl DiosShell {
                 self.pill_scrub_offset = 0.0;
                 if dy > 28.0 {
                     self.sonic.emit(SonicCue::PillSwipe);
-                    if !backend.state().locked {
+                    if !backend.state().is_locked() {
                         self.navigate_to(ShellScreen::Recents);
                     }
                     return;
                 }
-                if dx > 28.0 && !backend.state().locked {
+                if dx > 28.0 && !backend.state().is_locked() {
                     self.sonic.emit(SonicCue::PillSwipe);
                     self.trigger_screen_switch();
                     return;
@@ -2118,6 +2241,7 @@ impl DiosShell {
                 }
                 HitAction::WakeFromAod => {
                     self.config.screensaver_active = false;
+                    backend.send(BridgeCommand::WakeFromAod);
                     self.sonic.emit(SonicCue::LockscreenUnlock);
                     if backend.state().is_locked() {
                         self.navigate_to(ShellScreen::Lockscreen);
@@ -2405,6 +2529,9 @@ impl DiosShell {
                         self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
                         self.lockscreen.emergency_notice = false;
                         self.lockscreen.set_pin_open(true, self.config.motion_mode);
+                        if self.lockscreen.bouncer_mode == dios_ipc::CredentialType::Password {
+                            self.ime.visible = true;
+                        }
                         self.sonic.emit(SonicCue::PanelOpen);
                     }
                 }
@@ -2429,6 +2556,7 @@ impl DiosShell {
                 }
                 HitAction::LockscreenEmergency => {
                     self.lockscreen.emergency_notice = true;
+                    backend.send(BridgeCommand::OpenEmergencyDialer);
                     self.sonic.emit(SonicCue::CallRing);
                 }
                 HitAction::PinClear => {
@@ -2438,21 +2566,18 @@ impl DiosShell {
                 HitAction::PinSubmit => self.submit_credential(backend),
                 HitAction::TriggerBiometric => {
                     if backend.state().keyguard.can_use_biometric() {
+                        self.lockscreen.auth_pending = true;
+                        backend.send(BridgeCommand::UdfpsPointerDown);
                         backend.send(BridgeCommand::RequestBiometricPrompt);
-                        if !backend.state().is_locked() {
-                            self.lockscreen.clear_credential();
-                            self.lockscreen.set_pin_open(false, self.config.motion_mode);
-                            self.lockscreen.emergency_notice = false;
-                            self.lockscreen.trigger_unlock_fade(self.config.motion_mode);
-                            self.sonic.emit(SonicCue::LockscreenUnlock);
-                            self.navigate_to(ShellScreen::Homescreen);
-                        } else {
-                            self.lockscreen.pin_error = true;
-                            self.sonic.emit(SonicCue::PinError);
+                        if let Some(res) = backend.take_credential_result() {
+                            self.apply_credential_result(res);
                         }
                     } else {
                         self.lockscreen.bouncer_mode = backend.state().keyguard.credential_type;
                         self.lockscreen.set_pin_open(true, self.config.motion_mode);
+                        if self.lockscreen.bouncer_mode == dios_ipc::CredentialType::Password {
+                            self.ime.visible = true;
+                        }
                         self.sonic.emit(SonicCue::PinError);
                     }
                 }
@@ -2821,7 +2946,8 @@ impl DiosShell {
                     {
                         self.settings
                             .set_detail_open(false, self.config.motion_mode);
-                    } else if !backend.state().locked && self.screen != ShellScreen::Homescreen {
+                    } else if !backend.state().is_locked() && self.screen != ShellScreen::Homescreen
+                    {
                         self.navigate_to(ShellScreen::Homescreen);
                     }
                 }
@@ -2830,7 +2956,7 @@ impl DiosShell {
                     self.ime.visible = false;
                     if self.panels.active != ActivePanel::None {
                         self.panels.close(self.config.motion_mode);
-                    } else if !backend.state().locked {
+                    } else if !backend.state().is_locked() {
                         self.navigate_to(ShellScreen::Homescreen);
                     }
                 }
@@ -2840,7 +2966,7 @@ impl DiosShell {
                         || self.panels.replying_notif_id.is_some()
                     {
                         self.ime.toggle();
-                    } else if !backend.state().locked {
+                    } else if !backend.state().is_locked() {
                         self.navigate_to(ShellScreen::Recents);
                     }
                 }
@@ -2980,6 +3106,7 @@ impl DiosShell {
                 if self.launcher.drawer_fraction() < 0.02
                     && !self.launcher.drawer_dragging
                     && self.pending_screen.is_none()
+                    && (self.launcher.drawer_spring.target - 1.0).abs() > 0.01
                 {
                     self.launcher.drawer_spring.snap(1.0);
                 }
@@ -3315,6 +3442,24 @@ impl DiosShell {
                     incall: incall_active,
                     lockscreen: true,
                 },
+                bouncer_active: false,
+                needs_soft_ime: false,
+            };
+        }
+
+        if is_locked && state.keyguard.occluded {
+            return OverlayCompositeState {
+                opaque_background: false,
+                interactive_fullscreen: false,
+                layers: OverlayLayerMask {
+                    statusbar: false,
+                    honeycomb_bar: false,
+                    panels: false,
+                    incall: incall_active,
+                    lockscreen: false,
+                },
+                bouncer_active: false,
+                needs_soft_ime: false,
             };
         }
 
@@ -3361,7 +3506,9 @@ impl DiosShell {
                 over_dark_wallpaper: self.config.theme.is_dark(),
                 is_lockscreen: true,
             };
-            let panel_open = self.panels.is_visible() && !self.lockscreen.pin_open;
+            let panel_open = self.panels.is_visible()
+                && !self.lockscreen.pin_open
+                && state.keyguard.storage_unlocked;
             if !panel_open {
                 render_top_status_bar_only(canvas, &pal, &metrics, state, &bar_ctx, &mut self.hits);
             }
@@ -3386,6 +3533,9 @@ impl DiosShell {
                     incall: incall_active,
                     lockscreen: true,
                 },
+                bouncer_active: self.lockscreen.pin_open,
+                needs_soft_ime: self.lockscreen.pin_open
+                    && self.lockscreen.bouncer_mode == dios_ipc::CredentialType::Password,
             };
         }
 
@@ -3482,6 +3632,8 @@ impl DiosShell {
                 incall: incall_active,
                 lockscreen: false,
             },
+            bouncer_active: false,
+            needs_soft_ime: false,
         }
     }
 }
@@ -4796,12 +4948,12 @@ mod tests {
         shell.tick(0.016, &mut backend);
         assert!((shell.panels.display_brightness_override.unwrap_or(0.0) - 0.75).abs() < 0.02);
 
-        // Release and verify lock persists at +100ms, then expires past +250ms.
+        // Release and verify lock persists at +100ms, then expires past +600ms.
         shell.handle_pointer_up(rect.x + rect.w * 0.80, cy, &mut backend);
         backend.send(BridgeCommand::SetBrightness(0.20));
         shell.tick(0.10, &mut backend);
         assert!((shell.panels.display_brightness_override.unwrap_or(0.0) - 0.80).abs() < 0.02);
-        shell.tick(0.20, &mut backend);
+        shell.tick(0.55, &mut backend);
         assert_eq!(shell.panels.display_brightness_override, None);
     }
 
@@ -4980,5 +5132,214 @@ mod tests {
             shell.tick(1.0 / 60.0, &mut backend);
         }
         assert!(!shell.settings.has_active_animations());
+    }
+
+    #[test]
+    fn p72_async_credential_result_avoids_premature_error() {
+        use dios_ipc::CredentialAuthResult;
+        struct AsyncBackend {
+            state: dios_ipc::SystemState,
+            pending: Option<CredentialAuthResult>,
+            sent: Vec<BridgeCommand>,
+        }
+        impl SystemBackend for AsyncBackend {
+            fn state(&self) -> &dios_ipc::SystemState {
+                &self.state
+            }
+            fn send(&mut self, cmd: BridgeCommand) {
+                self.sent.push(cmd);
+            }
+            fn tick(&mut self, _dt_sec: f32) {}
+            fn take_credential_result(&mut self) -> Option<CredentialAuthResult> {
+                self.pending.take()
+            }
+        }
+
+        let mut backend = AsyncBackend {
+            state: MockBackend::new_locked().state().clone(),
+            pending: None,
+            sent: Vec::new(),
+        };
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        shell.screen = ShellScreen::Lockscreen;
+        shell.lockscreen.pin_open = true;
+        shell.lockscreen.pin_buffer = "1234".to_string();
+
+        // Submit without immediate backend result -> auth_pending = true, NO premature pin_error.
+        shell.submit_credential(&mut backend);
+        assert!(shell.lockscreen.auth_pending);
+        assert!(!shell.lockscreen.pin_error);
+        assert_eq!(shell.screen, ShellScreen::Lockscreen);
+
+        // Wrong PIN arrives asynchronously -> clears buffer & sets pin_error.
+        backend.pending = Some(CredentialAuthResult {
+            matched: false,
+            lockout_until_ms: 0,
+            failed_attempts: 1,
+        });
+        shell.tick(0.016, &mut backend);
+        assert!(!shell.lockscreen.auth_pending);
+        assert!(shell.lockscreen.pin_error);
+        assert!(shell.lockscreen.pin_buffer.is_empty());
+
+        // Correct PIN arrives asynchronously -> unlocks to Homescreen.
+        shell.lockscreen.pin_buffer = "1234".to_string();
+        shell.submit_credential(&mut backend);
+        backend.state.locked = false;
+        backend.state.keyguard.locked = false;
+        backend.pending = Some(CredentialAuthResult {
+            matched: true,
+            lockout_until_ms: 0,
+            failed_attempts: 0,
+        });
+        shell.tick(0.016, &mut backend);
+        assert!(!shell.lockscreen.auth_pending);
+        assert!(!shell.lockscreen.pin_open);
+        assert_eq!(shell.screen, ShellScreen::Homescreen);
+    }
+
+    #[test]
+    fn p72_occluded_keyguard_hides_overlay_and_dispatches_emergency_and_wake() {
+        struct CapBackend {
+            state: dios_ipc::SystemState,
+            sent: Vec<BridgeCommand>,
+        }
+        impl SystemBackend for CapBackend {
+            fn state(&self) -> &dios_ipc::SystemState {
+                &self.state
+            }
+            fn send(&mut self, cmd: BridgeCommand) {
+                self.sent.push(cmd);
+            }
+            fn tick(&mut self, _dt_sec: f32) {}
+        }
+
+        let mut backend = CapBackend {
+            state: MockBackend::new_locked().state().clone(),
+            sent: Vec::new(),
+        };
+        backend.state.keyguard.occluded = true;
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Reduced,
+            ..ShellConfig::default()
+        });
+        let (w, h) = ViewportPreset::PhonePortrait.dimensions();
+        let mut canvas = Canvas::new(w as f32, h as f32);
+
+        let comp = shell.render_overlay(&mut canvas, &backend);
+        assert!(!comp.layers.lockscreen);
+        assert!(!comp.opaque_background);
+        assert!(!comp.interactive_fullscreen);
+
+        // Password bouncer sets bouncer_active & needs_soft_ime when unoccluded.
+        backend.state.keyguard.occluded = false;
+        backend.state.keyguard.credential_type = dios_ipc::CredentialType::Password;
+        shell.lockscreen.bouncer_mode = dios_ipc::CredentialType::Password;
+        shell.lockscreen.pin_open = true;
+        let comp2 = shell.render_overlay(&mut canvas, &backend);
+        assert!(comp2.layers.lockscreen);
+        assert!(comp2.bouncer_active);
+        assert!(comp2.needs_soft_ime);
+
+        // Emergency button & WakeFromAod dispatch real commands.
+        shell.hits.push(HitRegion {
+            rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+            action: HitAction::LockscreenEmergency,
+        });
+        shell.handle_click(50.0, 50.0, &mut backend);
+        assert!(
+            backend
+                .sent
+                .iter()
+                .any(|c| matches!(c, BridgeCommand::OpenEmergencyDialer))
+        );
+        shell.hits.push(HitRegion {
+            rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+            action: HitAction::WakeFromAod,
+        });
+        shell.handle_click(50.0, 50.0, &mut backend);
+        assert!(
+            backend
+                .sent
+                .iter()
+                .any(|c| matches!(c, BridgeCommand::WakeFromAod))
+        );
+    }
+
+    #[test]
+    fn p72_app_drawer_does_not_snap_frame_one_and_brightness_uses_temp_then_commit() {
+        struct CapBackend {
+            state: dios_ipc::SystemState,
+            sent: Vec<BridgeCommand>,
+        }
+        impl SystemBackend for CapBackend {
+            fn state(&self) -> &dios_ipc::SystemState {
+                &self.state
+            }
+            fn send(&mut self, cmd: BridgeCommand) {
+                self.sent.push(cmd);
+            }
+            fn tick(&mut self, _dt_sec: f32) {}
+        }
+
+        let mut backend = CapBackend {
+            state: MockBackend::new().state().clone(),
+            sent: Vec::new(),
+        };
+        let mut shell = DiosShell::new(ShellConfig {
+            viewport: ViewportPreset::PhonePortrait,
+            motion_mode: MotionMode::Expressive,
+            ..ShellConfig::default()
+        });
+        let (w, h) = ViewportPreset::PhonePortrait.dimensions();
+        let mut canvas = Canvas::new(w as f32, h as f32);
+
+        // AppDrawer opening via spring must NOT snap to 1.0 on frame 1.
+        shell.navigate_to(ShellScreen::AppDrawer);
+        shell.render(&mut canvas, &backend);
+        assert!(
+            shell.launcher.drawer_fraction() < 0.5,
+            "drawer spring snapped prematurely on frame 1"
+        );
+
+        // Brightness drag sends SetTemporaryBrightness on move and SetBrightness on up.
+        shell.navigate_to(ShellScreen::Homescreen);
+        shell.toggle_quick_settings();
+        shell.panels.snap_all_springs(backend.state());
+        shell.render(&mut canvas, &backend);
+        let rect = shell
+            .hits
+            .iter()
+            .rev()
+            .find(|r| r.action == HitAction::SetBrightness)
+            .expect("brightness hit region")
+            .rect;
+        let cy = rect.center().1;
+        shell.handle_pointer_down(rect.x + rect.w * 0.3, cy);
+        shell.handle_pointer_move(rect.x + rect.w * 0.7, cy, &mut backend);
+        assert!(
+            backend
+                .sent
+                .iter()
+                .any(|c| matches!(c, BridgeCommand::SetTemporaryBrightness(_)))
+        );
+        assert!(
+            !backend
+                .sent
+                .iter()
+                .any(|c| matches!(c, BridgeCommand::SetBrightness(_)))
+        );
+        shell.handle_pointer_up(rect.x + rect.w * 0.75, cy, &mut backend);
+        assert!(
+            backend
+                .sent
+                .iter()
+                .any(|c| matches!(c, BridgeCommand::SetBrightness(_)))
+        );
     }
 }

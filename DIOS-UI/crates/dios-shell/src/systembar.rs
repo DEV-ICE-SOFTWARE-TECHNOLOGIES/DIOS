@@ -311,27 +311,21 @@ fn draw_signal_bars_compact(
     bars: u8,
     fg: Rgba,
 ) {
-    let bw = 2.0;
-    let gap = (w - bw * 4.0) / 3.0;
-    let bottom = cy + h * 0.5;
-    for i in 0..4 {
-        let bh = h * (0.32 + 0.22 * i as f32);
-        let col = if (i as u8) < bars {
-            fg
-        } else {
-            fg.with_alpha(75)
-        };
-        canvas.fill_rounded_rect(
-            Rect::new(x + i as f32 * (bw + gap), bottom - bh, bw, bh),
-            [0.8; 4],
-            col,
-        );
-    }
+    let sz = w.max(h);
+    let col = if bars > 0 { fg } else { fg.with_alpha(90) };
+    draw_icon(canvas, CarbonIcon::Signal, x, cy - sz * 0.5, sz, col);
 }
 
 fn draw_dnd_outline_icon(canvas: &mut Canvas, cx: f32, cy: f32, r: f32, fg: Rgba) {
-    canvas.stroke_circle(cx, cy, r, 1.3, fg);
-    canvas.fill_rect(Rect::new(cx - r * 0.55, cy - 0.7, r * 1.1, 1.4), fg);
+    let sz = r * 2.1;
+    draw_icon(
+        canvas,
+        CarbonIcon::DoNotDisturb,
+        cx - sz * 0.5,
+        cy - sz * 0.5,
+        sz,
+        fg,
+    );
 }
 
 /// Computes legible text color for the centered digits inside the Pixel 17 battery pill.
@@ -455,16 +449,15 @@ pub fn draw_pixel17_battery_pill(
 }
 
 fn draw_charging_bolt(canvas: &mut Canvas, x: f32, cy: f32, w: f32, h: f32, color: Rgba) {
-    let top = cy - h * 0.5;
-    let pts = [
-        (x + w * 0.65, top),
-        (x, cy + h * 0.06),
-        (x + w * 0.48, cy + h * 0.06),
-        (x + w * 0.32, top + h),
-        (x + w, cy - h * 0.08),
-        (x + w * 0.52, cy - h * 0.08),
-    ];
-    canvas.stroke_polyline(&pts, true, 1.15, color);
+    let sz = w.max(h);
+    draw_icon(
+        canvas,
+        CarbonIcon::ChargingBolt,
+        x - (sz - w) * 0.5,
+        cy - sz * 0.5,
+        sz,
+        color,
+    );
 }
 
 /// Centered `108×3.2dp` Android 17 gestural navigation home pill.

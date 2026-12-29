@@ -3,8 +3,10 @@
     <privapp-permissions package="org.dios.bridge">
         <permission name="org.dios.permission.AURAD_IPC" />
         <permission name="android.permission.STATUS_BAR_SERVICE" />
+        <permission name="android.permission.STATUS_BAR" />
         <permission name="android.permission.INTERNAL_SYSTEM_WINDOW" />
         <permission name="android.permission.CONTROL_KEYGUARD" />
+        <permission name="android.permission.CONTROL_KEYGUARD_SECURE_NOTIFICATIONS" />
         <permission name="android.permission.MANAGE_ACTIVITY_TASKS" />
         <permission name="android.permission.STOP_APP_SWITCHES" />
         <permission name="android.permission.MANAGE_USERS" />

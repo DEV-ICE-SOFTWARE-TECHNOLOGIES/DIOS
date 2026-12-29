@@ -21,6 +21,9 @@ public final class DIOSShellActivity extends NativeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#161616")));
+        android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.preferredRefreshRate = 120.0f;
+        getWindow().setAttributes(lp);
         applyImmersiveSystemBars();
         startBridgeService();
     }

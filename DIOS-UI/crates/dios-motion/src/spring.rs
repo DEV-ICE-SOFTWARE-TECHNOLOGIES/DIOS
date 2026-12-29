@@ -283,7 +283,11 @@ impl Spring1D {
     }
 
     pub fn is_settled(&self) -> bool {
-        (self.value - self.target).abs() < 0.0005 && self.velocity.abs() < 0.002
+        self.is_settled_with_eps(0.002, 0.01)
+    }
+
+    pub fn is_settled_with_eps(&self, pos_eps: f32, vel_eps: f32) -> bool {
+        (self.value - self.target).abs() < pos_eps && self.velocity.abs() < vel_eps
     }
 }
 

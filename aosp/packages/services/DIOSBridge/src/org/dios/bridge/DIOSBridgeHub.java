@@ -30,6 +30,12 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
         void notifyKeyguardShown(boolean shown);
 
         void populateKeyguardRecord(DIOSBridgeProtocol.KeyguardRecord out);
+
+        default void onUdfpsPointerDown() {}
+
+        default void onUdfpsPointerUp() {}
+
+        default void wakeFromAod() {}
     }
 
     private final DIOSStateCollector collector;
@@ -38,6 +44,7 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
     private volatile KeyguardController keyguardController;
     private volatile Boolean keyguardLockedOverride;
     private volatile Runnable stateChangedWakeup;
+    private volatile long suppressVolumeBroadcastUntilMs;
 
     private final List<DIOSBridgeProtocol.NotificationRecord> notifications =
             new CopyOnWriteArrayList<>();
@@ -114,6 +121,24 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
 
     public void pushImeVisibility(boolean visible) {
         server.broadcastJson(DIOSBridgeProtocol.encodeImeVisibilityEvent(visible));
+    }
+
+    public void pushCredentialResult(boolean matched, long lockoutUntilMs, int failedAttempts) {
+        server.broadcastJson(DIOSBridgeProtocol.encodeCredentialResultEvent(
+                matched, lockoutUntilMs, failedAttempts));
+        notifyWakeup();
+    }
+
+    public void suppressVolumeBroadcastForSlider(long durationMs) {
+        suppressVolumeBroadcastUntilMs = System.currentTimeMillis() + Math.max(0L, durationMs);
+    }
+
+    public boolean isVolumeBroadcastSuppressed() {
+        return System.currentTimeMillis() < suppressVolumeBroadcastUntilMs;
+    }
+
+    public void notifyFrameWakeup() {
+        notifyWakeup();
     }
 
     public void replaceNotifications(List<DIOSBridgeProtocol.NotificationRecord> fresh) {
@@ -250,6 +275,27 @@ public final class DIOSBridgeHub implements DIOSBridgeServer.Listener {
         KeyguardController ctrl = keyguardController;
         if (ctrl != null) {
             ctrl.populateKeyguardRecord(out);
+        }
+    }
+
+    public void onUdfpsPointerDown() {
+        KeyguardController ctrl = keyguardController;
+        if (ctrl != null) {
+            ctrl.onUdfpsPointerDown();
+        }
+    }
+
+    public void onUdfpsPointerUp() {
+        KeyguardController ctrl = keyguardController;
+        if (ctrl != null) {
+            ctrl.onUdfpsPointerUp();
+        }
+    }
+
+    public void wakeFromAod() {
+        KeyguardController ctrl = keyguardController;
+        if (ctrl != null) {
+            ctrl.wakeFromAod();
         }
     }
 
