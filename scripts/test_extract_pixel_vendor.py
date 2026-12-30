@@ -40,23 +40,79 @@ class TestPixelPortManifest(unittest.TestCase):
         forbidden = [
             "SystemUIGoogle",
             "SettingsGoogle",
-            "GoogleCamera",
-            "PixelCameraServices",
+            "framework-res__cheetah__auto_generated_rro_product",
+            "framework-res__nosdcard__auto_generated_characteristics_rro",
+            "UdfpsOverlay",
+            "TrafficLightFaceOverlay",
+            "WifiOverlay2022_C10",
+            "PixelNfc",
             "com.google.edgetpu_app_service-V3-ndk.so",
             "libedgetpu.so",
             "DarwiNN",
-            "MyVerizonServices",
-            "vzw_mvs_permissions.xml",
+            "ShannonIms",
+            "ShannonRcs",
+            "grilservice",
+            "OemRilService",
+            "SSRestartDetector",
+            "ConnectivityThermalPowerManager",
+            "HbmSVManager",
+            "HotwordEnrollmentOKGoogleFUSIONPro",
+            "HotwordEnrollmentXGoogleFUSIONPro",
+            "GoogleCamera",
+            "PixelCameraServices",
             "Chrome-Stub",
             "WebViewGoogle-Stub",
             "TrichromeLibrary-Stub",
-            "Flipendo",
             "vendor/lib64/foo.so",
             "odm/etc/bar.xml",
         ]
         for item in forbidden:
             with self.subTest(item=item):
                 self.assertIsNotNone(MOD.check_blocklist(item, self.manifest))
+
+    def test_optional_region_skip_is_soft_not_hard_blocklist(self) -> None:
+        soft = [
+            "VZWAPNLib",
+            "MyVerizonServices",
+            "vzw_mvs_permissions.xml",
+            "felica",
+            "RetailCorePrebuilt",
+            "FactoryOtaPrebuilt",
+        ]
+        for item in soft:
+            with self.subTest(item=item):
+                self.assertIsNone(MOD.check_blocklist(item, self.manifest))
+                self.assertIsNotNone(MOD.check_optional_region_skip(item, self.manifest))
+
+    def test_portable_pixel_packages_not_blocked(self) -> None:
+        allowed = [
+            "Flipendo",
+            "Tycho",
+            "GCS",
+            "SCONE",
+            "DreamlinerPrebuilt",
+            "BetterBugStub",
+            "PixelSupportPrebuilt",
+            "CarrierSettings",
+            "CarrierWifi",
+            "CarrierSetup",
+            "CarrierLocation",
+            "CarrierMetrics",
+            "WfcActivation",
+            "ImsServiceEntitlement",
+            "TetheringEntitlement",
+            "CbrsNetworkMonitor",
+            "EuiccGoogle",
+            "SystemUIGXOverlay",
+            "PixelConnectivityOverlay2022",
+            "PixelTetheringOverlay2021",
+            "PixelBatteryHealthOverlay",
+            "TelecomOverlayDeprecatedGoogle",
+            "UwbVendorService",
+        ]
+        for item in allowed:
+            with self.subTest(item=item):
+                self.assertIsNone(MOD.check_blocklist(item, self.manifest))
 
     def test_no_privapp_log_in_safe_props(self) -> None:
         props = self.manifest.get("safe_props", {})

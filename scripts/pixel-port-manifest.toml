@@ -18,89 +18,61 @@ ignored_partitions = ["vendor", "odm", "vendor_dlkm", "system_dlkm"]
 profiles = ["dios_snapdragon", "core"]
 
 [hard_blocklist]
-# Case-insensitive substrings forbidden in any extracted module/file/directory name
+# Genuine SM8850 silicon, geometry & build blockers only
 module_substrings = [
     "SystemUIGoogle",
     "SettingsGoogle",
     "framework-res__cheetah",
     "framework-res__auto_generated_rro_product",
     "framework-res__nosdcard",
-    "GoogleCamera",
-    "PixelCameraServices",
+    "UdfpsOverlay",
+    "TrafficLightFaceOverlay",
+    "WifiOverlay",
+    "PixelNfc",
     "edgetpu",
-    "DarwiNN",
     "libedgetpu",
-    "Dreamliner",
+    "DarwiNN",
+    "ShannonIms",
+    "ShannonRcs",
+    "grilservice",
+    "OemRil",
+    "SSRestartDetector",
     "ConnectivityThermalPowerManager",
+    "HbmSVManager",
     "HotwordEnrollmentOKGoogleFUSIONPro",
     "HotwordEnrollmentXGoogleFUSIONPro",
-    "Flipendo",
-    "Tycho",
+    "GoogleCamera",
+    "PixelCameraServices",
+    "Chrome-Stub",
+    "WebViewGoogle-Stub",
+    "TrichromeLibrary-Stub",
+    "oat/",
+]
+path_prefixes = ["vendor/", "odm/"]
+# Hard fail if any copied sysconfig XML contains these Tensor/privapp-log strings
+forbidden_xml_substrings = [
+    "edgetpu",
+    "darwinn",
+    "ro.control_privapp_permissions=log",
+]
+
+[optional_region_skip]
+# Pure US-Verizon / Japan-FeliCa / Retail-Demo / Factory-OTA leftovers (soft skip, no hard-fail)
+module_substrings = [
     "VZWAPNLib",
     "MyVerizonServices",
     "verizon",
     "vzw_",
     "customermobile",
-    "CarrierLocation",
-    "CarrierMetrics",
-    "CarrierSettings",
-    "CarrierSetup",
-    "CarrierWifi",
-    "WfcActivation",
     "omadm",
     "ConnMO",
     "DCMO",
     "DiagMon",
     "DMService",
     "OemDmTrigger",
-    "SCONE",
-    "GCS",
     "felica",
-    "WifiOverlay",
-    "ShannonIms",
-    "ShannonRcs",
-    "grilservice",
-    "OemRil",
-    "PixelNfc",
-    "UwbVendorService",
-    "HbmSVManager",
-    "SSRestartDetector",
-    "Chrome-Stub",
-    "WebViewGoogle-Stub",
-    "TrichromeLibrary-Stub",
-    "SystemUIGXOverlay",
-    "UdfpsOverlay",
-    "TrafficLightFaceOverlay",
-    "TelecomOverlay",
-    "SettingsOverlay",
-    "PixelConnectivityOverlay",
-    "PixelTetheringOverlay",
-    "PixelBatteryHealthOverlay",
-    "CbrsNetworkMonitor",
-    "Euicc",
-    "ImsServiceEntitlement",
-    "TetheringEntitlement",
-    "Tethering",
-    "FactoryOta",
     "RetailCore",
-    "BetterBug",
-    "PixelSupport",
-    "RepairMode",
-    "Sphyrnidae",
-    "UvExposureReporter",
-    "PersistentBackground",
-    "Multiuser",
-    "GlassesCore",
-    "oat/",
-]
-path_prefixes = ["vendor/", "odm/"]
-# Hard fail if any copied sysconfig XML contains these Tensor/carrier/privapp-log strings
-forbidden_xml_substrings = [
-    "edgetpu",
-    "darwinn",
-    "verizon",
-    "vzw_",
-    "ro.control_privapp_permissions=log",
+    "FactoryOta",
 ]
 
 # --- Core GMS APEX & Chimera/Dynamite raw copy tree ---
@@ -167,7 +139,23 @@ dest_path = "usr/share/ime/google/d3_lms"
 target_out = "TARGET_COPY_OUT_PRODUCT"
 profiles = ["dios_snapdragon"]
 
-# --- Safe generic Pixel prebuilt RRO overlays (zero cheetah/SystemUIGoogle/SettingsGoogle RROs) ---
+[[raw_trees]]
+name = "carrier_settings_data"
+partition = "product"
+source_path = "etc/CarrierSettings"
+dest_path = "etc/CarrierSettings"
+target_out = "TARGET_COPY_OUT_PRODUCT"
+profiles = ["dios_snapdragon"]
+
+[[raw_files]]
+name = "ims_entitlement_perm"
+partition = "product"
+source_path = "etc/permissions/com.android.imsserviceentitlement.xml"
+dest_path = "etc/permissions/com.android.imsserviceentitlement-google.xml"
+target_out = "TARGET_COPY_OUT_PRODUCT"
+profiles = ["dios_snapdragon"]
+
+# --- Generic Pixel prebuilt RRO overlays (zero cheetah/SystemUIGoogle/SettingsGoogle RROs) ---
 [overlays]
 partition = "product"
 target_out = "TARGET_COPY_OUT_PRODUCT"
@@ -175,10 +163,35 @@ profiles = ["dios_snapdragon"]
 files = [
     "overlay/GoogleConfigOverlay.apk",
     "overlay/PixelConfigOverlayCommon.apk",
+    "overlay/PixelConfigOverlay2018.apk",
+    "overlay/PixelConfigOverlay2019.apk",
+    "overlay/PixelConfigOverlay2019Midyear.apk",
+    "overlay/PixelConfigOverlay2021.apk",
     "overlay/GoogleWebViewOverlay.apk",
     "overlay/PixelSetupWizardOverlayExpressive.apk",
     "overlay/AvatarPickerPixelOverlay.apk",
     "overlay/PixelDocumentsUIGoogleOverlay/PixelDocumentsUIGoogleOverlay.apk",
+    "overlay/SystemUIGXOverlay.apk",
+    "overlay/PixelConnectivityOverlay2022.apk",
+    "overlay/PixelTetheringOverlay2021.apk",
+    "overlay/PixelBatteryHealthOverlay.apk",
+    "overlay/EuiccSupportPixelOverlay/EuiccSupportPixelOverlay.apk",
+    "overlay/TelecomOverlayDeprecatedGoogle.apk",
+    "overlay/TelecomOverlayGs201Google.apk",
+    "overlay/ClearCallingSettingsOverlay2022.apk",
+    "overlay/GazeOverlay.apk",
+    "overlay/GlanceableHubConfigOverlay.apk",
+    "overlay/GlanceableHubSettingsConfigOverlay.apk",
+    "overlay/GlanceableHubSettingsConfigOverlay2022.apk",
+    "overlay/GlanceableHubSysuiConfigOverlay.apk",
+    "overlay/GoogleDeviceLockControllerOverlay.apk",
+    "overlay/GoogleHealthConnectOverlay.apk",
+    "overlay/GooglePermissionControllerOverlay.apk",
+    "overlay/GooglePermissionControllerSafetyCenterOverlay.apk",
+    "overlay/IdentityCheckSettingsOverlay.apk",
+    "overlay/ManagedProvisioningPixelOverlay.apk",
+    "overlay/MessagingReadRestrictionAllowlistOverlay.apk",
+    "overlay/VerifierResOverlay.apk",
 ]
 
 # --- Sysconfig, permissions, default-permissions, preferred-apps & fsverity certs ---
@@ -203,6 +216,8 @@ product_sysconfig = [
     "google-system-apps-update-ownership.xml",
     "pixel_2017-initial-package-stopped-states.xml",
     "pixel_experience_*.xml",
+    "dreamliner.xml",
+    "google_fi.xml",
 ]
 product_permissions = [
     "privapp-permissions-google-p.xml",
@@ -214,6 +229,8 @@ product_permissions = [
     "com.google.android.apps.diagnosticstool.xml",
     "com.google.android.apps.setupwizard.searchselector.xml",
     "split-permissions-google.xml",
+    "com.google.android.apps.dreamliner*.xml",
+    "privapp-permissions_com.google.android.apps.carrier.carrierwifi.xml",
 ]
 product_default_permissions = [
     "default-permissions.xml",
@@ -227,6 +244,9 @@ product_default_permissions = [
     "default-permissions_pixelweather.xml",
     "default-permissions_talkback.xml",
     "default-permissions_wallpapereffect.xml",
+    "betterbug-default-permissions.xml",
+    "default-permissions_com.google.android.apps.carrier.carrierwifi.xml",
+    "default-permissions_pixelsupport.xml",
 ]
 product_preferred_apps = [
     "google.xml",
@@ -238,9 +258,13 @@ product_fsverity = [
 system_ext_permissions = [
     "privapp-permissions-google-se.xml",
     "com.google.android.apps.pixel.launcherconnector.xml",
+    "com.google.euiccpixel.permissions.xml",
+    "com.google.euiccpixel.xml",
+    "privapp-permissions-qorvo.xml",
 ]
 system_ext_default_permissions = [
     "default-permissions-com.google.android.apps.pixel.launcherconnector.xml",
+    "default-permissions-euiccpixel.xml",
 ]
 system_permissions = [
     "privapp-permissions-google.xml",
@@ -959,8 +983,195 @@ install_dir = "app"
 source_glob = "SwitchAccessPrebuilt*"
 profiles = ["dios_snapdragon"]
 
+# --- Portable Pixel carrier, power, support, eUICC, dreamliner & UWB packages ---
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "Tycho"
+partition = "product"
+install_dir = "app"
+source_glob = "Tycho"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "BetterBugStub"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "BetterBugStub"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "CarrierLocation"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "CarrierLocation"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "CarrierMetrics"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "CarrierMetrics"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "CarrierSettings"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "CarrierSettings"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "CarrierWifi"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "CarrierWifi"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "CbrsNetworkMonitor"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "CbrsNetworkMonitor"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "DreamlinerDreamsPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "DreamlinerDreamsPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "DreamlinerPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "DreamlinerPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "DreamlinerUpdater"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "DreamlinerUpdater"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "EuiccGoogle"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "EuiccGoogle"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "ImsServiceEntitlementGoogle"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "ImsServiceEntitlement"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "PixelSupportPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "PixelSupportPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "SCONE"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "SCONE"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "TetheringEntitlement"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "TetheringEntitlement"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "WfcActivation"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "WfcActivation"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "GCS"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "GCS"
+optional = true
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "Flipendo"
+partition = "system_ext"
+install_dir = "app"
+source_glob = "Flipendo"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "CarrierSetup"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "CarrierSetup"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "EuiccGoogleOverlay"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "EuiccGoogleOverlay"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "EuiccSupportPixel"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "EuiccSupportPixel"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "EuiccSupportPixelPermissions"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "EuiccSupportPixelPermissions"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_carrier_and_extras"
+canonical_name = "UwbVendorService"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "UwbVendorService"
+profiles = ["dios_snapdragon"]
+
 # --- Exact Soong overrides (replace AOSP duplicates cleanly) ---
 [soong_overrides]
+ImsServiceEntitlementGoogle = ["ImsServiceEntitlement"]
 NexusLauncherRelease = ["Launcher3", "Launcher3QuickStep"]
 WallpaperPickerGoogleRelease = ["WallpaperPicker", "WallpaperCropper"]
 GoogleDialer = ["Dialer"]

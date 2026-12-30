@@ -103,6 +103,15 @@ def check_blocklist(target: str, manifest: dict[str, Any]) -> str | None:
     return None
 
 
+def check_optional_region_skip(target: str, manifest: dict[str, Any]) -> str | None:
+    skip = manifest.get("optional_region_skip", {})
+    low = target.lower()
+    for sub in skip.get("module_substrings", []):
+        if sub.lower() in low:
+            return f"optional_region_skip:{sub}"
+    return None
+
+
 def validate_manifest(manifest: dict[str, Any]) -> None:
     """Hard-fail on blocklist collisions, duplicate names, or duplicate overrides."""
     seen_names: set[str] = set()
@@ -453,13 +462,20 @@ def extract_from_reader(
             if is_dir and fnmatch.fnmatch(n, glob_pat)
         ]
         if not matches:
-            state["missing"].append(f"{part}/{inst_dir}/{glob_pat}")
+            if pkg.get("optional"):
+                state["optional_skips"].append(f"{part}/{inst_dir}/{glob_pat}")
+            else:
+                state["missing"].append(f"{part}/{inst_dir}/{glob_pat}")
             continue
         src_dir_name = sorted(matches)[0]
         hit = check_blocklist(src_dir_name, manifest)
         if hit:
             state["blocklist_hits"] += 1
             raise ExtractionError(f"Matched blocklist on source dir '{src_dir_name}' ({hit})")
+        region_skip = check_optional_region_skip(src_dir_name, manifest)
+        if region_skip:
+            state["optional_region_skips"].append(f"{part}/{inst_dir}/{src_dir_name} ({region_skip})")
+            continue
 
         sub_entries = reader.list_dir(f"{inst_dir}/{src_dir_name}")
         apk_candidates = [n for n, d in sub_entries if not d and n.endswith(".apk")]
@@ -884,6 +900,8 @@ def generate_soong_tree(
         "generated_at_utc": dt.datetime.now(dt.timezone.utc).isoformat(),
         "source": source_label,
         "blocklist_hits": state["blocklist_hits"],
+        "optional_region_skips": sorted(set(state["optional_region_skips"])),
+        "optional_absent": sorted(set(state["optional_skips"])),
         "counts": {
             "packages": len(state["pkg_records"]),
             "apex": len(state["apex_records"]),
@@ -938,6 +956,8 @@ def run_extraction(
 
     state: dict[str, Any] = {
         "blocklist_hits": 0,
+        "optional_region_skips": [],
+        "optional_skips": [],
         "pkg_records": [],
         "apex_records": [],
         "jar_records": [],

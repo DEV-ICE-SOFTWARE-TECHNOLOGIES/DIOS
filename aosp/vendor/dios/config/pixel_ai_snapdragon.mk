@@ -7,7 +7,7 @@
 # Hard Tensor Separation:
 #   - Never include Tensor-only runtime blobs (*edgetpu*, DarwiNN, Tensor AICore).
 #   - Keep native AOSP 17 SystemUI & Settings (exclude SystemUIGoogle,
-#     SettingsGoogle, Flipendo, GoogleCamera). Pixel Launcher is provided by
+#     SettingsGoogle, GoogleCamera). Pixel Launcher is provided by
 #     built-in AURA-GApps.
 #   - Verified on myron (SM8850-AC):
 #       * QNN 2.33 / Hexagon HTP V81 libs live in /odm/lib64/
