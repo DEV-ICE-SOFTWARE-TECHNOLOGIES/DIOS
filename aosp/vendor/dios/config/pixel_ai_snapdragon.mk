@@ -7,8 +7,9 @@
 # Hard Tensor Separation:
 #   - Never ship Google pixel_experience_20xx.xml wholesale.
 #   - Never include Tensor-only runtime blobs (*edgetpu*, DarwiNN, Tensor AICore).
-#   - Never replace DIOS UI (exclude SystemUIGoogle, SettingsGoogle,
-#     NexusLauncherRelease, Flipendo, GoogleCamera).
+#   - Keep native AOSP 17 SystemUI & Settings (exclude SystemUIGoogle,
+#     SettingsGoogle, Flipendo, GoogleCamera). Pixel Launcher is provided by
+#     built-in AURA-GApps.
 #   - Gemini Nano (com.google.android.aicore) targets the native Qualcomm
 #     Hexagon HTP / QNN FastRPC path (/dev/fastrpc-cdsp, libQnnHtp*.so,
 #     libcdsprpc.so) provided by the device vendor tree.

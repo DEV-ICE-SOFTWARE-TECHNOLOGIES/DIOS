@@ -1,8 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <!-- Verified AOSP 17 core/res & Pixel 17 framework-res corner radii -->
-    <dimen name="config_dialogCornerRadius">28dp</dimen>
-    <dimen name="config_bottomDialogCornerRadius">16dp</dimen>
-    <dimen name="config_buttonCornerRadius">4dp</dimen>
-    <dimen name="config_progressBarCornerRadius">1000dp</dimen>
-</resources>

@@ -28,7 +28,7 @@ check_blobs_and_sizes() {
   local blob_hits="" size_hits="" file sz
   while IFS= read -r -d '' file; do
     case "$file" in
-      aosp/vendor/dios/aura/prebuilt/*|*.pub|pkmd.bin|*/pkmd.bin|*.apk|*.so|*.ko|*.jar|*.img|*.dtb|*.zip|*.xz|*.tgz|*.tar.gz|*.jks|*.keystore|*.pem|*.pk8|*.p12)
+      aosp/vendor/dios/aura/prebuilt/*|aosp/vendor/aura-gapps/*|*.pub|pkmd.bin|*/pkmd.bin|*.apk|*.so|*.ko|*.jar|*.img|*.dtb|*.zip|*.xz|*.tgz|*.tar.gz|*.jks|*.keystore|*.pem|*.pk8|*.p12)
         blob_hits="${blob_hits}  $file"$'\n'
         ;;
     esac
@@ -58,7 +58,7 @@ check_internal_leaks() {
   while IFS= read -r -d '' file; do
     base="$(basename -- "$file")"
     case "$file" in
-      aosp-src/*|out/*|refs/*|aosp/local_manifests/*)
+      aosp-src/*|out/*|refs/*|aosp/local_manifests/*|aosp/vendor/aura-gapps/*)
         leaks="${leaks}  $file"$'\n'
         continue
         ;;
@@ -182,12 +182,25 @@ check_xml() {
     if ! xmllint --noout "$f" 2>&1; then
       bad=1
     fi
-  done < <(find manifests aosp/vendor/dios aosp/device/dios -name '*.xml' -print0 2>/dev/null)
+  done < <(find manifests aosp/vendor/dios aosp/device/dios aosp/packages -name '*.xml' -print0 2>/dev/null)
 
   if (( bad != 0 )); then
     fail "XML validation failed"
   else
-    pass "XML validity guard (manifests/, aosp/vendor/dios/, aosp/device/dios/)"
+    pass "XML validity guard (manifests/, aosp/vendor/dios/, aosp/device/dios/, aosp/packages/)"
+  fi
+}
+
+# 6. Retired Rust-UI & MicroG guard
+check_no_legacy_rust_ui_or_microg() {
+  local pattern='DIOS-UI|DIOSShell|DIOSBridge|DIOSFallbackThemeOverlay|libdios_android|dios-desktop|microg'
+  local hits=""
+  hits="$(grep -rnIE -i --exclude='audit-monorepo.sh' "$pattern" aosp/ scripts/ devices.toml DIOS.cfg README.md 2>/dev/null | grep -v '/target/' | grep -vE '^scripts/DIOS-build\.sh:[0-9]+: +"(packages/apps/DIOSShell|packages/services/DIOSBridge|vendor/dios/overlays/DIOSFallbackThemeOverlay)" \\$' || true)"
+  if [[ -n "$hits" ]]; then
+    printf '%s\n' "$hits" >&2
+    fail "Legacy Rust-UI or MicroG reference detected"
+  else
+    pass "Zero legacy Rust-UI & zero MicroG guard"
   fi
 }
 
@@ -233,6 +246,7 @@ check_internal_leaks
 check_zero_third_party_repos
 check_devices_toml
 check_xml
+check_no_legacy_rust_ui_or_microg
 check_shell
 
 if (( FAILURES > 0 )); then

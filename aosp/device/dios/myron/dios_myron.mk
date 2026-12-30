@@ -9,12 +9,11 @@
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit_only.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
 
-# Shared SM8850 platform, DIOS Core, Pixel/Snapdragon AI seam, and AURA-GApps hook
+# Shared SM8850 platform, DIOS Core (incl. built-in AURA-GApps hook), and Snapdragon AI seam
 WITH_AURA_RECOVERY ?= true
 $(call inherit-product, device/dios/sm8850-common/sm8850.mk)
 $(call inherit-product, vendor/dios/config/common.mk)
 $(call inherit-product, vendor/dios/config/pixel_ai_snapdragon.mk)
-$(call inherit-product, vendor/dios/config/aura_gapps.mk)
 
 # Optional extracted HyperOS proprietary vendor tree
 $(call inherit-product-if-exists, vendor/xiaomi/myron/myron-vendor.mk)

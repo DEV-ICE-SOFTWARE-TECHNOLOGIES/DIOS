@@ -54,9 +54,8 @@ ifndef BOARD_PREBUILT_SYSTEM_DLKMIMAGE
 BOARD_SYSTEM_DLKMIMAGE_FILE_SYSTEM_TYPE := ext4
 endif
 
-# Generous dynamic partition headroom for AURA-GApps (profile_dios_snapdragon)
-# Avoids Error-70 out-of-space workarounds when flashing GApps onto vanilla builds.
-ifeq ($(or $(WITH_AURA_GAPPS),none),none)
+# Generous dynamic partition headroom for built-in AURA-GApps (dios_snapdragon)
+ifeq ($(wildcard vendor/aura-gapps/aura-gapps.mk),)
 BOARD_PRODUCTIMAGE_PARTITION_RESERVED_SIZE := 2147483648
 BOARD_SYSTEM_EXTIMAGE_PARTITION_RESERVED_SIZE := 536870912
 BOARD_SYSTEMIMAGE_PARTITION_RESERVED_SIZE := 536870912

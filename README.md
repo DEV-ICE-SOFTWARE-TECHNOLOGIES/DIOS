@@ -4,13 +4,15 @@
 
 # DIOS (AURA OS) — DevIce Operating System
 
-**DIOS (AURA OS)** is a daily-driver Android OS for smartphones and tablets built on **Clean AOSP 17** (`android-17.0.0_r2`) paired with a **100% Pure-Rust system UI** (`wgpu`/Vulkan) — converged directly with [`DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA`](https://github.com/DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA) under the **Engine-unter-OS** architecture: unified Pure-Rust daemon (`aurad`, IPC v2 with `SO_PEERCRED` + `SO_PEERSEC` role enforcement, replacing deprecated `diosd`), native recovery (`aura-recovery` via `overrides: ["recovery"]` for full ROM targets, `stock-hijack` via `DIOS-build.sh hijack-recovery` for GSIs), `/metadata/aura/theme.toml` sync, and unified `avb_custom_key` / AVB-Yellow contract (`BoardConfigAvb.mk`).
+**DIOS (AURA OS)** is a Pixel-grade daily-driver Android OS built on **Clean AOSP 17** (`android-17.0.0_r2`) with **built-in `AURA-GApps` integrated directly at Soong build time** (no separate GApps flashing) and converged with the Rust power-core from [`DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA`](https://github.com/DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA) (`aurad`, native `aura-recovery`, `aura-su`, `aura-pkg`, `aura-wasm` WebFlasher).
 
-## Parity-First 2-Stage Strategy
+## Architecture
 
-1. **Stage 1 — 1:1 Stock Pixel Android 17 in Pure Rust (*Active Focus*, Phases 1–2 / P0–P6):** Uncompromising 1:1 parity (`cheetah`, `1440×3120 @ 560dpi`) in `DIOS-UI` + `DIOSBridge` + `aurad` (legacy `diosd` deprecated fallback) with WGSL SDFs, 120 Hz Dual-Kawase blur, Pure-Rust text shaping & emojis, and `DIOSFallbackThemeOverlay`.
-2. **Stage 2 — Material X & Modular Android Heritage Engine (Phases 3–4):** Vibrant Android-11 & IBM Design palettes, 120 Hz AURA spring physics, IBM Sonic Brand audio/haptics, Android-11-Plus Settings, plus modular trait-based Android classics (Honeycomb bar, 2-Button Hybrid, Jelly Bean `GlowPad`, 3D Rolodex, WGSL Nexus live wallpapers).
-3. **Phase 5 — AURA Subsystem Merge & `AVB Yellow` Lock:** Unified Pure-Rust OS with verified boot (`dm-verity`, `SELinux Enforcing`, `avb_custom_key`).
+1. **Native Clean AOSP 17 Base:** Real AOSP 17 `SystemUI`, `Settings`, and Framework with zero UI overrides.
+2. **Built-in `AURA-GApps` (Soong Build-Time, Zero-Blob in Git):** `DIOS_WITH_GAPPS ?= true` hooks `aosp-src/vendor/aura-gapps/aura-gapps.mk` directly into `product.img` / `system_ext.img` with `dexpreopt` (`dios_snapdragon` profile: Pixel Launcher, GMS Core, Play Store, Pixel Themes/Wallpapers/Sounds, Google Sans Flex/Clock, ASI, Recorder, Gboard, and Snapdragon Gemini Nano / AICore via Qualcomm QNN/HTP). Proprietary APKs are never committed to this Git repository.
+3. **Minimal Update-Safe Extensions:** `DIOSPixelOverlays` (Pixel M3E defaults & 120 Hz), minimal `// DIOS:` patches in `aosp/patches/`, and the slim `DIOSHardwareService` (`aurad` IPC v2 + `XiaomiTouchHalClient`).
+4. **Rust Power-Core (`~/AURA`):** Unified `aurad` daemon (`/dev/socket/aurad`, `SO_PEERCRED` + `SO_PEERSEC`, GID `7500`), native `aura-recovery` (116 FPS DRM/KMS + Touch DLKM), and `BoardConfigAvb.mk` verified-boot contract.
+5. **On-Top Roadmap:** `DIOSExperience` settings hub, Material X, 2-Button Navigation, Honeycomb Combined System Bar, Pie Controls, and Android Heritage modules.
 
 ## Monorepo Structure
 
@@ -23,15 +25,17 @@ DIOS/
 ├── scripts/
 │   ├── setup-env.sh             # Multi-host environment setup (MOTHERBASE default)
 │   ├── DIOS-build.sh            # Data-driven multi-device build orchestrator (reads devices.toml)
-│   ├── DIOS-build-apk.sh        # ~10s DIOSShell platform APK live-test loop
-│   └── audit-monorepo.sh        # Automated zero-blob, Clean-AOSP, manifest & script hygiene gate
-├── DIOS-UI/                     # Device-independent Pure-Rust UI workspace (wgpu/WGSL)
+│   ├── package-release.py       # Zstd chunk packager & Ed25519 manifest signer
+│   └── audit-monorepo.sh        # Automated zero-blob, Clean-AOSP, legacy-guard & script hygiene gate
 ├── manifests/                   # Optional empty hook dir (0 external third-party repos)
 ├── aosp/                        # 1:1 AOSP tree overlay (staged generically into aosp-src/)
-│   ├── packages/                # DIOSBridge (aurad IPC v2), DIOSShell, deprecated DIOSDaemon fallback
-│   ├── vendor/dios/             # DIOS Core, aura/ Soong integration, BoardConfigAvb.mk, SEPolicy, fonts, RRO
+│   ├── packages/
+│   │   ├── overlays/            # DIOSPixelOverlays (static M3E & 120 Hz RRO)
+│   │   └── services/            # DIOSHardwareService (aurad + XiaomiTouchHalClient), legacy DIOSDaemon
+│   ├── patches/                 # Minimal, documented // DIOS: diffs for fast QPR/Android 18 rebases
+│   ├── vendor/dios/             # DIOS Core, built-in AURA-GApps hook, aura/, BoardConfigAvb.mk, SEPolicy
 │   └── device/dios/
-│       ├── gsi/                 # Universal ARM64 GSI fallback target (`stock-hijack`)
+│       ├── gsi/                 # Universal ARM64 GSI target (`stock-hijack`)
 │       ├── sm8850-common/       # Clean AOSP 17 SM8850 base + clean-room Enforcing SEPolicy
 │       └── myron/               # POCO F8 Ultra (`native` aura-recovery + prebuilt stock GKI extract-files/)
 ├── refs/                        # [gitignored] Local reference dumps & firmware
@@ -40,25 +44,16 @@ DIOS/
 
 ## Supported Devices
 
-DIOS builds **100% self-contained** from **Clean AOSP 17** (`android-17.0.0_r2`) + this monorepo + locally extracted stock firmware (prebuilt stock GKI kernel, `dtb`, `dtbo.img`, `vendor_boot.img`, `vendor.img`, `odm.img`, `vendor_dlkm.img`, `system_dlkm.img`) with **zero third-party ROM/kernel repositories**.
+DIOS builds **100% self-contained** from **Clean AOSP 17** (`android-17.0.0_r2`) + this monorepo + locally extracted stock firmware with **zero third-party ROM/kernel repositories**.
 
 | ID | Device | SoC | Lunch Target | Build Target | External Repos | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `myron` | POCO F8 Ultra | SM8850-AC | `dios_myron-trunk_staging-userdebug` | `otapackage` | `0` (Self-Contained) | `aurad` + native `aura-recovery` |
-| `gsi` | DIOS Generic System Image (ARM64) | generic-arm64 | `dios_arm64-trunk_staging-userdebug` | `systemimage` | `0` (Self-Contained) | `aurad` + `stock-hijack` · DSU verified |
-
-## Add a New Device in 3 Steps
-
-1. Add the device tree under `aosp/device/dios/<device>/` (plus `aosp/device/dios/<soc>-common/` with clean-room Apache-2.0 SEPolicy and `extract-files/` for local stock GKI/vendor prebuilts — no third-party kernel/ROM repos).
-2. Register `[devices.<device>]` in [`devices.toml`](./devices.toml) (`lunch_target`, `device_dir`, `manifests = []`, `build_target`, optional `extract_script`).
-3. Verify and stage: `./scripts/audit-monorepo.sh && ./scripts/DIOS-build.sh --device <device> stage`
+| `myron` | POCO F8 Ultra | SM8850-AC | `dios_myron-trunk_staging-userdebug` | `otapackage` | `0` (Self-Contained) | `aurad` + native `aura-recovery` · `Enforcing` |
+| `gsi` | DIOS Generic System Image (ARM64) | generic-arm64 | `dios_arm64-trunk_staging-userdebug` | `systemimage` | `0` (Self-Contained) | `aurad` + `stock-hijack` |
 
 ## Quick Start
 
 ```bash
-# Desktop-first Pure-Rust UI simulator
-cd DIOS-UI && cargo run -p dios-desktop
-
 # Inspect registered devices & run hygiene audit
 ./scripts/DIOS-build.sh devices
 ./scripts/audit-monorepo.sh

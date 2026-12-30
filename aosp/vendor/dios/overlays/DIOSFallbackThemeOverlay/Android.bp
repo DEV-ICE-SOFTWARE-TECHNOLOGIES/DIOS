@@ -1,6 +1,0 @@
-runtime_resource_overlay {
-    name: "DIOSFallbackThemeOverlay",
-    product_specific: true,
-    manifest: "AndroidManifest.xml",
-    resource_dirs: ["res"],
-}

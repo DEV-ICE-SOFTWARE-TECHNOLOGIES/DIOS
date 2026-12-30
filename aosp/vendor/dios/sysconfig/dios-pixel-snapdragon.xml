@@ -26,6 +26,6 @@
     <allow-in-data-usage-save package="com.google.android.as.oss" />
     <allow-in-data-usage-save package="com.google.android.aicore" />
 
-    <!-- Explicit DIOS UI sovereignty: third-party SystemUI/Launcher never auto-bound -->
+    <!-- Native AOSP 17 SystemUI & Settings remain authoritative; SetupWizard runs optionally -->
     <disabled-until-used-preinstalled-carrier-app package="com.google.android.setupwizard" />
 </config>

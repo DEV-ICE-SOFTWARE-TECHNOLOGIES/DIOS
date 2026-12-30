@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <privapp-permissions package="org.dios.bridge">
+        <permission name="org.dios.permission.AURAD_IPC" />
+    </privapp-permissions>
+</permissions>

@@ -18,7 +18,9 @@ JOBS_OVERRIDDEN=false
 LUNCH_EXPLICIT=false
 GAPPS_EXPLICIT=false
 DIOS_DEVICE="${DIOS_DEFAULT_DEVICE:-myron}"
-DIOS_GAPPS="${DIOS_DEFAULT_GAPPS:-none}"
+DIOS_WITH_GAPPS="${DIOS_WITH_GAPPS:-true}"
+DIOS_GAPPS="${DIOS_DEFAULT_GAPPS:-dios_snapdragon}"
+REQUIRE_GAPPS=false
 BUILD_AURA=false
 ORIG_ARGS=("$@")
 
@@ -53,7 +55,8 @@ Global Options:
   --dry-run                 Print commands without executing them
   --container <name>        Force Distrobox delegation into <name> (optional fallback)
   --device <id>             Select target device from devices.toml (default from DIOS.cfg)
-  --gapps <profile>         Set WITH_AURA_GAPPS (none|dios_snapdragon|core|microg)
+  --gapps <profile>         Set WITH_AURA_GAPPS (dios_snapdragon|core|none)
+  --require-gapps           Fail if aosp-src/vendor/aura-gapps/aura-gapps.mk is missing
   --lunch <target>          Override AOSP lunch target from devices.toml
   --build-aura              Build AURA aarch64-musl prebuilts in ../AURA before staging
   -j, --jobs <count>        Override parallel build jobs (default: 20 for full image, 32 for components)
@@ -70,7 +73,7 @@ Commands:
                             Clean AOSP build artifacts (or Rust targets with --rust)
   build [--dev] [target...] Run Soong build (default from devices.toml; USE_CCACHE=0, -j20, GOMEMLIMIT=18GiB, -Xmx4g);
                             --dev sets WITH_DEXPREOPT=false for fast dev builds
-                            (component fast-build: DIOSBridge DIOSShell diosd DIOSFallbackThemeOverlay with -j32, -Xmx4g)
+                            (component fast-build: DIOSHardwareService DIOSPixelOverlays aurad aura_recovery_bin with -j32, -Xmx4g)
   package [--input <path>] [--output-dir <dir>] [--recovery-img <path>] [--version <ver>] [--release-tag <tag>]
           [--signing-key <path>] [--gapps-pubkey <hex>] [--with-offline-gapps <zip>] [--offline-profile <id>]
           [--aura-bin <path>] [--legacy-package]
@@ -245,13 +248,22 @@ PY
     DIOS_DEFAULT_BUILD_TARGET="$DEV_BUILD_TARGET"
   fi
   if [[ "$GAPPS_EXPLICIT" == false ]]; then
-    DIOS_GAPPS="${DEV_DEFAULT_GAPPS:-${DIOS_DEFAULT_GAPPS:-none}}"
+    if [[ "$DIOS_WITH_GAPPS" == "true" ]]; then
+      DIOS_GAPPS="${DEV_DEFAULT_GAPPS:-${DIOS_DEFAULT_GAPPS:-dios_snapdragon}}"
+    else
+      DIOS_GAPPS="none"
+    fi
   fi
 
   case "$DIOS_GAPPS" in
-    none|dios_snapdragon|core|microg) ;;
+    dios_snapdragon|core)
+      DIOS_WITH_GAPPS="true"
+      ;;
+    none)
+      DIOS_WITH_GAPPS="false"
+      ;;
     *)
-      die "Unsupported --gapps '$DIOS_GAPPS'. Expected: none, dios_snapdragon, core, or microg."
+      die "Unsupported --gapps '$DIOS_GAPPS'. Expected: dios_snapdragon, core, or none."
       ;;
   esac
 }
@@ -468,6 +480,25 @@ PY
   log "Staged AURA prebuilts into $prebuilt_dir"
 }
 
+stage_aura_gapps() {
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  local sibling_gapps="$DIOS_ROOT/../AURA-GApps/soong"
+  local dst_gapps="$aosp_dir/vendor/aura-gapps"
+
+  if [[ "$DIOS_WITH_GAPPS" != "true" || "$DIOS_GAPPS" == "none" ]]; then
+    return 0
+  fi
+
+  if [[ -f "$sibling_gapps/aura-gapps.mk" ]]; then
+    log "Staging built-in AURA-GApps Soong tree from $sibling_gapps -> $dst_gapps"
+    mirror_dir "$sibling_gapps" "$dst_gapps"
+  elif [[ -f "$dst_gapps/aura-gapps.mk" ]]; then
+    log "Built-in AURA-GApps Soong tree ready at $dst_gapps"
+  else
+    warn "Built-in AURA-GApps Soong tree not found at $dst_gapps/aura-gapps.mk (Phase 2 generator not yet run); continuing with clean native AOSP 17 base."
+  fi
+}
+
 link_dios_modules() {
   local aosp_dir="$DIOS_ROOT/aosp-src"
   local rel_paths=("vendor/dios")
@@ -487,9 +518,17 @@ link_dios_modules() {
   local dev_rel="${DEV_DIR#aosp/}"
   rel_paths+=("$dev_rel")
 
-  # Remove stale GSI/vendor paths moved or replaced to prevent Soong errors.
+  # Remove stale/retired paths so Soong never sees ghost modules.
   local stale
-  for stale in "device/dios/gsi/fonts" "device/dios/gsi/overlays" "vendor/dios/Android.bp" "vendor/dios/qti-compat"; do
+  for stale in \
+    "device/dios/gsi/fonts" \
+    "device/dios/gsi/overlays" \
+    "vendor/dios/Android.bp" \
+    "vendor/dios/qti-compat" \
+    "packages/apps/DIOSShell" \
+    "packages/services/DIOSBridge" \
+    "vendor/dios/overlays/DIOSFallbackThemeOverlay" \
+    "vendor/dios/overlays"; do # allow-stale-cleanup
     if [[ -e "$aosp_dir/$stale" || -L "$aosp_dir/$stale" ]]; then
       if [[ "$DRY_RUN" == true ]]; then
         log "[dry-run] Remove stale staged path: $aosp_dir/$stale"
@@ -505,19 +544,8 @@ link_dios_modules() {
   done
 
   stage_aura_prebuilts
+  stage_aura_gapps
   stage_local_manifests
-
-  local shell_so="$DIOS_ROOT/DIOS-UI/target/aarch64-linux-android/release/libdios_android.so"
-  local shell_jni_dst="$aosp_dir/packages/apps/DIOSShell/jni/arm64-v8a/libdios_android.so"
-  if [[ -f "$shell_so" ]]; then
-    if [[ "$DRY_RUN" == true ]]; then
-      log "[dry-run] Stage $shell_jni_dst <- $shell_so"
-    else
-      mkdir -p "$(dirname -- "$shell_jni_dst")"
-      [[ -L "$shell_jni_dst" ]] && rm -f "$shell_jni_dst"
-      ln -f "$shell_so" "$shell_jni_dst" 2>/dev/null || cp -f "$shell_so" "$shell_jni_dst"
-    fi
-  fi
 }
 
 preflight_checks() {
@@ -549,13 +577,13 @@ preflight_checks() {
     fi
   fi
 
-  if [[ "$DIOS_GAPPS" != "none" ]]; then
-    local gapps_mk="$aosp_dir/vendor/aura-gapps/profiles/${DIOS_GAPPS}.mk"
-    if [[ ! -f "$gapps_mk" ]]; then
-      if [[ "$DRY_RUN" == true ]]; then
-        warn "AURA-GApps profile missing ($gapps_mk). Link or clone vendor/aura-gapps before building with --gapps $DIOS_GAPPS."
+  if [[ "$DIOS_WITH_GAPPS" == "true" && "$DIOS_GAPPS" != "none" ]]; then
+    local gapps_root_mk="$aosp_dir/vendor/aura-gapps/aura-gapps.mk"
+    if [[ ! -f "$gapps_root_mk" ]]; then
+      if [[ "$REQUIRE_GAPPS" == true && "$DRY_RUN" == false ]]; then
+        die "Missing built-in AURA-GApps Soong tree ($gapps_root_mk). Generate or stage vendor/aura-gapps first."
       else
-        die "Missing AURA-GApps profile ($gapps_mk). Clone DEV-ICE-SOFTWARE-TECHNOLOGIES/AURA-GApps into $aosp_dir/vendor/aura-gapps."
+        warn "Built-in AURA-GApps Soong tree not found ($gapps_root_mk); continuing with clean native AOSP 17 base."
       fi
     fi
   fi
@@ -641,16 +669,15 @@ cmd_clean() {
   done
 
   if [[ "$mode" == "rust" ]]; then
-    for crate_dir in "$DIOS_ROOT/DIOS-UI" "$DIOS_ROOT/aosp/packages/services/DIOSDaemon"; do
-      if [[ -f "$crate_dir/Cargo.toml" ]]; then
-        log "Cleaning Rust targets in $crate_dir..."
-        if [[ "$DRY_RUN" == true ]]; then
-          log "[dry-run] (cd $crate_dir && cargo clean)"
-        else
-          (cd "$crate_dir" && cargo clean)
-        fi
+    local crate_dir="$DIOS_ROOT/aosp/packages/services/DIOSDaemon"
+    if [[ -f "$crate_dir/Cargo.toml" ]]; then
+      log "Cleaning Rust targets in $crate_dir..."
+      if [[ "$DRY_RUN" == true ]]; then
+        log "[dry-run] (cd $crate_dir && cargo clean)"
+      else
+        (cd "$crate_dir" && cargo clean)
       fi
-    done
+    fi
     return 0
   fi
 
@@ -752,7 +779,7 @@ cmd_build() {
     else
       log "[dry-run] export USE_CCACHE=0 (ccache disabled; using incremental out/)"
     fi
-    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && WITH_AURA_ENGINE=$DEV_AURA_ENGINE WITH_AURA_RECOVERY=$with_aura_recovery DIOS_AVB_LOCK_MODE=$DEV_AVB_LOCK_MODE WITH_AURA_GAPPS=$DIOS_GAPPS lunch $DIOS_LUNCH_TARGET && WITH_AURA_ENGINE=$DEV_AURA_ENGINE WITH_AURA_RECOVERY=$with_aura_recovery DIOS_AVB_LOCK_MODE=$DEV_AVB_LOCK_MODE WITH_AURA_GAPPS=$DIOS_GAPPS USE_CCACHE=$use_ccache_val GOMEMLIMIT=$gomemlimit GOGC=$gogc _JAVA_OPTIONS=\"$java_opts\"$dexpreopt_note m ${make_args[*]} ${targets[*]})"
+    log "[dry-run] (cd $aosp_dir && source build/envsetup.sh && WITH_AURA_ENGINE=$DEV_AURA_ENGINE WITH_AURA_RECOVERY=$with_aura_recovery DIOS_AVB_LOCK_MODE=$DEV_AVB_LOCK_MODE DIOS_WITH_GAPPS=$DIOS_WITH_GAPPS WITH_AURA_GAPPS=$DIOS_GAPPS lunch $DIOS_LUNCH_TARGET && WITH_AURA_ENGINE=$DEV_AURA_ENGINE WITH_AURA_RECOVERY=$with_aura_recovery DIOS_AVB_LOCK_MODE=$DEV_AVB_LOCK_MODE DIOS_WITH_GAPPS=$DIOS_WITH_GAPPS WITH_AURA_GAPPS=$DIOS_GAPPS USE_CCACHE=$use_ccache_val GOMEMLIMIT=$gomemlimit GOGC=$gogc _JAVA_OPTIONS=\"$java_opts\"$dexpreopt_note m ${make_args[*]} ${targets[*]})"
     return 0
   fi
 
@@ -762,6 +789,7 @@ cmd_build() {
   export WITH_AURA_ENGINE="$DEV_AURA_ENGINE"
   export WITH_AURA_RECOVERY="$with_aura_recovery"
   export DIOS_AVB_LOCK_MODE="$DEV_AVB_LOCK_MODE"
+  export DIOS_WITH_GAPPS="$DIOS_WITH_GAPPS"
   export WITH_AURA_GAPPS="$DIOS_GAPPS"
   export USE_CCACHE="$use_ccache_val"
   if [[ "$use_ccache_val" == "1" ]]; then
@@ -1473,10 +1501,14 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --gapps)
-      [[ $# -ge 2 ]] || die "--gapps requires an argument (none, dios_snapdragon, core, microg)"
+      [[ $# -ge 2 ]] || die "--gapps requires an argument (dios_snapdragon, core, none)"
       DIOS_GAPPS="$2"
       GAPPS_EXPLICIT=true
       shift 2
+      ;;
+    --require-gapps)
+      REQUIRE_GAPPS=true
+      shift
       ;;
     --lunch)
       [[ $# -ge 2 ]] || die "--lunch requires an argument"

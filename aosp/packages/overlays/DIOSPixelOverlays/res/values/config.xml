@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Default high refresh rate (120 Hz LTPO) -->
+    <integer name="config_defaultRefreshRate">0</integer>
+    <integer name="config_defaultPeakRefreshRate">120</integer>
+    <!-- Gestural navigation default (0=3-button, 1=2-button, 2=gestural) -->
+    <integer name="config_navBarInteractionMode">2</integer>
+</resources>

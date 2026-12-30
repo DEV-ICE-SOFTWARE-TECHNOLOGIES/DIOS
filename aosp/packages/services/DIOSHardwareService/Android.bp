@@ -1,0 +1,24 @@
+//
+// SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+android_app {
+    name: "DIOSHardwareService",
+    srcs: ["src/**/*.java"],
+    manifest: "AndroidManifest.xml",
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    compile_multilib: "64",
+    optimize: {
+        enabled: false,
+    },
+    required: ["privapp-permissions-dioshardware.xml"],
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-dioshardware.xml",
+    src: "privapp-permissions-dioshardware.xml",
+    sub_dir: "permissions",
+}

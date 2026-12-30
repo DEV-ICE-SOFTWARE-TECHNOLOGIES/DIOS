@@ -14,9 +14,8 @@ $(call inherit-product, $(SRC_TARGET_DIR)/product/base_product.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/board/generic_arm64/device.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/gsi_release.mk)
 
-# Shared DIOS Core & optional AURA-GApps integration
+# Shared DIOS Core (incl. built-in AURA-GApps hook)
 $(call inherit-product, vendor/dios/config/common.mk)
-$(call inherit-product, vendor/dios/config/aura_gapps.mk)
 
 PRODUCT_NAME := dios_arm64
 PRODUCT_DEVICE := gsi

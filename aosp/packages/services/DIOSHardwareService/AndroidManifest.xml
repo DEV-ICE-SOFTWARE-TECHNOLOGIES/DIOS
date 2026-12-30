@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.dios.bridge"
+    android:versionCode="2"
+    android:versionName="1.0.0">
+
+    <uses-sdk
+        android:minSdkVersion="35"
+        android:targetSdkVersion="37" />
+
+    <permission
+        android:name="org.dios.permission.AURAD_IPC"
+        android:protectionLevel="signature|privileged" />
+
+    <uses-permission android:name="org.dios.permission.AURAD_IPC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <application
+        android:name=".DIOSHardwareApp"
+        android:allowBackup="false"
+        android:directBootAware="true"
+        android:persistent="true"
+        android:label="DIOSHardwareService">
+
+        <service
+            android:name=".DIOSHardwareService"
+            android:directBootAware="true"
+            android:exported="true"
+            android:permission="org.dios.permission.AURAD_IPC">
+            <intent-filter>
+                <action android:name="org.dios.hardware.ACTION_BIND" />
+                <action android:name="org.dios.hardware.ACTION_SET_TOUCH_FEATURE" />
+            </intent-filter>
+        </service>
+
+        <receiver
+            android:name=".DIOSHardwareBootReceiver"
+            android:directBootAware="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

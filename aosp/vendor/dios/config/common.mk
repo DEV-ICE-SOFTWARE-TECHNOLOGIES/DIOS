@@ -2,24 +2,23 @@
 # SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# DIOS Core (hardware-independent system components)
+# DIOS Core (native Clean AOSP 17 + built-in AURA-GApps + DIOSHardwareService)
 #
-# UI Sovereignty Contract (enforced via Soong overrides):
-#   - DIOSBridge overrides: SystemUI
-#   - DIOSShell overrides: Launcher3, Launcher3QuickStep, Settings, Dialer,
-#     LatinIME, Contacts, Messaging, Calendar, DeskClock, Gallery2, Music,
-#     Browser2, QuickSearchBox, ExactCalculator, WallpaperPicker2, ThemePicker,
-#     LiveWallpapersPicker, BasicDreams, PhotoTable, EasterEgg
+# Architecture:
+#   - Real AOSP 17 SystemUI, Settings, and Framework (zero overrides)
+#   - DIOSHardwareService (org.dios.bridge): slim aurad + XiaomiTouchHalClient bridge
+#   - DIOSPixelOverlays: static Pixel M3E & 120 Hz RRO (no SystemUI/Keyguard hijacks)
+#   - Built-in AURA-GApps hook via vendor/dios/config/aura_gapps.mk (DIOS_WITH_GAPPS ?= true)
 #
 
-# Engine-unter-OS feature flags (override per device before inheriting common.mk)
+# Engine-unter-OS & built-in GApps feature flags (override per device before inheriting common.mk)
 WITH_AURA_ENGINE ?= true
 WITH_AURA_RECOVERY ?= false
+DIOS_WITH_GAPPS ?= true
 
 PRODUCT_PACKAGES += \
-    DIOSBridge \
-    DIOSShell \
-    DIOSFallbackThemeOverlay
+    DIOSHardwareService \
+    DIOSPixelOverlays
 
 ifeq ($(WITH_AURA_ENGINE),true)
 PRODUCT_PACKAGES += aurad
@@ -37,9 +36,12 @@ PRODUCT_PACKAGES += \
 PRODUCT_SYSTEM_DEFAULT_PROPERTIES += ro.dios.recovery=aura
 endif
 
-# Static Runtime Resource Overlay for framework fallback popups (Stock Pixel 17 M3 parity)
+# Static Runtime Resource Overlay for Pixel 17 M3E defaults & 120 Hz refresh rate
 PRODUCT_RRO_PACKAGES += \
-    DIOSFallbackThemeOverlay
+    DIOSPixelOverlays
+
+# Built-in AURA-GApps Soong integration (zero separate post-flash GApps step)
+$(call inherit-product, vendor/dios/config/aura_gapps.mk)
 
 # DIOS Runtime Defaults
 PRODUCT_SYSTEM_DEFAULT_PROPERTIES += \
