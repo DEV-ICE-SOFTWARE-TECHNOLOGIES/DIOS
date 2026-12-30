@@ -1121,13 +1121,9 @@ source_glob = "GCS"
 optional = true
 profiles = ["dios_snapdragon"]
 
-[[packages]]
-group = "pixel_carrier_and_extras"
-canonical_name = "Flipendo"
-partition = "system_ext"
-install_dir = "app"
-source_glob = "Flipendo"
-profiles = ["dios_snapdragon"]
+# Removed after live myron verification (not in hard_blocklist):
+#   Flipendo: FATAL EXCEPTION SecurityException (WRITE_SECURE_SETTINGS); requires Google
+#     platform key signature (MANAGE_DISPLAYS, SUSPEND_APPS, DEVICE_POWER, INTERACT_ACROSS_USERS_FULL).
 
 [[packages]]
 group = "pixel_carrier_and_extras"
@@ -1145,13 +1141,11 @@ install_dir = "priv-app"
 source_glob = "EuiccGoogleOverlay"
 profiles = ["dios_snapdragon"]
 
-[[packages]]
-group = "pixel_carrier_and_extras"
-canonical_name = "EuiccSupportPixel"
-partition = "system_ext"
-install_dir = "priv-app"
-source_glob = "EuiccSupportPixel"
-profiles = ["dios_snapdragon"]
+# Removed after live myron verification (not in hard_blocklist):
+#   EuiccSupportPixel: FATAL EXCEPTION crash loop "Cannot find SIM slot mapping for device: myron"
+#     in com.google.euiccpixel.service.PsimVoltageCheckService (EuiccGoogle stays enabled).
+#   UwbVendorService: no Qorvo UWB HAL on myron; 20x/sec SELinux avc denied { find } on
+#     hardware.qorvo.uwb.IUwbVendor/default.
 
 [[packages]]
 group = "pixel_carrier_and_extras"
@@ -1159,14 +1153,6 @@ canonical_name = "EuiccSupportPixelPermissions"
 partition = "system_ext"
 install_dir = "priv-app"
 source_glob = "EuiccSupportPixelPermissions"
-profiles = ["dios_snapdragon"]
-
-[[packages]]
-group = "pixel_carrier_and_extras"
-canonical_name = "UwbVendorService"
-partition = "system_ext"
-install_dir = "priv-app"
-source_glob = "UwbVendorService"
 profiles = ["dios_snapdragon"]
 
 # --- Exact Soong overrides (replace AOSP duplicates cleanly) ---
