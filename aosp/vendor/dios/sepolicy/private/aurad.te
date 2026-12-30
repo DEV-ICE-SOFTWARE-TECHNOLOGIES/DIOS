@@ -29,6 +29,10 @@ recovery_only(`
   allow recovery vendor_file:system module_load;
   allow recovery vendor_file:dir r_dir_perms;
   allow recovery vendor_file:file r_file_perms;
+  allow recovery sysfs:file w_file_perms;
+  allow recovery tmpfs:fifo_file create_file_perms;
+  allow kernel { vendor_file unlabeled }:dir r_dir_perms;
+  allow kernel { vendor_file unlabeled }:file r_file_perms;
 ')
 
 # Read /data/system/packages.list for SO_PEERCRED + SO_PEERSEC package verification

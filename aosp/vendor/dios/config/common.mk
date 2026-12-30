@@ -21,7 +21,8 @@ PRODUCT_PACKAGES += \
     DIOSExperience \
     DIOSPixelOverlays \
     DIOSOverlayOledBlack \
-    DIOSOverlayMaterialX
+    DIOSOverlayMaterialX \
+    NavigationBarMode2ButtonOverlay
 
 ifeq ($(WITH_AURA_ENGINE),true)
 PRODUCT_PACKAGES += aurad
