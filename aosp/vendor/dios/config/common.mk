@@ -18,7 +18,10 @@ DIOS_WITH_GAPPS ?= true
 
 PRODUCT_PACKAGES += \
     DIOSHardwareService \
-    DIOSPixelOverlays
+    DIOSExperience \
+    DIOSPixelOverlays \
+    DIOSOverlayOledBlack \
+    DIOSOverlayMaterialX
 
 ifeq ($(WITH_AURA_ENGINE),true)
 PRODUCT_PACKAGES += aurad

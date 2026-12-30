@@ -3,9 +3,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 
+java_library {
+    name: "dios-hardware-aidl",
+    srcs: ["aidl/**/*.aidl"],
+    aidl: {
+        local_include_dirs: ["aidl"],
+    },
+    platform_apis: true,
+}
+
 android_app {
     name: "DIOSHardwareService",
     srcs: ["src/**/*.java"],
+    static_libs: ["dios-hardware-aidl"],
     manifest: "AndroidManifest.xml",
     platform_apis: true,
     certificate: "platform",

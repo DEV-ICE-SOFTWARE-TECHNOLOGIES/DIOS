@@ -1,0 +1,417 @@
+diff --git a/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeScene.kt b/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeScene.kt
+index f2cb83454..342f58786 100644
+--- a/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeScene.kt
++++ b/packages/SystemUI/compose/features/src/com/android/systemui/shade/ui/composable/ShadeScene.kt
+@@ -54,6 +54,7 @@ import androidx.compose.runtime.setValue
+ import androidx.compose.runtime.snapshotFlow
+ import androidx.compose.ui.Alignment
+ import androidx.compose.ui.Modifier
++import androidx.compose.ui.graphics.Color
+ import androidx.compose.ui.graphics.CompositingStrategy
+ import androidx.compose.ui.graphics.graphicsLayer
+ import androidx.compose.ui.layout.findRootCoordinates
+@@ -103,6 +104,8 @@ import com.android.internal.jank.InteractionJankMonitor
+ import com.android.systemui.Flags
+ import com.android.systemui.Flags.enableShortContentOverscrollUnconditionally
+ import com.android.systemui.blur.ui.composable.blur
++import com.android.systemui.brightness.ui.compose.BrightnessSliderContainer
++import com.android.systemui.brightness.ui.compose.ContainerColors
+ import com.android.systemui.common.ui.composable.motionDriverOnCoordinates
+ import com.android.systemui.common.ui.compose.windowinsets.CutoutLocation
+ import com.android.systemui.common.ui.compose.windowinsets.LocalDisplayCutout
+@@ -511,14 +514,45 @@ private fun ContentScope.SingleShade(
+                                             Modifier
+                                         }
+ 
+-                                    QuickQuickSettings(
+-                                        qqsViewModel,
+-                                        listening = { listening },
+-                                        modifier =
+-                                            Modifier.sysuiResTag("quick_qs_panel")
+-                                                .then(revealModifier),
+-                                        enableRevealEffect = enableRevealEffect,
+-                                    )
++                                    // DIOS-HOOK: Optional brightness slider inside Quick Quick Settings.
++                                    if (viewModel.showBrightnessInQqs) {
++                                        val qqsBrightnessViewModel =
++                                            rememberViewModel(
++                                                traceName = "shade_scene_qqs_brightness"
++                                            ) {
++                                                viewModel.brightnessSliderViewModelFactory.create(
++                                                    supportsMirroring = false
++                                                )
++                                            }
++                                        Column(verticalArrangement = spacedBy(12.dp)) {
++                                            QuickQuickSettings(
++                                                qqsViewModel,
++                                                listening = { listening },
++                                                modifier =
++                                                    Modifier.sysuiResTag("quick_qs_panel")
++                                                        .then(revealModifier),
++                                                enableRevealEffect = enableRevealEffect,
++                                            )
++                                            BrightnessSliderContainer(
++                                                viewModel = qqsBrightnessViewModel,
++                                                containerColors =
++                                                    ContainerColors(
++                                                        Color.Transparent,
++                                                        ContainerColors.defaultContainerColor,
++                                                    ),
++                                                modifier = Modifier.fillMaxWidth(),
++                                            )
++                                        }
++                                    } else {
++                                        QuickQuickSettings(
++                                            qqsViewModel,
++                                            listening = { listening },
++                                            modifier =
++                                                Modifier.sysuiResTag("quick_qs_panel")
++                                                    .then(revealModifier),
++                                            enableRevealEffect = enableRevealEffect,
++                                        )
++                                    }
+                                 }
+                             }
+                         },
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/panels/domain/interactor/DiosQsStyleInteractor.kt b/packages/SystemUI/src/com/android/systemui/qs/panels/domain/interactor/DiosQsStyleInteractor.kt
+new file mode 100644
+index 000000000..8925c03c5
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/qs/panels/domain/interactor/DiosQsStyleInteractor.kt
+@@ -0,0 +1,52 @@
++/*
++ * SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++package com.android.systemui.qs.panels.domain.interactor
++
++import com.android.systemui.dagger.SysUISingleton
++import com.android.systemui.dagger.qualifiers.Background
++import com.android.systemui.shared.settings.data.repository.SecureSettingsRepository
++import javax.inject.Inject
++import kotlinx.coroutines.CoroutineScope
++import kotlinx.coroutines.flow.SharingStarted
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.map
++import kotlinx.coroutines.flow.stateIn
++
++// DIOS-HOOK: Live Settings.Secure observer for Material X Compact QS and 1-tap split tiles.
++@SysUISingleton
++class DiosQsStyleInteractor
++@Inject
++constructor(
++    secureSettingsRepository: SecureSettingsRepository,
++    @Background scope: CoroutineScope,
++) {
++    val isMaterialXCompact: StateFlow<Boolean> =
++        secureSettingsRepository
++            .stringSetting(KEY_QS_LAYOUT_MODE, MODE_PIXEL17)
++            .map { it == MODE_MATERIAL_X_COMPACT }
++            .stateIn(scope, SharingStarted.Eagerly, false)
++
++    val showBrightnessInQqs: StateFlow<Boolean> =
++        secureSettingsRepository
++            .intSetting(KEY_QS_BRIGHTNESS_IN_QQS, 0)
++            .map { it == 1 }
++            .stateIn(scope, SharingStarted.Eagerly, false)
++
++    val splitTilesOneTap: StateFlow<Boolean> =
++        secureSettingsRepository
++            .intSetting(KEY_QS_SPLIT_ONE_TAP, 0)
++            .map { it == 1 }
++            .stateIn(scope, SharingStarted.Eagerly, false)
++
++    companion object {
++        const val KEY_QS_LAYOUT_MODE = "dios_qs_layout_mode"
++        const val KEY_QS_BRIGHTNESS_IN_QQS = "dios_qs_brightness_in_qqs"
++        const val KEY_QS_SPLIT_ONE_TAP = "dios_qs_split_one_tap"
++
++        const val MODE_PIXEL17 = "pixel17"
++        const val MODE_MATERIAL_X_COMPACT = "material_x_compact"
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/panels/domain/interactor/QSColumnsInteractor.kt b/packages/SystemUI/src/com/android/systemui/qs/panels/domain/interactor/QSColumnsInteractor.kt
+index 6644b900c..e0f61829d 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/panels/domain/interactor/QSColumnsInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/panels/domain/interactor/QSColumnsInteractor.kt
+@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
+ import kotlinx.coroutines.ExperimentalCoroutinesApi
+ import kotlinx.coroutines.flow.SharingStarted
+ import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.combine
+ import kotlinx.coroutines.flow.flatMapLatest
+ import kotlinx.coroutines.flow.stateIn
+ 
+@@ -37,6 +38,8 @@ constructor(
+     @Background scope: CoroutineScope,
+     repo: QSColumnsRepository,
+     shadeModeInteractor: ShadeModeInteractor,
++    // DIOS-HOOK: Compact Android-11 column density (6 columns) in Single Shade mode.
++    diosQsStyleInteractor: DiosQsStyleInteractor,
+ ) {
+     val columns: StateFlow<Int> =
+         shadeModeInteractor.shadeModeFlow
+@@ -44,7 +47,12 @@ constructor(
+                 when (it) {
+                     ShadeMode.Dual -> repo.dualShadeColumns
+                     ShadeMode.Split -> repo.splitShadeColumns
+-                    ShadeMode.Single -> repo.columns
++                    ShadeMode.Single ->
++                        combine(repo.columns, diosQsStyleInteractor.isMaterialXCompact) {
++                            cols,
++                            compact ->
++                            if (compact) 6 else cols
++                        }
+                 }
+             }
+             .stateIn(scope, SharingStarted.WhileSubscribed(), repo.defaultColumns)
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/QuickQuickSettings.kt b/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/QuickQuickSettings.kt
+index 286be22db..5650a994c 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/QuickQuickSettings.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/QuickQuickSettings.kt
+@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
+ import androidx.compose.runtime.rememberCoroutineScope
+ import androidx.compose.ui.Modifier
+ import androidx.compose.ui.res.dimensionResource
++import androidx.compose.ui.unit.dp
+ import androidx.compose.ui.util.fastMap
+ import androidx.lifecycle.compose.collectAsStateWithLifecycle
+ import com.android.compose.animation.scene.ContentScope
+@@ -55,10 +56,13 @@ fun ContentScope.QuickQuickSettings(
+         val bounceables =
+             remember(sizedTiles) { List(sizedTiles.size) { BounceableTileViewModel() } }
+         val spans by remember(sizedTiles) { derivedStateOf { sizedTiles.fastMap { it.width } } }
++        val compact = viewModel.isMaterialXCompact
+         VerticalSpannedGrid(
+             columns = columns,
+-            columnSpacing = dimensionResource(R.dimen.qs_tile_margin_horizontal),
+-            rowSpacing = dimensionResource(R.dimen.qs_tile_margin_vertical),
++            // DIOS-HOOK: Tighter spacing and compact circle tiles in Material X Compact QS mode.
++            columnSpacing =
++                if (compact) 8.dp else dimensionResource(R.dimen.qs_tile_margin_horizontal),
++            rowSpacing = if (compact) 8.dp else dimensionResource(R.dimen.qs_tile_margin_vertical),
+             spans = spans,
+             modifier = Modifier.sysuiResTag("qqs_tile_layout"),
+             keys = { sizedTiles[it].tile.spec },
+@@ -67,7 +71,7 @@ fun ContentScope.QuickQuickSettings(
+             Element(it.tile.spec.toElementKey(enableRevealEffect), Modifier) {
+                 Tile(
+                     tile = it.tile,
+-                    iconOnly = it.isIcon,
++                    iconOnly = compact || it.isIcon,
+                     squishiness = { squishiness },
+                     coroutineScope = scope,
+                     bounceableInfo =
+@@ -84,6 +88,7 @@ fun ContentScope.QuickQuickSettings(
+                     detailsViewModel = null,
+                     isVisible = listening,
+                     enableRevealEffect = enableRevealEffect,
++                    compactStyle = compact,
+                 )
+             }
+         }
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt b/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt
+index 824617827..785056939 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/panels/ui/compose/infinitegrid/Tile.kt
+@@ -151,6 +151,8 @@ fun ContentScope.Tile(
+     requestToggleTextFeedback: (TileSpec) -> Unit = {},
+     detailsViewModel: DetailsViewModel?,
+     enableRevealEffect: Boolean = false,
++    // DIOS-HOOK: Compact Android-11 circular icon-tile styling (default false = Pixel 17 stock).
++    compactStyle: Boolean = false,
+ ) {
+     trace(tile.traceName) {
+         val currentBounceableInfo by rememberUpdatedState(bounceableInfo)
+@@ -179,7 +181,9 @@ fun ContentScope.Tile(
+             }
+ 
+         // TODO(b/361789146): Draw the shapes instead of clipping
+-        val tileShape by TileDefaults.animateTileShapeAsState(uiState)
++        val animatedTileShape by TileDefaults.animateTileShapeAsState(uiState)
++        val compactCircleShape = remember { RoundedCornerShape(28.dp) }
++        val tileShape = if (compactStyle && iconOnly) compactCircleShape else animatedTileShape
+         val animatedColor by animateColorAsState(colors.background, label = "QSTileBackgroundColor")
+         val isDualTarget = uiState.handlesToggleClick
+         val interactionSource = remember { MutableInteractionSource() }
+@@ -318,6 +322,7 @@ fun ContentScope.Tile(
+                     iconOnly = iconOnly,
+                     isDualTarget = isDualTarget,
+                     enabled = isTileEnabled,
++                    tileHeight = if (compactStyle && iconOnly) 56.dp else TileHeight,
+                 ) {
+                     val iconProvider: Context.() -> Icon = { getTileIcon(icon = icon) }
+                     if (iconOnly) {
+@@ -399,12 +404,13 @@ fun TileContainer(
+     modifier: Modifier = Modifier,
+     contentAlignment: Alignment = Alignment.Center,
+     enabled: Boolean = true,
++    tileHeight: Dp = TileHeight,
+     content: @Composable BoxScope.() -> Unit,
+ ) {
+     Box(
+         modifier =
+             modifier
+-                .height(TileHeight)
++                .height(tileHeight)
+                 .fillMaxWidth()
+                 .tileCombinedClickable(
+                     onClick = onClick ?: {},
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/panels/ui/viewmodel/QuickQuickSettingsViewModel.kt b/packages/SystemUI/src/com/android/systemui/qs/panels/ui/viewmodel/QuickQuickSettingsViewModel.kt
+index f814fceae..aa2e8081a 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/panels/ui/viewmodel/QuickQuickSettingsViewModel.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/panels/ui/viewmodel/QuickQuickSettingsViewModel.kt
+@@ -24,6 +24,7 @@ import com.android.systemui.lifecycle.HydratedActivatable
+ import com.android.systemui.media.controls.ui.controller.MediaHierarchyManager.Companion.LOCATION_QQS
+ import com.android.systemui.media.remedia.ui.compose.MediaUiBehavior
+ import com.android.systemui.media.remedia.ui.viewmodel.MediaCarouselVisibility
++import com.android.systemui.qs.panels.domain.interactor.DiosQsStyleInteractor
+ import com.android.systemui.qs.panels.domain.interactor.QuickQuickSettingsRowInteractor
+ import com.android.systemui.qs.panels.shared.model.SizedTileImpl
+ import com.android.systemui.qs.panels.shared.model.splitInRowsSequence
+@@ -44,6 +45,8 @@ constructor(
+     val squishinessViewModel: TileSquishinessViewModel,
+     iconTilesViewModel: IconTilesViewModel,
+     val tileHapticsViewModelFactory: TileHapticsViewModel.Factory,
++    // DIOS-HOOK: Compact 1-span Android-11 QQS tile layout mode.
++    diosQsStyleInteractor: DiosQsStyleInteractor,
+ ) : HydratedActivatable() {
+ 
+     private val qsColumnsViewModel = qsColumnsViewModelFactory.create(LOCATION_QQS, mediaUiBehavior)
+@@ -71,6 +74,9 @@ constructor(
+     private val largeTilesSpan: Int
+         get() = qsColumnsViewModel.largeSpan
+ 
++    val isMaterialXCompact: Boolean by
++        diosQsStyleInteractor.isMaterialXCompact.hydratedStateOf(initialValue = false)
++
+     private val currentTiles by tilesInteractor.currentTiles.hydratedStateOf()
+ 
+     val tileViewModels by derivedStateOf {
+@@ -91,7 +97,9 @@ constructor(
+         fun create(): QuickQuickSettingsViewModel
+     }
+ 
+-    private fun TileSpec.width(): Int = if (largeTiles.contains(this)) largeTilesSpan else 1
++    // DIOS-HOOK: Render QQS tiles as compact 1-span circles when Material X Compact mode is active.
++    private fun TileSpec.width(): Int =
++        if (!isMaterialXCompact && largeTiles.contains(this)) largeTilesSpan else 1
+ 
+     companion object {
+         /** Behavior of the media carousel in quick quick settings */
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/cell/domain/interactor/MobileDataTileUserActionInteractor.kt b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/cell/domain/interactor/MobileDataTileUserActionInteractor.kt
+index 09a9b3247..b90f034eb 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/cell/domain/interactor/MobileDataTileUserActionInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/cell/domain/interactor/MobileDataTileUserActionInteractor.kt
+@@ -25,6 +25,7 @@ import com.android.systemui.animation.DialogTransitionAnimator
+ import com.android.systemui.animation.Expandable
+ import com.android.systemui.animation.TransitionAnimator
+ import com.android.systemui.dagger.qualifiers.Main
++import com.android.systemui.qs.panels.domain.interactor.DiosQsStyleInteractor
+ import com.android.systemui.qs.tiles.base.domain.actions.QSTileIntentUserInputHandler
+ import com.android.systemui.qs.tiles.base.domain.interactor.QSTileUserActionInteractor
+ import com.android.systemui.qs.tiles.base.domain.model.QSTileInput
+@@ -54,6 +55,8 @@ constructor(
+     private val internetDialogManager: InternetDialogManager,
+     private val accessPointController: AccessPointController,
+     private val repository: MobileDataTileRepository,
++    // DIOS-HOOK: 1-tap toggle support when Material X Compact QS or split 1-tap is enabled.
++    private val diosQsStyleInteractor: DiosQsStyleInteractor,
+ ) : QSTileUserActionInteractor<MobileDataTileModel> {
+ 
+     val longClickIntent = Intent(Settings.ACTION_MANAGE_ALL_SIM_PROFILES_SETTINGS)
+@@ -73,6 +76,17 @@ constructor(
+     }
+ 
+     suspend fun handleClick(expandable: Expandable?) {
++        // DIOS-HOOK: Direct 1-tap Mobile Data toggle when enabled; long-press opens SIM Settings.
++        if (
++            diosQsStyleInteractor.splitTilesOneTap.value ||
++                diosQsStyleInteractor.isMaterialXCompact.value
++        ) {
++            val activeRepo = getDataRepo()
++            if (activeRepo != null) {
++                activeRepo.setDataEnabled(!activeRepo.dataEnabled.value)
++                return
++            }
++        }
+         withContext(mainDispatcher) {
+             internetDialogManager.create(
+                 aboveStatusBar = true,
+diff --git a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/wifi/domain/interactor/WifiTileUserActionInteractor.kt b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/wifi/domain/interactor/WifiTileUserActionInteractor.kt
+index 0b4e8e1ce..92154bc0e 100644
+--- a/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/wifi/domain/interactor/WifiTileUserActionInteractor.kt
++++ b/packages/SystemUI/src/com/android/systemui/qs/tiles/impl/wifi/domain/interactor/WifiTileUserActionInteractor.kt
+@@ -23,6 +23,7 @@ import com.android.settingslib.satellite.SatelliteDialogUtils.TYPE_IS_WIFI
+ import com.android.systemui.animation.Expandable
+ import com.android.systemui.dagger.qualifiers.Application
+ import com.android.systemui.dagger.qualifiers.Main
++import com.android.systemui.qs.panels.domain.interactor.DiosQsStyleInteractor
+ import com.android.systemui.qs.tiles.base.domain.actions.QSTileIntentUserInputHandler
+ import com.android.systemui.qs.tiles.base.domain.interactor.QSTileUserActionInteractor
+ import com.android.systemui.qs.tiles.base.domain.model.QSTileInput
+@@ -50,6 +51,8 @@ constructor(
+     private val wifiRepository: WifiRepository,
+     private val qsTileIntentUserActionHandler: QSTileIntentUserInputHandler,
+     private val satelliteDialogInteractor: SatelliteDialogInteractor,
++    // DIOS-HOOK: 1-tap toggle support when Material X Compact QS or split 1-tap is enabled.
++    private val diosQsStyleInteractor: DiosQsStyleInteractor,
+ ) : QSTileUserActionInteractor<WifiTileModel> {
+     val longClickIntent = Intent(Settings.ACTION_WIFI_SETTINGS)
+ 
+@@ -71,6 +74,14 @@ constructor(
+         }
+ 
+     suspend fun handleClick(expandable: Expandable?) {
++        // DIOS-HOOK: Direct 1-tap Wi-Fi toggle when enabled; long-press still opens Wi-Fi Settings.
++        if (
++            diosQsStyleInteractor.splitTilesOneTap.value ||
++                diosQsStyleInteractor.isMaterialXCompact.value
++        ) {
++            handleSecondaryClick(null, expandable)
++            return
++        }
+         withContext(mainContext) {
+             internetDialogManager.create(
+                 aboveStatusBar = true,
+diff --git a/packages/SystemUI/src/com/android/systemui/shade/ui/viewmodel/ShadeSceneContentViewModel.kt b/packages/SystemUI/src/com/android/systemui/shade/ui/viewmodel/ShadeSceneContentViewModel.kt
+index 869385dff..fe785cc59 100644
+--- a/packages/SystemUI/src/com/android/systemui/shade/ui/viewmodel/ShadeSceneContentViewModel.kt
++++ b/packages/SystemUI/src/com/android/systemui/shade/ui/viewmodel/ShadeSceneContentViewModel.kt
+@@ -20,6 +20,7 @@ import androidx.annotation.FloatRange
+ import androidx.lifecycle.LifecycleOwner
+ import com.android.app.tracing.coroutines.launchTraced as launch
+ import com.android.compose.animation.scene.content.state.TransitionState
++import com.android.systemui.brightness.ui.viewmodel.BrightnessSliderViewModel
+ import com.android.systemui.dagger.qualifiers.Main
+ import com.android.systemui.deviceentry.domain.interactor.DeviceEntryInteractor
+ import com.android.systemui.keyguard.ui.transitions.BlurConfig
+@@ -32,6 +33,7 @@ import com.android.systemui.media.remedia.ui.viewmodel.MediaViewModel
+ import com.android.systemui.notifications.ui.viewmodel.NotificationScrimViewModel
+ import com.android.systemui.qs.FooterActionsController
+ import com.android.systemui.qs.footer.ui.viewmodel.FooterActionsViewModel
++import com.android.systemui.qs.panels.domain.interactor.DiosQsStyleInteractor
+ import com.android.systemui.qs.panels.domain.interactor.TileSquishinessInteractor
+ import com.android.systemui.qs.panels.ui.viewmodel.MediaInRowInLandscapeViewModel
+ import com.android.systemui.qs.panels.ui.viewmodel.QsShadeComponentsViewModel
+@@ -83,6 +85,9 @@ constructor(
+     shadeStatusBarComponentsInteractor: ShadeStatusBarComponentsInteractor,
+     val shadeComponentsViewModelFactory: QsShadeComponentsViewModel.Factory,
+     val scrimViewModel: NotificationScrimViewModel,
++    // DIOS-HOOK: Optional brightness slider inside Quick Quick Settings (collapsed shade).
++    val brightnessSliderViewModelFactory: BrightnessSliderViewModel.Factory,
++    diosQsStyleInteractor: DiosQsStyleInteractor,
+ ) : HydratedActivatable() {
+ 
+     /**
+@@ -110,6 +115,9 @@ constructor(
+         // mediaCarouselInteractor.hasAnyMedia if in SplitShade.
+         mediaCarouselInteractor.hasActiveMedia.hydratedStateOf()
+ 
++    val showBrightnessInQqs: Boolean by
++        diosQsStyleInteractor.showBrightnessInQqs.hydratedStateOf(initialValue = false)
++
+     val isQsEnabled: Boolean by
+         shadeStatusBarComponentsInteractor.disableFlags
+             .map { it.isQuickSettingsEnabled() }

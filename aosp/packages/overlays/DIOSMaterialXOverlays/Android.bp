@@ -1,0 +1,18 @@
+//
+// SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+runtime_resource_overlay {
+    name: "DIOSOverlayOledBlack",
+    product_specific: true,
+    manifest: "oled_black/AndroidManifest.xml",
+    resource_dirs: ["oled_black/res"],
+}
+
+runtime_resource_overlay {
+    name: "DIOSOverlayMaterialX",
+    product_specific: true,
+    manifest: "material_x/AndroidManifest.xml",
+    resource_dirs: ["material_x/res"],
+}

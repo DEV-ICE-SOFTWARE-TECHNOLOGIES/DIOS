@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Pure OLED Pitch-Black dark-mode surfaces (light-mode tokens untouched) -->
+    <color name="system_background_dark">#FF000000</color>
+    <color name="system_surface_dark">#FF000000</color>
+    <color name="system_surface_dim_dark">#FF000000</color>
+    <color name="system_surface_container_lowest_dark">#FF000000</color>
+    <color name="system_surface_container_low_dark">#FF000000</color>
+    <color name="system_surface_container_dark">#FF0A0A0A</color>
+    <color name="system_surface_container_high_dark">#FF121212</color>
+    <color name="system_surface_container_highest_dark">#FF1A1A1A</color>
+    <color name="system_surface_bright_dark">#FF141414</color>
+    <color name="system_surface_effect_0_dark">#E6000000</color>
+    <color name="system_surface_effect_0_fallback_dark">#FF000000</color>
+    <color name="system_surface_effect_1_dark">#D90D0D0D</color>
+</resources>

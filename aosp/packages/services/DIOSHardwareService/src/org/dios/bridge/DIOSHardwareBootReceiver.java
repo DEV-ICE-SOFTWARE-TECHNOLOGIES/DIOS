@@ -6,7 +6,8 @@ import android.content.Intent;
 import android.util.Log;
 
 /**
- * Starts {@link DIOSHardwareService} at locked and full boot completion.
+ * Starts {@link DIOSHardwareService} and triggers saved touch-feature restore
+ * at locked and full boot completion.
  */
 public final class DIOSHardwareBootReceiver extends BroadcastReceiver {
     private static final String TAG = "DIOSHardwareBoot";
@@ -20,7 +21,9 @@ public final class DIOSHardwareBootReceiver extends BroadcastReceiver {
         if (Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_BOOT_COMPLETED.equals(action)) {
             try {
-                context.startService(new Intent(context, DIOSHardwareService.class));
+                Intent svcIntent = new Intent(context, DIOSHardwareService.class);
+                svcIntent.setAction(DIOSHardwareService.ACTION_RESTORE_FEATURES);
+                context.startService(svcIntent);
             } catch (Throwable t) {
                 Log.w(TAG, "Failed to start DIOSHardwareService: " + t.getMessage());
             }

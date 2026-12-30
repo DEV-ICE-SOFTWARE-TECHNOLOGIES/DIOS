@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dios_experience_title">DIOS Experience</string>
+    <string name="dios_experience_summary">Hardware, Material X &amp; AURA-Engine</string>
+
+    <string name="section_appearance">Erscheinungsbild &amp; Material X</string>
+    <string name="preset_label">Stil-Preset</string>
+    <string name="preset_pixel17">Pixel 17 Stock</string>
+    <string name="preset_material_x">Material X</string>
+    <string name="preset_peak_a11">Peak Android 11</string>
+    <string name="oled_black_title">OLED-Tiefschwarz (Dark Surface)</string>
+    <string name="oled_black_summary">Reines #000000 im dunklen Design für Einstellungen und Shade</string>
+    <string name="material_x_geom_title">Material-X-Geometrie</string>
+    <string name="material_x_geom_summary">Knackigere 12dp–16dp-Radien für Systemdialoge und Steuerelemente</string>
+    <string name="icon_shape_label">Icon-Form-Overlays</string>
+    <string name="icon_pack_label">Icon-Pack-Overlays</string>
+    <string name="overlay_default">Standard</string>
+
+    <string name="section_qs">Schnelleinstellungen</string>
+    <string name="qs_layout_label">Layout-Modus</string>
+    <string name="qs_layout_pixel17">Pixel 17</string>
+    <string name="qs_layout_compact">Material X Compact</string>
+    <string name="qs_brightness_qqs_title">Helligkeitsregler beim ersten Zug</string>
+    <string name="qs_brightness_qqs_summary">Zeigt den Helligkeitsregler direkt in den Quick Quick Settings</string>
+    <string name="qs_split_onetap_title">1-Tap Split WLAN &amp; Mobile Daten</string>
+    <string name="qs_split_onetap_summary">WLAN und Mobile Daten direkt per Tipp umschalten; langes Drücken öffnet die Einstellungen</string>
+    <string name="qs_tiles_present">WLAN- &amp; Mobile-Daten-Kacheln sind im Shade aktiv</string>
+    <string name="qs_tiles_missing">Mindestens eine der Split-Verbindungskacheln fehlt im Shade</string>
+    <string name="qs_tiles_restore">WLAN- &amp; Mobile-Daten-Kacheln wiederherstellen</string>
+
+    <string name="section_display_touch">Display &amp; Touch</string>
+    <string name="refresh_rate_label">Bildwiederholrate</string>
+    <string name="refresh_rate_auto">Auto 60–%1$d Hz</string>
+    <string name="refresh_rate_fixed">Fix %1$d Hz</string>
+    <string name="touch_dt2w_title">Doppeltippen zum Aufwecken (DT2W)</string>
+    <string name="touch_dt2w_summary">Display mit zwei Tipps im ausgeschalteten Zustand wecken</string>
+    <string name="touch_st2w_title">Einmal tippen zum Aufwecken (ST2W)</string>
+    <string name="touch_st2w_summary">Display oder Ambient-Ansicht mit einem Tipp wecken</string>
+    <string name="touch_sofod_title">Fingerabdruck bei ausgeschaltetem Screen (SOFOD)</string>
+    <string name="touch_sofod_summary">Unter-Display-Fingerabdruck-Wake im Ruhezustand aktiv halten</string>
+    <string name="touch_htsr_title">Hohe Touch-Abtastrate (HTSR)</string>
+    <string name="touch_htsr_summary">Geringere Touch-Latenz für flüssigeres Scrollen und Gaming</string>
+    <string name="touch_hal_raw">HAL-Register: %1$d</string>
+
+    <string name="section_aura">AURA-Engine</string>
+    <string name="aurad_status_online">aurad verbunden (IPC v2)</string>
+    <string name="aurad_status_offline">aurad nicht erreichbar</string>
+    <string name="aurad_caps_label">Hardware-Fähigkeiten</string>
+    <string name="aura_sync_title">Akzent nach AURA Recovery synchronisieren</string>
+    <string name="aura_sync_summary">Aktuellen Monet-Akzent (%1$s), Theme (%2$s) und Sprache (%3$s) nach /metadata/aura/theme.toml schreiben</string>
+    <string name="aura_sync_action">Jetzt synchronisieren</string>
+    <string name="aura_sync_success">Nach /metadata/aura/theme.toml synchronisiert</string>
+    <string name="aura_sync_failed">Synchronisierung fehlgeschlagen — aurad prüfen</string>
+    <string name="bridge_connecting">Verbinde mit DIOSHardwareService…</string>
+    <string name="back">Zurück</string>
+</resources>

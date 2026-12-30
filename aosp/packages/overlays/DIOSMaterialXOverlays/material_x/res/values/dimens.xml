@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material X crisper corner geometry inspired by Android 11 / IBM precision -->
+    <dimen name="config_dialogCornerRadius">16dp</dimen>
+    <dimen name="config_bottomDialogCornerRadius">12dp</dimen>
+    <dimen name="config_buttonCornerRadius">8dp</dimen>
+    <dimen name="chooser_corner_radius">16dp</dimen>
+    <dimen name="autofill_dialog_corner_radius">16dp</dimen>
+    <dimen name="notification_progress_segments_corner_radius">12dp</dimen>
+</resources>

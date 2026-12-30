@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Night-scoped shade panel surfaces for pure OLED black mode -->
+    <color name="shade_panel_fg">#CC000000</color>
+    <color name="shade_panel_bg">#FF000000</color>
+    <color name="shade_panel_scrim">#FF000000</color>
+    <color name="shade_panel_fallback">#FF000000</color>
+</resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<permissions>
+    <privapp-permissions package="org.dios.experience">
+        <permission name="org.dios.permission.AURAD_IPC" />
+        <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+        <permission name="android.permission.CHANGE_OVERLAY_PACKAGES" />
+    </privapp-permissions>
+</permissions>

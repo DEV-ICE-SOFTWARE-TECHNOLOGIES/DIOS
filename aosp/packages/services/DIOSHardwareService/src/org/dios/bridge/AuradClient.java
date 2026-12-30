@@ -148,12 +148,17 @@ public final class AuradClient {
         return sendV2(payload) != null;
     }
 
-    public static boolean syncThemeAccent(String accentHex, String themeId, String locale) {
+    public static String syncThemeAccentWithResponse(
+            String accentHex, String themeId, String locale) {
         String payload = "{\"op\":\"dios_theme_sync_accent\",\"accent_hex\":"
                 + escapeJsonString(accentHex)
                 + ",\"theme_id\":" + escapeJsonString(themeId)
                 + ",\"locale\":" + escapeJsonString(locale) + "}";
-        return sendV2(payload) != null;
+        return sendV2(payload);
+    }
+
+    public static boolean syncThemeAccent(String accentHex, String themeId, String locale) {
+        return syncThemeAccentWithResponse(accentHex, themeId, locale) != null;
     }
 
     /** Builds a protocol_version=2 envelope JSON string for {@code aurad}. */

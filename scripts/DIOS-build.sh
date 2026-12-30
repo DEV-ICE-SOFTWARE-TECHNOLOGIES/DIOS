@@ -548,7 +548,44 @@ link_dios_modules() {
 
   stage_aura_prebuilts
   stage_aura_gapps
+  apply_patches
   stage_local_manifests
+}
+
+apply_patches() {
+  local aosp_dir="$DIOS_ROOT/aosp-src"
+  local patch_dir="$DIOS_ROOT/aosp/patches"
+  local patch base target_rel target_dir
+
+  [[ -d "$patch_dir" ]] || return 0
+  for patch in "$patch_dir"/*.patch; do
+    [[ -f "$patch" ]] || continue
+    base="$(basename -- "$patch")"
+    case "$base" in
+      frameworks_base_*.patch)
+        target_rel="frameworks/base"
+        ;;
+      *)
+        die "Unknown patch target mapping for $base in $patch_dir"
+        ;;
+    esac
+    target_dir="$aosp_dir/$target_rel"
+    [[ -d "$target_dir" ]] || die "Patch target directory missing: $target_dir"
+
+    if [[ "$DRY_RUN" == true ]]; then
+      log "[dry-run] Apply patch idempotently: $base -> $target_rel"
+      continue
+    fi
+
+    if git -C "$target_dir" apply --reverse --check "$patch" >/dev/null 2>&1; then
+      log "Patch already applied: $base ($target_rel)"
+    elif git -C "$target_dir" apply --check "$patch" >/dev/null 2>&1; then
+      git -C "$target_dir" apply "$patch"
+      log "Applied patch: $base ($target_rel)"
+    else
+      die "Patch failed to apply cleanly: $base -> $target_rel"
+    fi
+  done
 }
 
 preflight_checks() {
