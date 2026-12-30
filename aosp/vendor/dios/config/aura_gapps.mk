@@ -56,6 +56,13 @@ AURA_GAPPS_INCLUDE_SHARED_LIBS := libhwinfo.jar
 endif
 
 # Build-time Soong hook (staged into aosp-src/vendor/aura-gapps/ by scripts/DIOS-build.sh)
+ifneq ($(wildcard vendor/aura-gapps/aura-gapps.mk),)
+ifeq ($(WITH_AURA_GAPPS),dios_snapdragon)
+PRODUCT_DEXPREOPT_SPEED_APPS += \
+    SystemUI \
+    NexusLauncherRelease
+endif
+endif
 $(call inherit-product-if-exists, vendor/aura-gapps/aura-gapps.mk)
 $(call inherit-product-if-exists, vendor/aura-gapps/profiles/$(WITH_AURA_GAPPS).mk)
 endif

@@ -9,20 +9,32 @@
 <permissions>
     <privapp-permissions package="com.google.android.aicore">
         <permission name="android.permission.ACCESS_NETWORK_STATE" />
+        <permission name="android.permission.ACCESS_NPU_MODEL_MANAGER_API" />
+        <permission name="android.permission.ATTRIBUTE_WORK_TO_OTHER_APPS" />
+        <permission name="android.permission.GET_BINDING_UID_IMPORTANCE" />
         <permission name="android.permission.INTERACT_ACROSS_USERS" />
-        <permission name="android.permission.MANAGE_CLOUDSEARCH" />
+        <permission name="android.permission.MANAGE_AISEAL_VIRTUAL_MACHINE" />
+        <permission name="android.permission.MANAGE_VIRTUAL_MACHINE" />
         <permission name="android.permission.PACKAGE_USAGE_STATS" />
-        <permission name="android.permission.QUERY_ALL_PACKAGES" />
-        <permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
-        <permission name="android.permission.UPDATE_DEVICE_STATS" />
+        <permission name="android.permission.PROVIDE_ON_DEVICE_INTELLIGENCE" />
+        <permission name="android.permission.READ_DEVICE_CONFIG" />
+        <permission name="android.permission.REAL_GET_TASKS" />
+        <permission name="android.permission.USE_ON_DEVICE_INTELLIGENCE" />
+        <permission name="android.permission.WRITE_SECURE_SETTINGS" />
     </privapp-permissions>
 
     <privapp-permissions package="com.google.android.as.oss">
         <permission name="android.permission.ACCESS_NETWORK_STATE" />
         <permission name="android.permission.INTERACT_ACROSS_USERS" />
         <permission name="android.permission.INTERNET" />
+        <permission name="android.permission.PERSONAL_CONTEXT_PUBLISH_HINTS" />
+        <permission name="android.permission.PERSONAL_CONTEXT_RECEIVE_INSIGHTS" />
+        <permission name="android.permission.PROVIDE_PRIVATE_COMPUTE_SERVICES" />
         <permission name="android.permission.READ_DEVICE_CONFIG" />
+        <permission name="android.permission.READ_RESTRICTED_STATS" />
+        <permission name="android.permission.READ_SYSTEM_GRAMMATICAL_GENDER" />
         <permission name="android.permission.WRITE_DEVICE_CONFIG" />
+        <permission name="android.permission.WRITE_SECURE_SETTINGS" />
     </privapp-permissions>
 
     <privapp-permissions package="com.google.android.as">

@@ -1,0 +1,1012 @@
+# SPDX-FileCopyrightText: DEV-ICE-SOFTWARE-TECHNOLOGIES / DIOS Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Declarative Pixel-17 (and future QPR / Android 18) Soong Port Manifest
+# Consumed by scripts/extract-pixel-vendor.py -> aosp-src/vendor/aura-gapps/
+#
+# Zero-Blob invariant: this file declares rules only; proprietary artifacts
+# are extracted locally into gitignored aosp-src/vendor/aura-gapps/.
+
+[meta]
+schema_version = 1
+target_api = 37
+description = "DIOS full built-in Pixel-17 experience (zero Tensor, zero Verizon/carrier, native AOSP SystemUI/Settings)"
+
+[source]
+partitions = ["product", "system_ext", "system"]
+ignored_partitions = ["vendor", "odm", "vendor_dlkm", "system_dlkm"]
+profiles = ["dios_snapdragon", "core"]
+
+[hard_blocklist]
+# Case-insensitive substrings forbidden in any extracted module/file/directory name
+module_substrings = [
+    "SystemUIGoogle",
+    "SettingsGoogle",
+    "framework-res__cheetah",
+    "framework-res__auto_generated_rro_product",
+    "framework-res__nosdcard",
+    "GoogleCamera",
+    "PixelCameraServices",
+    "edgetpu",
+    "DarwiNN",
+    "libedgetpu",
+    "Dreamliner",
+    "ConnectivityThermalPowerManager",
+    "HotwordEnrollmentOKGoogleFUSIONPro",
+    "HotwordEnrollmentXGoogleFUSIONPro",
+    "Flipendo",
+    "Tycho",
+    "VZWAPNLib",
+    "MyVerizonServices",
+    "verizon",
+    "vzw_",
+    "customermobile",
+    "CarrierLocation",
+    "CarrierMetrics",
+    "CarrierSettings",
+    "CarrierSetup",
+    "CarrierWifi",
+    "WfcActivation",
+    "omadm",
+    "ConnMO",
+    "DCMO",
+    "DiagMon",
+    "DMService",
+    "OemDmTrigger",
+    "SCONE",
+    "GCS",
+    "felica",
+    "WifiOverlay",
+    "ShannonIms",
+    "ShannonRcs",
+    "grilservice",
+    "OemRil",
+    "PixelNfc",
+    "UwbVendorService",
+    "HbmSVManager",
+    "SSRestartDetector",
+    "Chrome-Stub",
+    "WebViewGoogle-Stub",
+    "TrichromeLibrary-Stub",
+    "SystemUIGXOverlay",
+    "UdfpsOverlay",
+    "TrafficLightFaceOverlay",
+    "TelecomOverlay",
+    "SettingsOverlay",
+    "PixelConnectivityOverlay",
+    "PixelTetheringOverlay",
+    "PixelBatteryHealthOverlay",
+    "CbrsNetworkMonitor",
+    "Euicc",
+    "ImsServiceEntitlement",
+    "TetheringEntitlement",
+    "Tethering",
+    "FactoryOta",
+    "RetailCore",
+    "BetterBug",
+    "PixelSupport",
+    "RepairMode",
+    "Sphyrnidae",
+    "UvExposureReporter",
+    "PersistentBackground",
+    "Multiuser",
+    "GlassesCore",
+    "oat/",
+]
+path_prefixes = ["vendor/", "odm/"]
+# Hard fail if any copied sysconfig XML contains these Tensor/carrier/privapp-log strings
+forbidden_xml_substrings = [
+    "edgetpu",
+    "darwinn",
+    "verizon",
+    "vzw_",
+    "ro.control_privapp_permissions=log",
+]
+
+# --- Core GMS APEX & Chimera/Dynamite raw copy tree ---
+[[apex]]
+canonical_name = "com.google.android.gmssystem"
+partition = "product"
+source_glob = "com.google.android.gmssystem*.apex"
+filename = "com.google.android.gmssystem.prodvic.apex"
+profiles = ["dios_snapdragon", "core"]
+
+[[raw_trees]]
+name = "gms_chimera_dynamite"
+partition = "product"
+source_path = "priv-app/PrebuiltGmsCore"
+dest_path = "priv-app/PrebuiltGmsCore"
+target_out = "TARGET_COPY_OUT_PRODUCT"
+profiles = ["dios_snapdragon", "core"]
+
+# --- Shared framework JARs ---
+[[framework_jars]]
+canonical_name = "libhwinfo"
+partition = "product"
+source_path = "framework/libhwinfo.jar"
+profiles = ["dios_snapdragon"]
+
+[[framework_jars]]
+canonical_name = "com.google.android.dialer.support"
+partition = "product"
+source_path = "framework/com.google.android.dialer.support.jar"
+profiles = ["dios_snapdragon"]
+
+# --- Prebuilt asset trees ---
+[[raw_trees]]
+name = "pixel_fonts"
+partition = "product"
+source_path = "fonts"
+dest_path = "fonts"
+target_out = "TARGET_COPY_OUT_PRODUCT"
+extensions = [".ttf", ".otf"]
+include_globs = ["GoogleSans*.ttf", "GoogleSans*.otf"]
+profiles = ["dios_snapdragon"]
+
+[[raw_files]]
+name = "pixel_fonts_customization"
+partition = "product"
+source_path = "etc/fonts_customization.xml"
+dest_path = "etc/fonts_customization.xml"
+target_out = "TARGET_COPY_OUT_PRODUCT"
+profiles = ["dios_snapdragon"]
+
+[[raw_trees]]
+name = "pixel_audio"
+partition = "product"
+source_path = "media/audio"
+dest_path = "media/audio"
+target_out = "TARGET_COPY_OUT_PRODUCT"
+profiles = ["dios_snapdragon"]
+
+[[raw_trees]]
+name = "gboard_d3_lms"
+partition = "product"
+source_path = "usr/share/ime/google/d3_lms"
+dest_path = "usr/share/ime/google/d3_lms"
+target_out = "TARGET_COPY_OUT_PRODUCT"
+profiles = ["dios_snapdragon"]
+
+# --- Safe generic Pixel prebuilt RRO overlays (zero cheetah/SystemUIGoogle/SettingsGoogle RROs) ---
+[overlays]
+partition = "product"
+target_out = "TARGET_COPY_OUT_PRODUCT"
+profiles = ["dios_snapdragon"]
+files = [
+    "overlay/GoogleConfigOverlay.apk",
+    "overlay/PixelConfigOverlayCommon.apk",
+    "overlay/GoogleWebViewOverlay.apk",
+    "overlay/PixelSetupWizardOverlayExpressive.apk",
+    "overlay/AvatarPickerPixelOverlay.apk",
+    "overlay/PixelDocumentsUIGoogleOverlay/PixelDocumentsUIGoogleOverlay.apk",
+]
+
+# --- Sysconfig, permissions, default-permissions, preferred-apps & fsverity certs ---
+[pixel_sysconfig_and_certs]
+product_sysconfig = [
+    "allowed_apex_com.google.android.gmssystem.xml",
+    "google.xml",
+    "google_build.xml",
+    "nexus.xml",
+    "nga.xml",
+    "quick_tap.xml",
+    "adaptivecharging.xml",
+    "contextual_search.xml",
+    "ambient_data.xml",
+    "nowplaying_app_26q1.xml",
+    "app-lock-exempt-pixel.xml",
+    "game_service.xml",
+    "google-hiddenapi-package-whitelist.xml",
+    "google-initial-package-stopped-states.xml",
+    "google-install-constraints-package-allowlist.xml",
+    "google-staged-installer-whitelist.xml",
+    "google-system-apps-update-ownership.xml",
+    "pixel_2017-initial-package-stopped-states.xml",
+    "pixel_experience_*.xml",
+]
+product_permissions = [
+    "privapp-permissions-google-p.xml",
+    "velvet_app-privapp-permissions.xml",
+    "com.google.android.dialer.support.xml",
+    "com.google.android.feature.aicore_gms_onboarded.xml",
+    "com.google.android.odad.xml",
+    "com.google.android.verifier.xml",
+    "com.google.android.apps.diagnosticstool.xml",
+    "com.google.android.apps.setupwizard.searchselector.xml",
+    "split-permissions-google.xml",
+]
+product_default_permissions = [
+    "default-permissions.xml",
+    "default-permissions-safetyhub.xml",
+    "default-permissions-verifier.xml",
+    "default-permissions_aiicons.xml",
+    "default-permissions_com.google.ambient.streaming.xml",
+    "default-permissions_customizationbundle.xml",
+    "default-permissions_diagnostictool.xml",
+    "default-permissions_nowplaying.xml",
+    "default-permissions_pixelweather.xml",
+    "default-permissions_talkback.xml",
+    "default-permissions_wallpapereffect.xml",
+]
+product_preferred_apps = [
+    "google.xml",
+]
+product_fsverity = [
+    "gms_fsverity_cert.der",
+    "play_store_fsi_cert.der",
+]
+system_ext_permissions = [
+    "privapp-permissions-google-se.xml",
+    "com.google.android.apps.pixel.launcherconnector.xml",
+]
+system_ext_default_permissions = [
+    "default-permissions-com.google.android.apps.pixel.launcherconnector.xml",
+]
+system_permissions = [
+    "privapp-permissions-google.xml",
+]
+system_default_permissions = [
+    "default-permissions_googleprintrecommendationservice.xml",
+]
+
+# --- Core GMS APKs ---
+[[packages]]
+group = "core_gms"
+canonical_name = "Phonesky"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "Phonesky"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "ConfigUpdater"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "ConfigUpdater"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "PartnerSetupPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "PartnerSetupPrebuilt"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "GoogleRestorePrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "GoogleRestorePrebuilt*"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "SetupWizardPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "SetupWizardPrebuilt*"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "SearchSelectorPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "SearchSelectorPrebuilt"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "OdadPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "OdadPrebuilt"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "VerifierPrebuiltClassic"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "VerifierPrebuiltClassic"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "HealthConnectPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "HealthConnectPrebuilt"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "KidsSupervisionStub"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "KidsSupervisionStub"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "AndroidAutoStubPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "AndroidAutoStubPrebuilt"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "PlayAutoInstallConfig"
+partition = "product"
+install_dir = "app"
+source_glob = "PlayAutoInstallConfig"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "ModuleMetadataGoogle"
+partition = "product"
+install_dir = "app"
+source_glob = "ModuleMetadataGoogle"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "com.google.mainline.adservices_tplus"
+partition = "product"
+install_dir = "app"
+source_glob = "com.google.mainline.adservices_tplus"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "com.google.mainline.telemetry_splus"
+partition = "product"
+install_dir = "app"
+source_glob = "com.google.mainline.telemetry_splus"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "DevicePolicyPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "DevicePolicyPrebuilt*"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "LocationHistoryPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "LocationHistoryPrebuilt"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "arcore"
+partition = "product"
+install_dir = "app"
+source_glob = "arcore"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "GoogleServicesFramework"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "GoogleServicesFramework"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "SetupWizardPixelPrebuilt"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "SetupWizardPixelPrebuilt*"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "GoogleFeedback"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "GoogleFeedback"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "QuickAccessWallet"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "QuickAccessWallet"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "StorageManagerGoogle"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "StorageManagerGoogle"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "AvatarPickerGoogle"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "AvatarPickerGoogle"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "GoogleExtShared"
+partition = "system"
+install_dir = "app"
+source_glob = "GoogleExtShared"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "GooglePrintRecommendationService"
+partition = "system"
+install_dir = "app"
+source_glob = "GooglePrintRecommendationService"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "GoogleAppSearchAiSealConfig"
+partition = "system"
+install_dir = "app"
+source_glob = "GoogleAppSearchAiSealConfig"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "DocumentsUIGoogle"
+partition = "system"
+install_dir = "priv-app"
+source_glob = "DocumentsUIGoogle"
+profiles = ["dios_snapdragon", "core"]
+
+[[packages]]
+group = "core_gms"
+canonical_name = "GooglePackageInstaller"
+partition = "system"
+install_dir = "priv-app"
+source_glob = "GooglePackageInstaller"
+profiles = ["dios_snapdragon", "core"]
+
+# --- Pixel Launcher & UI ---
+[[packages]]
+group = "pixel_launcher_ui"
+canonical_name = "NexusLauncherRelease"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "NexusLauncherRelease"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_launcher_ui"
+canonical_name = "WallpaperPickerGoogleRelease"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "WallpaperPickerGoogleRelease"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_launcher_ui"
+canonical_name = "PixelSearchStub"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "PixelSearchStub*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_launcher_ui"
+canonical_name = "GoogleWallpaperDataClient"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "GoogleWallpaperDataClient"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_launcher_ui"
+canonical_name = "MagicPortraitWallpapers"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "MagicPortraitWallpapers"
+profiles = ["dios_snapdragon"]
+
+# --- Pixel Intelligence & Services ---
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "AICorePrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "AICorePrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "DevicePersonalizationPrebuiltPixel"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "DevicePersonalizationAiAiPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "DeviceIntelligenceNetworkPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "DeviceIntelligenceNetworkPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "SettingsIntelligenceGooglePrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "SettingsIntelligenceGooglePrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "TurboPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "TurboPrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "RecorderPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "RecorderPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "WellbeingPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "WellbeingPrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "SafetyHubPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "SafetyHubPrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "AmbientStreaming"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "AmbientStreaming"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "CreativeAssistant"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "CreativeAssistant"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "CustomizationBundlePrebuiltFullVersion"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "CustomizationBundlePrebuiltFullVersion"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "DiagnosticsToolPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "DiagnosticsToolPrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "PrebuiltPixelCoreServices"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "PrebuiltPixelCoreServices"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "WeatherPixelPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "WeatherPixelPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "ScribePrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "ScribePrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "TipsPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "TipsPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "PulsePrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "PulsePrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "RelationshipsPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "RelationshipsPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "NowPlayingPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "NowPlayingPrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "AiIconsPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "AiIconsPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "NgaResources"
+partition = "product"
+install_dir = "app"
+source_glob = "NgaResources"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "TurboAdapter"
+partition = "system_ext"
+install_dir = "priv-app"
+source_glob = "TurboAdapter"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_intelligence_services"
+canonical_name = "EmergencyInfoGoogleNoUi"
+partition = "system_ext"
+install_dir = "app"
+source_glob = "EmergencyInfoGoogleNoUi"
+profiles = ["dios_snapdragon"]
+
+# --- Pixel Themes, Wallpapers & Sounds ---
+[[packages]]
+group = "pixel_themes_wallpapers_sounds_fonts"
+canonical_name = "PixelThemesStub2022_and_newer"
+partition = "product"
+install_dir = "app"
+source_glob = "PixelThemesStub2022_and_newer"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_themes_wallpapers_sounds_fonts"
+canonical_name = "PixelWallpapers2022"
+partition = "product"
+install_dir = "app"
+source_glob = "PixelWallpapers2022"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_themes_wallpapers_sounds_fonts"
+canonical_name = "WallpaperEmojiPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "WallpaperEmojiPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_themes_wallpapers_sounds_fonts"
+canonical_name = "SoundPickerPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "SoundPickerPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_themes_wallpapers_sounds_fonts"
+canonical_name = "SoundAmplifierPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "SoundAmplifierPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_themes_wallpapers_sounds_fonts"
+canonical_name = "PixelLiveWallpaperPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "PixelLiveWallpaperPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "pixel_themes_wallpapers_sounds_fonts"
+canonical_name = "WallpaperEffect"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "WallpaperEffect"
+profiles = ["dios_snapdragon"]
+
+# --- Google Apps ---
+[[packages]]
+group = "google_apps"
+canonical_name = "GoogleDialer"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "GoogleDialer"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "PrebuiltBugle"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "PrebuiltBugle"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "PrebuiltDeskClockGoogle"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "PrebuiltDeskClockGoogle*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "FilesPrebuilt"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "FilesPrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "Velvet"
+partition = "product"
+install_dir = "priv-app"
+source_glob = "Velvet"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "GoogleContacts"
+partition = "product"
+install_dir = "app"
+source_glob = "GoogleContacts"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "LatinIMEGooglePrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "LatinIMEGooglePrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "Chrome"
+partition = "product"
+install_dir = "app"
+source_glob = "Chrome"
+gunzip = true
+preprocessed = true
+dex_preopt = false
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "WebViewGoogle"
+partition = "product"
+install_dir = "app"
+source_glob = "WebViewGoogle"
+gunzip = true
+preprocessed = true
+dex_preopt = false
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "TrichromeLibrary"
+partition = "product"
+install_dir = "app"
+source_glob = "TrichromeLibrary"
+gunzip = true
+preprocessed = true
+dex_preopt = false
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "Photos"
+partition = "product"
+install_dir = "app"
+source_glob = "Photos"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "PrebuiltGmail"
+partition = "product"
+install_dir = "app"
+source_glob = "PrebuiltGmail"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "CalendarGooglePrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "CalendarGooglePrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "CalculatorGooglePrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "CalculatorGooglePrebuilt*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "GoogleTTS"
+partition = "product"
+install_dir = "app"
+source_glob = "GoogleTTS"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "MarkupGoogle"
+partition = "product"
+install_dir = "app"
+source_glob = "MarkupGoogle*"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "Maps"
+partition = "product"
+install_dir = "app"
+source_glob = "Maps"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "Drive"
+partition = "product"
+install_dir = "app"
+source_glob = "Drive"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "YouTube"
+partition = "product"
+install_dir = "app"
+source_glob = "YouTube"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "YouTubeMusicPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "YouTubeMusicPrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "talkback"
+partition = "product"
+install_dir = "app"
+source_glob = "talkback"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "VoiceAccessPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "VoiceAccessPrebuilt"
+profiles = ["dios_snapdragon"]
+
+[[packages]]
+group = "google_apps"
+canonical_name = "SwitchAccessPrebuilt"
+partition = "product"
+install_dir = "app"
+source_glob = "SwitchAccessPrebuilt*"
+profiles = ["dios_snapdragon"]
+
+# --- Exact Soong overrides (replace AOSP duplicates cleanly) ---
+[soong_overrides]
+NexusLauncherRelease = ["Launcher3", "Launcher3QuickStep"]
+WallpaperPickerGoogleRelease = ["WallpaperPicker", "WallpaperCropper"]
+GoogleDialer = ["Dialer"]
+PrebuiltBugle = ["Messaging"]
+LatinIMEGooglePrebuilt = ["LatinIME"]
+Photos = ["Gallery2"]
+PrebuiltDeskClockGoogle = ["DeskClock"]
+CalendarGooglePrebuilt = ["Calendar"]
+CalculatorGooglePrebuilt = ["Calculator", "ExactCalculator"]
+GoogleContacts = ["Contacts"]
+WebViewGoogle = ["webview"]
+Chrome = ["Browser2"]
+Velvet = ["QuickSearchBox"]
+SettingsIntelligenceGooglePrebuilt = ["SettingsIntelligence"]
+SetupWizardPrebuilt = ["Provision"]
+DocumentsUIGoogle = ["DocumentsUI"]
+GooglePackageInstaller = ["PackageInstaller"]
+StorageManagerGoogle = ["StorageManager"]
+EmergencyInfoGoogleNoUi = ["EmergencyInfo"]
+AvatarPickerGoogle = ["AvatarPicker"]
+ModuleMetadataGoogle = ["ModuleMetadata"]
+GoogleExtShared = ["ExtShared"]
+GooglePrintRecommendationService = ["PrintRecommendationService"]
+GoogleAppSearchAiSealConfig = ["AppSearchAiSealConfig"]
+
+# --- Android-17-safe Pixel product properties (zero carrier/display/privapp=log props) ---
+[safe_props]
+"ro.com.google.clientidbase" = "android-google"
+"ro.com.google.clientidbase.ms" = "android-google"
+"ro.com.google.clientidbase.am" = "android-google"
+"ro.com.google.clientidbase.yt" = "android-google"
+"ro.opa.eligible_device" = "true"
+"ro.error.receiver.system.apps" = "com.google.android.gms"
+"ro.atrace.core.services" = "com.google.android.gms,com.google.android.gms.ui,com.google.android.gms.persistent"
+"ro.com.google.ime.system_lm_dir" = "/product/usr/share/ime/google/d3_lms"
+"ro.com.google.ime.theme_id" = "5"
+"ro.setupwizard.mode" = "optional"
+"ro.setupwizard.enterprise_mode" = "1"
+"setupwizard.theme" = "glif_expressive"
+"setupwizard.feature.day_night_mode_enabled" = "true"
+"setupwizard.feature.enable_wifi_tracker" = "true"
+"setupwizard.feature.lifecycle_refactoring" = "true"
+"setupwizard.feature.notification_refactoring" = "true"
+"setupwizard.feature.portal_notification" = "true"
+"setupwizard.feature.show_pixel_tos" = "true"
+"setupwizard.feature.show_support_link_in_deferred_setup" = "false"
+"setupwizard.feature.enable_delightful_setup" = "true"
+"ro.support_one_handed_mode" = "true"
+"persist.sys.fuse.passthrough.enable" = "true"

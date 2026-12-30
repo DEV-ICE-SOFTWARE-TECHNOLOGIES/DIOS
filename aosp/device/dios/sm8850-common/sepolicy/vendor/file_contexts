@@ -16,6 +16,10 @@
 /dev/dri(/.*)?                              u:object_r:graphics_device:s0
 
 /odm/lib64/libQnn.*\.so                     u:object_r:same_process_hal_file:s0
+/odm/lib64/libSnpe.*\.so                    u:object_r:same_process_hal_file:s0
+/odm/lib64/libSNPE\.so                      u:object_r:same_process_hal_file:s0
 /odm/lib/rfsa/adsp/libQnn.*\.so             u:object_r:same_process_hal_file:s0
+/odm/lib/rfsa/adsp/libSnpe.*\.so            u:object_r:same_process_hal_file:s0
 /vendor/lib64/libQnn.*\.so                  u:object_r:same_process_hal_file:s0
+/vendor/lib64/libcdsprpc\.so                u:object_r:same_process_hal_file:s0
 /vendor/lib64/rfs/dsp/lib.*Qnn.*\.so        u:object_r:same_process_hal_file:s0

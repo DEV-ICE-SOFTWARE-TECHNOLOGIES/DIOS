@@ -5,4 +5,18 @@
     <integer name="config_defaultPeakRefreshRate">120</integer>
     <!-- Gestural navigation default (0=3-button, 1=2-button, 2=gestural) -->
     <integer name="config_navBarInteractionMode">2</integer>
+
+    <!-- Pixel-17 typography (Google Sans Flex / Text / Clock from product/fonts) -->
+    <string name="config_headlineFontFamily" translatable="false">google-sans-flex</string>
+    <string name="config_headlineFontFamilyMedium" translatable="false">google-sans-medium</string>
+    <string name="config_bodyFontFamily" translatable="false">google-sans-text</string>
+    <string name="config_bodyFontFamilyMedium" translatable="false">google-sans-text-medium</string>
+    <string name="config_clockFontFamily" translatable="false">google-sans-clock</string>
+
+    <!-- AOSP 17 native parity overrides (win over GoogleConfigOverlay / PixelConfigOverlayCommon) -->
+    <string name="config_servicesExtensionPackage" translatable="false">android.ext.services</string>
+    <string name="config_defaultCaptivePortalLoginPackageName" translatable="false">com.android.captiveportallogin</string>
+    <string name="config_incidentReportApproverPackage" translatable="false">com.android.permissioncontroller</string>
+    <string name="config_powerSaveModeChangedListenerPackage" translatable="false"></string>
+    <string name="config_defaultDndAccessPackages" translatable="false">com.google.android.gms:com.google.intelligence.sense:com.google.android.settings.intelligence:com.google.android.apps.wellbeing:com.google.android.apps.safetyhub:com.google.android.dialer:com.google.android.apps.diagnosticstool</string>
 </resources>

@@ -23,8 +23,9 @@ prebuilt_font {
 }
 
 prebuilt_etc {
-    name: "fonts_customization.xml",
+    name: "dios_ibmplex_fonts_customization.xml",
     src: "fonts_customization.xml",
+    filename: "fonts_customization_ibmplex.xml",
     product_specific: true,
 }
 
@@ -35,6 +36,6 @@ phony {
         "IBMPlexSans-Regular.ttf",
         "IBMPlexSans-Medium.ttf",
         "IBMPlexMono-Regular.ttf",
-        "fonts_customization.xml",
+        "dios_ibmplex_fonts_customization.xml",
     ],
 }

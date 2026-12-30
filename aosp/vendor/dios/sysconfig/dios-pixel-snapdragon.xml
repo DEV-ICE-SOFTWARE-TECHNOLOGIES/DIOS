@@ -25,7 +25,4 @@
     <allow-in-power-save-except-idle package="com.google.android.dialer" />
     <allow-in-data-usage-save package="com.google.android.as.oss" />
     <allow-in-data-usage-save package="com.google.android.aicore" />
-
-    <!-- Native AOSP 17 SystemUI & Settings remain authoritative; SetupWizard runs optionally -->
-    <disabled-until-used-preinstalled-carrier-app package="com.google.android.setupwizard" />
 </config>

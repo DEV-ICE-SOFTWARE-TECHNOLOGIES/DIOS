@@ -64,7 +64,10 @@ Global Options:
 
 Commands:
   devices                   List all registered devices from devices.toml with manifest/vendor status
-  stage                     Mirror aosp/ overlay, AURA prebuilts, and optional device manifests
+  stage [--require-gapps]   Mirror aosp/ overlay, AURA prebuilts, and optional device manifests
+  extract-pixel [--factory-zip <path>] [--extracted-dir <path>] [--download] [--out <dir>]
+                            Rootlessly extract curated Pixel-17 Soong tree into aosp-src/vendor/aura-gapps/
+                            (defaults to PIXEL_FACTORY_CACHE_DIR/PIXEL_FACTORY_IMAGE from DIOS.cfg)
   hijack-recovery <stock_img> [--out <out_img>]
                             Convert a stock recovery/vendor_boot image via host `aura recovery convert` (gsi)
   init                      Initialize Clean AOSP checkout in aosp-src/ and stage DIOS modules
@@ -602,9 +605,119 @@ check_disk_space() {
 }
 
 cmd_stage() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --require-gapps)
+        REQUIRE_GAPPS=true
+        shift
+        ;;
+      *)
+        die "Unknown stage option: $1"
+        ;;
+    esac
+  done
+
   log "Staging DIOS overlay and manifests for '$DIOS_DEVICE' ($DEV_NAME)..."
   link_dios_modules
+  if [[ "$REQUIRE_GAPPS" == true && "$DIOS_WITH_GAPPS" == "true" && "$DIOS_GAPPS" != "none" ]]; then
+    local gapps_root_mk="$DIOS_ROOT/aosp-src/vendor/aura-gapps/aura-gapps.mk"
+    if [[ ! -f "$gapps_root_mk" && "$DRY_RUN" == false ]]; then
+      die "Missing built-in AURA-GApps Soong tree ($gapps_root_mk). Run './scripts/DIOS-build.sh extract-pixel' first."
+    fi
+  fi
   log "Staging complete (aosp-src/out/ untouched)."
+}
+
+cmd_extract_pixel() {
+  local factory_zip=""
+  local extracted_dir=""
+  local out_dir="$DIOS_ROOT/aosp-src/vendor/aura-gapps"
+  local manifest="$DIOS_ROOT/scripts/pixel-port-manifest.toml"
+  local do_download=false
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --factory-zip)
+        [[ $# -ge 2 ]] || die "--factory-zip requires a path"
+        factory_zip="$2"
+        shift 2
+        ;;
+      --extracted-dir)
+        [[ $# -ge 2 ]] || die "--extracted-dir requires a path"
+        extracted_dir="$2"
+        shift 2
+        ;;
+      --out)
+        [[ $# -ge 2 ]] || die "--out requires a directory"
+        out_dir="$2"
+        shift 2
+        ;;
+      --manifest)
+        [[ $# -ge 2 ]] || die "--manifest requires a file"
+        manifest="$2"
+        shift 2
+        ;;
+      --download)
+        do_download=true
+        shift
+        ;;
+      *)
+        die "Unknown extract-pixel option: $1"
+        ;;
+    esac
+  done
+
+  if [[ -z "$extracted_dir" && -z "$factory_zip" ]]; then
+    local cache_dir="${PIXEL_FACTORY_CACHE_DIR:-$HOME/Downloads}"
+    local img_name="${PIXEL_FACTORY_IMAGE:-}"
+    [[ -n "$img_name" ]] || die "PIXEL_FACTORY_IMAGE is not set in DIOS.cfg and no --factory-zip/--extracted-dir was provided."
+    factory_zip="$cache_dir/$img_name"
+
+    if [[ ! -f "$factory_zip" ]]; then
+      local url="${PIXEL_FACTORY_URL_BASE:-https://dl.google.com/dl/android/aosp}/$img_name"
+      if [[ "$DRY_RUN" == true ]]; then
+        log "[dry-run] Missing $factory_zip; would download from $url (when --download or confirmed)"
+      else
+        if [[ "$do_download" == false ]]; then
+          if [[ -t 0 ]]; then
+            local reply=""
+            read -r -p "[DIOS-build] Download $img_name from $url into $cache_dir? [y/N] " reply
+            if [[ "$reply" =~ ^[Yy]$ ]]; then
+              do_download=true
+            fi
+          fi
+        fi
+        if [[ "$do_download" == true ]]; then
+          mkdir -p "$cache_dir"
+          log "Downloading $url -> $factory_zip ..."
+          if command -v curl >/dev/null 2>&1; then
+            curl -fL --retry 3 -o "$factory_zip.part" "$url" && mv -f "$factory_zip.part" "$factory_zip"
+          elif command -v wget >/dev/null 2>&1; then
+            wget -O "$factory_zip.part" "$url" && mv -f "$factory_zip.part" "$factory_zip"
+          else
+            die "Neither curl nor wget found to download $url."
+          fi
+        else
+          die "Pixel factory image not found at $factory_zip. Pass --download or --factory-zip <path>."
+        fi
+      fi
+    fi
+  fi
+
+  local py_args=("$DIOS_ROOT/scripts/extract-pixel-vendor.py" "--manifest" "$manifest" "--out" "$out_dir")
+  if [[ -n "$extracted_dir" ]]; then
+    py_args+=("--extracted-dir" "$extracted_dir")
+  else
+    py_args+=("--factory-zip" "$factory_zip")
+  fi
+
+  if [[ "$DRY_RUN" == true ]]; then
+    log "[dry-run] python3 ${py_args[*]}"
+    return 0
+  fi
+
+  log "Generating built-in AURA-GApps Soong tree -> $out_dir"
+  python3 "${py_args[@]}"
 }
 
 cmd_init() {
@@ -1557,6 +1670,9 @@ load_device_config
 case "$COMMAND" in
   stage)
     cmd_stage "$@"
+    ;;
+  extract-pixel)
+    cmd_extract_pixel "$@"
     ;;
   hijack-recovery)
     cmd_hijack_recovery "$@"
